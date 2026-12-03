@@ -24,8 +24,8 @@ dependencies.
 | Pairing, discovery, ping, file sharing | Implemented | Daemon and phone testing are tracked separately in `MACOS_TESTING.md`; file sharing has not been confirmed in the latest user test. |
 | Clipboard, notifications, volume, battery, ring | Implemented | Platform tests and local tool checks pass. The user confirmed a phone notification reached kcd at least once. |
 | SFTP mounts | Darwin code implemented | Package tests and cross-compiles pass. A live mount is unverified because SSHFS and macFUSE are not installed. |
-| Remote mouse and keyboard | Partial Darwin backend implemented | Package checks pass; live input is unverified because Accessibility permission is not enabled. Middle-click and scrolling are unsupported. |
-| Presenter | Darwin code implemented | Finder bounds query, screen parsing, coordinate mapping, and cliclick argv are tested with fake runners. Real pointer movement and Retina alignment are unverified because Accessibility permission is not enabled. |
+| Remote mouse and keyboard | Native Core Graphics backend implemented; cliclick fallback retained | Native input is CGO-free and requires Device Control and Data Access permission. Live verification is pending. |
+| Presenter | Native Core Graphics pointer backend implemented; cliclick fallback retained | Finder bounds query remains via osascript. Real pointer movement and Retina alignment need live verification. |
 | Lock | Not implemented for macOS | The current plugin uses Linux session-lock commands. |
 | Digitizer and Mac media control | Unsupported | Digitizer relies on Linux `uinput`; Mac media control relies on a D-Bus media service. |
 
@@ -44,8 +44,8 @@ with a required third-party driver.
 | Read local battery | Linux power-supply sysfs | `pmset -g batt` | A shared parser handles percentage and charging state. Desktops without an internal battery report no battery. |
 | Ring the Mac | `paplay`, `play`, or `aplay` with a discovered sound file | `afplay /System/Library/Sounds/Ping.aiff` | Repeats within a bounded background context. |
 | Detect and release SFTP mounts | `/proc/mounts`, `/proc/<pid>/cmdline`, `fusermount` | `unix.Getfsstat`, `ps -axo pid=,command= -ww`, `umount`, then guarded `diskutil unmount force` | Requires a compatible SSHFS package and macFUSE driver; no live mount has been tested yet. Linux continues to use `/proc` and `fusermount`. |
-| Remote mouse and keyboard | `uinput`, `xdotool`, or `ydotool` | `cliclick` commands: `m:+dx,+dy`, `c:.`, `rc:.`, `dd:./dm:.../du:.`, `t:text`, and `kp:key` | Requires Accessibility permission for the process controlling kcd. Movement packets are coalesced because cliclick exits after processing its arguments. Middle-click and scrolling are unsupported. |
-| Presenter cursor | `xdpyinfo`/`wlr-randr` and `ydotool`/`xdotool` | `osascript` asks Finder for desktop bounds; `cliclick m:x,y` moves the pointer | Uses the desktop bounds directly, including the desktop origin; no Retina multiplier is applied. Visual coordinate alignment still needs real input testing. |
+| Remote mouse and keyboard | `uinput`, `xdotool`, or `ydotool` | Native Core Graphics events by default; optional `cliclick` fallback | Requires Device Control and Data Access permission for the process running kcd. Native input avoids per-event subprocess launches and supports scroll and middle-click. |
+| Presenter cursor | `xdpyinfo`/`wlr-randr` and `ydotool`/`xdotool` | `osascript` reads Finder desktop bounds; Core Graphics posts the cursor event; optional `cliclick` fallback | Uses the desktop bounds directly, including the desktop origin; no Retina multiplier is applied. Visual coordinate alignment still needs live testing. |
 | Runtime socket directory | `/run/user/<uid>` or `XDG_RUNTIME_DIR` | `~/Library/Caches/kcd-run` when XDG is unset | `XDG_RUNTIME_DIR` still takes precedence. Socket paths are checked against the Darwin limit before bind. |
 | Daemon startup | systemd user service/socket | per-user LaunchAgent via `launchctl` | Installer places the plist in `~/Library/LaunchAgents`; logs go under `~/Library/Logs/kcd`. |
 
@@ -54,16 +54,16 @@ with a required third-party driver.
 Milestone A uses macOS-provided command-line tools: `open`, `osascript`,
 `pbcopy`, `pbpaste`, `pmset`, and `afplay`. The doctor checks the required
 tools `osascript`, `pbcopy`, `pbpaste`, and `afplay`; it reports `sshfs` and
-`cliclick` as optional because those features need extra user-installed tools.
+`cliclick` as optional because it is only needed when the fallback backend is selected.
 
 No third-party driver or kernel extension is installed on this Mac. SFTP now
 has Darwin-specific mount detection, SSHFS process lookup, and unmount handling
 in code, but has not been exercised with a live mount. Testing that path
 requires a compatible `sshfs` package and macFUSE. Remote mouse and keyboard
-input uses `cliclick` and requires macOS Accessibility permission. The tool is
-not installed and live input has not been verified. These dependencies and
-permissions are managed by the Mac user; kcd does not install drivers or grant
-permissions itself.
+input uses native Core Graphics events and requires Device Control and Data
+Access permission. `cliclick` remains available as a fallback. These
+dependencies and permissions are managed by the Mac user; kcd does not install
+drivers or grant permissions itself.
 
 ## Paths and install options
 
@@ -93,9 +93,8 @@ does not already exist. It does not overwrite existing settings.
 - MPRIS remains registered so kcd can control phone media; controlling Mac
   media still requires a D-Bus media service and is unsupported here.
 - SFTP has Darwin code but still needs live macFUSE/SSHFS verification.
-- Mouse and keyboard support is partial: cliclick handles movement, left/right
-  clicks, drag, typing, modifiers, and mapped special keys. Middle-click,
-  scrolling, and live testing remain open. Presenter control and locking are
-  code-complete but need live pointer/Retina verification; locking is
-  unimplemented. See [MACOS_SUPPORT.md](MACOS_SUPPORT.md).
+- The earlier cliclick backend handled movement, left/right clicks, drag,
+  typing, modifiers, and mapped special keys. The current candidate uses native
+  Core Graphics by default and retains cliclick as a fallback. Native live
+  input and Retina alignment need verification. See [MACOS_SUPPORT.md](MACOS_SUPPORT.md).
 

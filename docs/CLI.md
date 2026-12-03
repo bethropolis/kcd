@@ -152,8 +152,8 @@ is not running (the daemon-running check will show as failed).
 
 Checks include daemon reachability, discovery ports, config and certificate
 files, plus platform desktop tools. On macOS, `osascript`, `pbcopy`, `pbpaste`,
-and `afplay` are required; `sshfs` (SFTP) and `cliclick` (remote input) are
-optional. Linux checks include `notify-send`, clipboard tools, `sshfs`, and
+and `afplay` are required; `sshfs` (SFTP) and `cliclick` (optional remote-input
+fallback) are optional. Linux checks include `notify-send`, clipboard tools, `sshfs`, and
 mouse input tools.
 
 ---

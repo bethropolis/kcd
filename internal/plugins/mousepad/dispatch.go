@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
+	"github.com/bethropolis/kcd/internal/macinput"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
@@ -17,12 +18,12 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	if err := json.Unmarshal(pkt.Body, &body); err != nil {
 		return fmt.Errorf("mousepad: decode body: %w", err)
 	}
-	if p.useCliclick {
+	if p.useCliclick || p.useNative {
 		if len(body.Key) > maxCliclickTextBytes || strings.IndexByte(body.Key, 0) >= 0 {
-			return fmt.Errorf("mousepad: reject invalid cliclick text input")
+			return fmt.Errorf("mousepad: reject invalid macOS text input")
 		}
 		if !validCliclickDelta(body.Dx) || !validCliclickDelta(body.Dy) {
-			return fmt.Errorf("mousepad: reject invalid cliclick pointer delta")
+			return fmt.Errorf("mousepad: reject invalid macOS pointer delta")
 		}
 	}
 
@@ -174,6 +175,13 @@ func (p *MousepadPlugin) worker() {
 func (p *MousepadPlugin) Close() error {
 	if p.useCliclick {
 		p.releaseCliclickButton()
+	}
+	if p.useNative && p.nativeLeftHeld.Load() {
+		err := macinput.SetButton(macinput.ButtonLeft, false, 0)
+		p.logNativeInputError(err)
+		if err == nil {
+			p.nativeLeftHeld.Store(false)
+		}
 	}
 	p.cancel()
 	p.xdotoolMu.Lock()

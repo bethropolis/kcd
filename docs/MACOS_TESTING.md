@@ -64,6 +64,14 @@ passed after this change. The integration suite was attempted separately but
 could not complete: a running kcd daemon already owns port 1716, and pairing
 tests failed with `device not found`. The active daemon was left running.
 
+The current candidate replaces `cliclick` as the default macOS input path with
+native Core Graphics events through a CGO-free Go binding. Darwin arm64 and
+amd64, plus Linux amd64, builds compile. `cliclick` remains available by
+setting `[mousepad].backend = "cliclick"` and `[presenter].backend = "cliclick"`.
+Native input still needs live verification; check movement, click/drag,
+keyboard input, scrolling, Presenter movement, and Retina/multi-display
+alignment before calling the macOS input work validated.
+
 ## Device verification
 
 Pending: pairing, reconnect, ping, file sharing, clipboard, notifications,

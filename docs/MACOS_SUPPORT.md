@@ -59,8 +59,8 @@ If a Linux file loses its suffix-free name, rename its tests to match.
   omits Linux's `kernel_cache` option. The code needs macFUSE and a compatible
   SSHFS package, which are not installed here, so a real mount/browse/unmount
   test is still pending.
-- [x] **Mouse and keyboard code** (`internal/plugins/mousepad`): a `cliclick` backend handles movement, left/right clicks, dragging, typing, modifiers, and supported special keys. Middle-click and scrolling need another solution. Needs `cliclick` and Accessibility permission; live testing is pending.
-- [x] **Presenter code** (`internal/plugins/presenter`): screen bounds come from Finder via `osascript`; absolute movement uses `cliclick`. Fake-runner tests cover parsing, multi-display origins, and argv, and the worker coalesces updates. Real pointer movement and Retina alignment still need testing with Accessibility permission enabled.
+- [x] **Mouse and keyboard code** (`internal/plugins/mousepad`): the native Core Graphics backend handles movement, clicks, scrolling, dragging, typing, modifiers, and supported special keys without an installed input tool. `cliclick` remains an optional fallback. Native input requires Device Control and Data Access permission; live verification is pending.
+- [x] **Presenter code** (`internal/plugins/presenter`): screen bounds come from Finder via `osascript`; absolute movement uses native Core Graphics events by default, with `cliclick` available as a fallback. Real pointer movement and Retina alignment still need live verification.
 - [ ] **Lock** (`internal/plugins/lockdevice`): replace `loginctl`. Test `pmset displaysleepnow` (locks only if a password is required immediately). Report unlock and lock state as unsupported.
 
 ## Not supported yet

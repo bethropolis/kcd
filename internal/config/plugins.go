@@ -287,6 +287,11 @@ type MousepadConfig struct {
 	Backend string `toml:"backend"`
 }
 
+// PresenterConfig selects the desktop input backend for the presenter pointer.
+type PresenterConfig struct {
+	Backend string `toml:"backend"`
+}
+
 type SMSConfig struct {
 	// NotifyIncoming shows a desktop notification when an SMS is received.
 	NotifyIncoming bool `toml:"notify_incoming"`
@@ -397,6 +402,11 @@ func (c *PairingConfig) Defaults() {
 }
 
 func (c *MousepadConfig) Defaults() {
+	c.Backend = "auto"
+}
+
+// Defaults selects native presenter input where available.
+func (c *PresenterConfig) Defaults() {
 	c.Backend = "auto"
 }
 

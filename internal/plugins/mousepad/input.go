@@ -14,6 +14,7 @@ import (
 
 	"github.com/bendahl/uinput"
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/macinput"
 )
 
 func (p *MousepadPlugin) handleMove(body MousepadBody) {
@@ -22,6 +23,16 @@ func (p *MousepadPlugin) handleMove(body MousepadBody) {
 	}
 	if p.useCliclick {
 		p.handleCliclickMove(body)
+		return
+	}
+	if p.useNative {
+		var err error
+		if body.Scroll {
+			err = macinput.Scroll(body.Dx, body.Dy)
+		} else {
+			err = macinput.MoveRelative(body.Dx, body.Dy, p.nativeLeftHeld.Load())
+		}
+		p.logNativeInputError(err)
 		return
 	}
 	if body.Scroll {
@@ -60,6 +71,10 @@ func (p *MousepadPlugin) handleMove(body MousepadBody) {
 func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 	if p.useCliclick {
 		p.handleCliclickEvent(body)
+		return
+	}
+	if p.useNative {
+		p.handleNativeEvent(body)
 		return
 	}
 	// 1. Mouse Actions

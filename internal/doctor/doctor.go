@@ -68,7 +68,7 @@ func desktopDependencyChecks(goos string, wayland bool, lookPath func(string) (s
 			check("pbpaste", "pbpaste", "clipboard tools are unavailable", false),
 			check("afplay", "afplay", "macOS audio playback is unavailable", false),
 			check("sshfs (SFTP)", "sshfs", "install a macFUSE-compatible sshfs to enable SFTP mounts", true),
-			check("cliclick (remote input)", "cliclick", "install cliclick to enable remote input", true),
+			check("cliclick (remote input fallback)", "cliclick", "install cliclick only when a macOS input backend is configured as cliclick", true),
 		}
 	}
 	checks := []Check{

@@ -13,8 +13,10 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/macinput"
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/bethropolis/kcd/internal/sysexec"
@@ -25,8 +27,8 @@ var _ plugin.Plugin = (*PresenterPlugin)(nil)
 const (
 	presenterCommandTimeout = 2 * time.Second
 	maxScreenDimension      = 1 << 20
-	// presenterMoveInterval caps cliclick launches near 60 per second while
-	// coalescing sensor updates that arrive during each process invocation.
+	// presenterMoveInterval coalesces sensor bursts while keeping pointer
+	// updates near 60 per second.
 	presenterMoveInterval = 16 * time.Millisecond
 )
 
@@ -47,11 +49,13 @@ func (b screenBounds) point(x, y float64) (int, int) {
 // PresenterPlugin handles kdeconnect.presenter packets containing
 // gyroscope-based pointer deltas (dx/dy) from the Android presenter remote.
 type PresenterPlugin struct {
-	logger log.Logger
-	exec   *sysexec.Exec
-	goos   string
-	ctx    context.Context
-	cancel context.CancelFunc
+	logger      log.Logger
+	exec        *sysexec.Exec
+	goos        string
+	useNative   bool
+	useCliclick bool
+	ctx         context.Context
+	cancel      context.CancelFunc
 
 	mu      sync.Mutex
 	failLog sync.Once
@@ -71,7 +75,10 @@ type PresenterBody struct {
 }
 
 // NewPresenterPlugin creates a new presenter remote plugin.
-func NewPresenterPlugin(logger log.Logger, executors ...*sysexec.Exec) *PresenterPlugin {
+func NewPresenterPlugin(logger log.Logger, cfg config.PresenterConfig, executors ...*sysexec.Exec) *PresenterPlugin {
+	if cfg.Backend == "" {
+		cfg.Backend = "auto"
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	exec := sysexec.New(nil)
 	if len(executors) > 0 && executors[0] != nil {
@@ -86,6 +93,10 @@ func NewPresenterPlugin(logger log.Logger, executors ...*sysexec.Exec) *Presente
 		xPos:   0.5,
 		yPos:   0.5,
 		moveCh: make(chan struct{}, 1),
+	}
+	if p.goos == "darwin" {
+		p.useCliclick = cfg.Backend == "cliclick"
+		p.useNative = !p.useCliclick
 	}
 	p.detectScreen()
 	go p.worker()
@@ -276,6 +287,14 @@ func validateBounds(bounds screenBounds) error {
 }
 
 func (p *PresenterPlugin) moveCursor(x, y int) {
+	if p.useNative {
+		if err := macinput.MoveAbsolute(x, y, false); err != nil && p.ctx.Err() == nil {
+			p.failLog.Do(func() {
+				p.logger.Warn("presenter: native cursor move failed", log.Error(err))
+			})
+		}
+		return
+	}
 	ctx, cancel := context.WithTimeout(p.ctx, presenterCommandTimeout)
 	defer cancel()
 	var name string

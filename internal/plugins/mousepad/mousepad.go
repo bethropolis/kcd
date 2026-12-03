@@ -17,6 +17,9 @@ import (
 var _ plugin.Plugin = (*MousepadPlugin)(nil)
 
 func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors ...*sysexec.Exec) *MousepadPlugin {
+	if cfg.Backend == "" {
+		cfg.Backend = "auto"
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	isWayland := os.Getenv("WAYLAND_DISPLAY") != ""
 	exec := sysexec.New(nil)
@@ -33,7 +36,9 @@ func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors .
 		cancel:    cancel,
 	}
 
-	if runtime.GOOS == "darwin" && (cfg.Backend == "auto" || cfg.Backend == "cliclick") {
+	if runtime.GOOS == "darwin" && (cfg.Backend == "auto" || cfg.Backend == "native") {
+		p.useNative = true
+	} else if runtime.GOOS == "darwin" && cfg.Backend == "cliclick" {
 		p.useCliclick = true
 	} else if cfg.Backend == "auto" || cfg.Backend == "uinput" {
 		if err := p.initUinput(); err != nil {
@@ -44,7 +49,7 @@ func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors .
 		}
 	}
 
-	if !p.useUinput && !p.useCliclick {
+	if !p.useUinput && !p.useCliclick && !p.useNative {
 		switch cfg.Backend {
 		case "ydotool":
 			p.useYdotool = true
@@ -52,6 +57,9 @@ func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors .
 			p.useYdotool = false
 		case "cliclick":
 			p.logger.Warn("cliclick backend is only available on macOS; using the platform default")
+			p.useYdotool = os.Getenv("WAYLAND_DISPLAY") != ""
+		case "native":
+			p.logger.Warn("native backend is only available on macOS; using the platform default")
 			p.useYdotool = os.Getenv("WAYLAND_DISPLAY") != ""
 		default: // auto
 			if runtime.GOOS == "darwin" {

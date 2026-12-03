@@ -48,10 +48,10 @@ Discovery is dual-mode: **UDP broadcast** (port 1716) and **mDNS/Zeroconf** (`_k
 macOS supports pairing, ping, file sharing, text clipboard sync, notifications,
 system volume, battery status, and ringing the Mac. SFTP has macOS platform code
 and requires a compatible SSHFS package plus macFUSE; live mounting has not yet
-been verified. Remote mouse and keyboard input has a partial `cliclick` backend
-that requires Accessibility permission; middle-click, scrolling, and live
-testing remain open. Presenter pointer control has macOS code, but needs live
-permission and Retina-coordinate verification. Local MPRIS media control,
+been verified. Remote mouse and keyboard input uses native Core Graphics events
+and requires Device Control and Data Access permission; `cliclick` remains an
+optional fallback. Presenter pointer control uses the same native input path.
+Live latency and Retina-coordinate alignment still need testing. Local MPRIS media control,
 digitizer input, and locking are not supported on macOS. macOS notifications
 cannot be closed or replaced.
 
