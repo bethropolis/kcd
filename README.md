@@ -46,9 +46,11 @@ which is how the [projects in Community](#community) are built.
 Discovery is dual-mode: **UDP broadcast** (port 1716) and **mDNS/Zeroconf** (`_kdeconnect._udp`), so `kcd` works on both simple home networks and restricted environments (corporate Wi-Fi, Docker, university networks) where broadcast packets are dropped.
 
 macOS supports pairing, ping, file sharing, text clipboard sync, notifications,
-system volume, battery status, and ringing the Mac. Local MPRIS media control,
-digitizer input, remote mouse and keyboard input, locking, and mounted SFTP are
-not supported on macOS. macOS notifications cannot be closed or replaced.
+system volume, battery status, and ringing the Mac. SFTP has macOS platform code
+and requires a compatible SSHFS package plus macFUSE; live mounting has not yet
+been verified. Local MPRIS media control, digitizer input, remote mouse and
+keyboard input, and locking are not supported on macOS. macOS notifications
+cannot be closed or replaced.
 
 > [!NOTE]
 > Broadcast is off by default. It only runs during `kcd pair` (listen mode) and stops immediately after. The UDP/mDNS **listener** stays always-on, so paired devices reconnect automatically via remembered IPs at 0.0% idle CPU.

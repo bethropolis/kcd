@@ -27,6 +27,7 @@ dependencies.
 | Read/set system volume | `pactl` or `wpctl` | `osascript` volume settings | Handles devices that return AppleScript `missing value`. |
 | Read local battery | Linux power-supply sysfs | `pmset -g batt` | A shared parser handles percentage and charging state. Desktops without an internal battery report no battery. |
 | Ring the Mac | `paplay`, `play`, or `aplay` with a discovered sound file | `afplay /System/Library/Sounds/Ping.aiff` | Repeats within a bounded background context. |
+| Detect and release SFTP mounts | `/proc/mounts`, `/proc/<pid>/cmdline`, `fusermount` | `unix.Getfsstat`, `ps -axo pid=,command= -ww`, `umount`, then guarded `diskutil unmount force` | Requires a compatible SSHFS package and macFUSE driver; no live mount has been tested yet. Linux continues to use `/proc` and `fusermount`. |
 | Runtime socket directory | `/run/user/<uid>` or `XDG_RUNTIME_DIR` | `~/Library/Caches/kcd-run` when XDG is unset | `XDG_RUNTIME_DIR` still takes precedence. Socket paths are checked against the Darwin limit before bind. |
 | Daemon startup | systemd user service/socket | per-user LaunchAgent via `launchctl` | Installer places the plist in `~/Library/LaunchAgents`; logs go under `~/Library/Logs/kcd`. |
 
@@ -35,13 +36,15 @@ dependencies.
 Milestone A uses macOS-provided command-line tools: `open`, `osascript`,
 `pbcopy`, `pbpaste`, `pmset`, and `afplay`. The doctor checks the required
 tools `osascript`, `pbcopy`, `pbpaste`, and `afplay`; it reports `sshfs` and
-`cliclick` as optional because their features are not part of Milestone A.
+`cliclick` as optional because those features need extra user-installed tools.
 
-No third-party driver or kernel extension was installed or used for Milestone
-A. SFTP mounts are the next planned feature and will require a compatible
-`sshfs` plus macFUSE. Remote mouse and keyboard input will require `cliclick`
-and macOS Accessibility permission. The user installs those dependencies;
-kcd does not install drivers or grant permissions itself.
+No third-party driver or kernel extension was installed or used for the
+existing core support. SFTP now has Darwin-specific mount detection, SSHFS
+process lookup, and unmount handling in code, but has not been exercised with a
+live mount. Testing that path requires a compatible `sshfs` package and
+macFUSE. Remote mouse and keyboard input will require `cliclick` and macOS
+Accessibility permission. These dependencies and permissions are managed by
+the Mac user; kcd does not install drivers or grant permissions itself.
 
 ## Paths and install options
 
@@ -70,7 +73,7 @@ does not already exist. It does not overwrite existing settings.
   `uinput`.
 - MPRIS remains registered so kcd can control phone media; controlling Mac
   media still requires a D-Bus media service and is unsupported here.
-- SFTP mounts, mouse/keyboard input, presenter control, and locking are not
-  implemented yet. Their next steps are tracked in
-  [MACOS_SUPPORT.md](MACOS_SUPPORT.md).
+- SFTP has Darwin code but still needs live macFUSE/SSHFS verification.
+  Mouse/keyboard input, presenter control, and locking remain unimplemented;
+  their next steps are tracked in [MACOS_SUPPORT.md](MACOS_SUPPORT.md).
 

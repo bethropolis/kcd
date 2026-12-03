@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -117,6 +118,13 @@ func TestContainingBulkDeletableDir(t *testing.T) {
 		{"home itself is not a bulk-deletable dir", home, ""},
 		{"runtime dir is not a bulk-deletable dir", "/run/user/1000/kcd/mnt", ""},
 		{"sibling with a shared prefix", filepath.Join(home, "Downloads-old", "kcd"), ""},
+	}
+	if runtime.GOOS == "darwin" {
+		tests = append(tests, struct {
+			name string
+			path string
+			want string
+		}{"inside Movies", filepath.Join(home, "Movies", "x"), filepath.Join(home, "Movies")})
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

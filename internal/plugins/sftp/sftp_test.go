@@ -125,6 +125,21 @@ func TestBuildSSHFSArgs_Valid(t *testing.T) {
 	}
 }
 
+func TestBuildSSHFSArgs_DarwinOptions(t *testing.T) {
+	args, err := buildSSHFSArgsForOS("darwin", validBody(), "/storage/emulated/0", "/tmp/kcd mount", 501, 20, 15, 3, nil, false)
+	if err != nil {
+		t.Fatalf("buildSSHFSArgsForOS returned error: %v", err)
+	}
+	if containsPair(args, "kernel_cache") {
+		t.Errorf("macFUSE args include the Linux kernel_cache option: %q", args)
+	}
+	for _, option := range []string{"auto_cache", "uid=501", "gid=20", "password_stdin", "ServerAliveInterval=15"} {
+		if !containsPair(args, option) {
+			t.Errorf("macFUSE args missing -o %q: %q", option, args)
+		}
+	}
+}
+
 func TestBuildSSHFSArgs_RejectsInjection(t *testing.T) {
 	cases := []struct {
 		name string

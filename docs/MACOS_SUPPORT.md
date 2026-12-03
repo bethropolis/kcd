@@ -1,7 +1,7 @@
 # macOS Support for kcd
 
-**Status:** Milestone A implementation is in progress on macOS. Darwin unit and
-integration tests pass on macOS arm64; the real-phone check is pending. See
+**Status:** Core macOS support and SFTP platform code are implemented. SFTP
+still needs a real mount test with macFUSE and SSHFS installed. See
 [MACOS_TESTING.md](MACOS_TESTING.md) for environment and results.
 
 ## Rules
@@ -53,10 +53,12 @@ If a Linux file loses its suffix-free name, rename its tests to match.
 
 ## Phase 3: Harder features
 
-- [ ] **SFTP** (`internal/plugins/sftp`), needs macFUSE and `sshfs`:
-  - `mounttable.go`: replace `/proc/mounts` with `unix.Getfsstat`. Check which filesystem type name your FUSE install reports.
-  - `unmount.go`: replace the `/proc` process search (parse `ps -axo pid,command`) and `fusermount` (use `umount`, then `diskutil unmount force`).
-  - `mount.go`: check every `-o` option works on macOS; update the install and permission hints.
+- [x] **SFTP platform code** (`internal/plugins/sftp`): Darwin mount discovery
+  uses `unix.Getfsstat`; unmount uses `umount` and a guarded
+  `diskutil unmount force` fallback; SSHFS process lookup uses `ps`; macOS
+  omits Linux's `kernel_cache` option. The code needs macFUSE and a compatible
+  SSHFS package, which are not installed here, so a real mount/browse/unmount
+  test is still pending.
 - [ ] **Mouse and keyboard** (`internal/plugins/mousepad`): add a macOS backend using `cliclick` (move, click, type). Scrolling needs another solution. Needs Accessibility permission.
 - [ ] **Presenter** (`internal/plugins/presenter`): new screen-size lookup; move the cursor with `cliclick`.
 - [ ] **Lock** (`internal/plugins/lockdevice`): replace `loginctl`. Test `pmset displaysleepnow` (locks only if a password is required immediately). Report unlock and lock state as unsupported.

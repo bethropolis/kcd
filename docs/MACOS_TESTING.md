@@ -35,6 +35,14 @@ at their expected system paths. AppleScript argument passing with a leading
 hyphen, quotes, and emoji was checked without displaying a notification; volume
 and mute queries returned values on this Mac.
 
+SFTP platform code was added after the checks above. The SFTP package tests pass
+on macOS arm64, and its tests cross-compile for Linux amd64 and macOS amd64 and
+arm64. This host does not have `sshfs` or macFUSE installed, so mounting,
+browsing, and unmounting a phone share has not been verified. The mount table
+recognizes macFUSE's `macfuse`/`macfuse_*` names and the legacy `osxfuse` name;
+the mount and unmount behavior still needs confirmation against an installed
+driver and SSHFS package.
+
 ## Device verification
 
 Pending: pairing, reconnect, ping, file sharing, clipboard, notifications,

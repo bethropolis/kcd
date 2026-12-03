@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strconv"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -51,6 +50,9 @@ func (p *SftpPlugin) Unmount(deviceID string) error {
 		return nil
 	}
 
+	if runtime.GOOS == "darwin" {
+		return p.unmountDarwin(deviceID, mountPoint)
+	}
 	p.mu.RLock()
 	pid := p.mountPIDs[deviceID]
 	p.mu.RUnlock()
@@ -173,33 +175,6 @@ func (p *SftpPlugin) removeLeftoverDir(deviceID, mountPoint string) bool {
 	// Best effort: a non-empty or busy directory just stays, and the error
 	// above still tells the caller nothing is mounted.
 	return os.Remove(mountPoint) == nil
-}
-
-// findSSHFSPID scans /proc to find the sshfs daemon PID for a given mount point.
-// Uses /proc directly to avoid external dependencies (pgrep, etc.).
-func findSSHFSPID(mountPoint string) (int, error) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return 0, fmt.Errorf("read /proc: %w", err)
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		cmdline, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
-		if err != nil {
-			continue
-		}
-		// cmdline uses null bytes as separators; convert to string for matching.
-		if strings.Contains(string(cmdline), mountPoint) && strings.Contains(string(cmdline), "sshfs") {
-			return pid, nil
-		}
-	}
-	return 0, fmt.Errorf("no sshfs process found for mount point %s", mountPoint)
 }
 
 // UnmountAll releases every tracked mount, returning on completion or ctx

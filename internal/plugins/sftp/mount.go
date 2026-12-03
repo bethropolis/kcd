@@ -31,6 +31,10 @@ var sshHostPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])
 // value begins with '-', which is what keeps option parsing from reading
 // remote input as flags on sshfs versions without "--" support.
 func buildSSHFSArgs(body SftpBody, remotePath, mountPoint string, uid, gid int, keepaliveInterval, keepaliveCount int, extraOpts []string, readOnly bool) ([]string, error) {
+	return buildSSHFSArgsForOS(runtime.GOOS, body, remotePath, mountPoint, uid, gid, keepaliveInterval, keepaliveCount, extraOpts, readOnly)
+}
+
+func buildSSHFSArgsForOS(goos string, body SftpBody, remotePath, mountPoint string, uid, gid int, keepaliveInterval, keepaliveCount int, extraOpts []string, readOnly bool) ([]string, error) {
 	if !sshUserPattern.MatchString(body.User) || len(body.User) > 64 {
 		return nil, fmt.Errorf("sftp: refusing suspicious ssh user %q", body.User)
 	}
@@ -63,9 +67,11 @@ func buildSSHFSArgs(body SftpBody, remotePath, mountPoint string, uid, gid int, 
 		"-o", "ServerAliveInterval=" + strconv.Itoa(keepaliveInterval),
 		"-o", "ServerAliveCountMax=" + strconv.Itoa(keepaliveCount),
 		"-o", "auto_cache",
-		"-o", "kernel_cache",
 		"-o", "uid=" + strconv.Itoa(uid),
 		"-o", "gid=" + strconv.Itoa(gid),
+	}
+	if goos != "darwin" {
+		args = append(args, "-o", "kernel_cache")
 	}
 
 	// Read-only is set before ExtraSshfsOpts so an explicit operator override
@@ -85,6 +91,20 @@ func buildSSHFSArgs(body SftpBody, remotePath, mountPoint string, uid, gid int, 
 // sshfsHint maps a failure message to an actionable hint, matching specific
 // causes: a duplicate mount names fusermount3 without it being a config issue.
 func sshfsHint(msg string) string {
+	return sshfsHintForOS(runtime.GOOS, msg)
+}
+
+func sshfsHintForOS(goos, msg string) string {
+	if goos == "darwin" {
+		switch {
+		case strings.Contains(msg, "Operation not permitted"), strings.Contains(msg, "macFUSE"), strings.Contains(msg, "macfuse"):
+			return "Hint: macFUSE could not mount the filesystem. Check its approval in System Settings > Privacy & Security and confirm the installed SSHFS version supports your macFUSE version."
+		case strings.Contains(msg, "sshfs: not found"), strings.Contains(msg, "executable file not found"):
+			return "Hint: install a macFUSE-compatible SSHFS package and macFUSE."
+		default:
+			return ""
+		}
+	}
 	switch {
 	case strings.Contains(msg, "Operation not permitted"),
 		strings.Contains(msg, "user_allow_other"),

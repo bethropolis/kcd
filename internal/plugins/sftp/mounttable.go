@@ -2,16 +2,16 @@ package sftp
 
 import (
 	"bufio"
-	"os"
+	"io"
 	"strings"
 	"sync"
 )
 
-// mountTablePath reads /proc directly instead of shelling out, so there is
-// no external dependency to fail. It is fixtureable by tests.
+const defaultMountTablePath = "/proc/mounts"
+
 var (
 	mountTableMu   sync.RWMutex
-	mountTablePath = "/proc/mounts"
+	mountTablePath = defaultMountTablePath
 )
 
 func currentMountTablePath() string {
@@ -20,8 +20,10 @@ func currentMountTablePath() string {
 	return mountTablePath
 }
 
-// liveMountPoint asks the kernel, not the map: in-memory state forgets
-// live FUSE mounts across restarts, and persisting would go stale on crash.
+type mountEntry struct {
+	mountPoint string
+	fsType     string
+}
 
 // mountExists reports whether the kernel holds a FUSE mount here, telling
 // "nothing mounted" apart from "release failed" for Unmount's callers.
@@ -30,27 +32,41 @@ func mountExists(path string) bool {
 	return found
 }
 
-// eachMount returns the first matching FUSE mount. FUSE-only on purpose:
-// adopting an unrelated same-named mount risks fusermount against it.
+// eachMount returns the first matching FUSE mount. Restricting filesystem
+// types prevents adopting an unrelated same-named path for unmount.
 func eachMount(match func(mountPoint string) bool) (string, bool) {
-	f, err := os.Open(currentMountTablePath())
+	mounts, err := systemMounts()
 	if err != nil {
 		return "", false
 	}
-	defer f.Close()
-
-	scanner := bufio.NewScanner(f)
-	for scanner.Scan() {
-		fields := strings.Fields(scanner.Text())
-		if len(fields) < 3 || !strings.HasPrefix(fields[2], "fuse") {
+	for _, mount := range mounts {
+		if !isFuseFilesystem(mount.fsType) {
 			continue
 		}
-		mountPoint := unescapeMountPath(fields[1])
-		if match(mountPoint) {
-			return mountPoint, true
+		if match(mount.mountPoint) {
+			return mount.mountPoint, true
 		}
 	}
 	return "", false
+}
+
+func parseMountTable(r io.Reader) ([]mountEntry, error) {
+	var mounts []mountEntry
+	scanner := bufio.NewScanner(r)
+	for scanner.Scan() {
+		fields := strings.Fields(scanner.Text())
+		if len(fields) < 3 {
+			continue
+		}
+		mounts = append(mounts, mountEntry{
+			mountPoint: unescapeMountPath(fields[1]),
+			fsType:     fields[2],
+		})
+	}
+	if err := scanner.Err(); err != nil {
+		return nil, err
+	}
+	return mounts, nil
 }
 
 // unescapeMountPath reverses the kernel's octal escaping of whitespace in

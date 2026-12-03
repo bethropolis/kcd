@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -104,7 +105,7 @@ func TestSshfsHint(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := sshfsHint(tc.msg)
+			got := sshfsHintForOS("linux", tc.msg)
 			if tc.wantSub == "" {
 				if got != "" {
 					t.Errorf("expected no hint, got:\n%s", got)
@@ -235,6 +236,9 @@ func TestUnmount_RemovesLeftoverDirectoryWithoutCache(t *testing.T) {
 // A genuinely live mount must still be released through fusermount, and the
 // normal path must not be short-circuited by the new kernel check.
 func TestUnmount_LiveMountTakesTheReleasePath(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("a fixture mount cannot safely exercise macOS umount and diskutil")
+	}
 	dir := t.TempDir()
 	mountPoint := filepath.Join(dir, "kcd-sftp-dev1")
 	if err := os.MkdirAll(mountPoint, 0700); err != nil {
@@ -461,7 +465,11 @@ func TestDefaultRunSSHFS_MissingBinaryReturnsHint(t *testing.T) {
 	if !strings.Contains(err.Error(), "sshfs failed:") {
 		t.Errorf("expected 'sshfs failed:' in error, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "Hint: sshfs is not installed") {
-		t.Errorf("expected install hint in error, got: %v", err)
+	wantHint := "Hint: sshfs is not installed"
+	if runtime.GOOS == "darwin" {
+		wantHint = "macFUSE-compatible SSHFS"
+	}
+	if !strings.Contains(err.Error(), wantHint) {
+		t.Errorf("expected install hint %q in error, got: %v", wantHint, err)
 	}
 }
