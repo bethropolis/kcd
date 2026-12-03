@@ -1,9 +1,10 @@
-// Package audio provides shared pactl and wpctl access for desktop plugins.
+// Package audio provides shared desktop audio controls for independent plugins.
 package audio
 
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -18,8 +19,16 @@ type Backend struct {
 
 // New detects wpctl first, then pactl, using exec for all process access.
 func New(exec *sysexec.Exec) *Backend {
+	return NewForOS(runtime.GOOS, exec)
+}
+
+// NewForOS selects the platform audio command, using goos to keep selection testable.
+func NewForOS(goos string, exec *sysexec.Exec) *Backend {
 	if exec == nil {
 		exec = sysexec.New(nil)
+	}
+	if goos == "darwin" {
+		return &Backend{exec: exec, name: "osascript"}
 	}
 	if _, err := exec.LookPath("wpctl"); err == nil {
 		return &Backend{exec: exec, name: "wpctl"}
@@ -63,6 +72,33 @@ func (b *Backend) Read(ctx context.Context) (int, bool, error) {
 		}
 		return int(value * 100), muted, nil
 	}
+	if b.name == "osascript" {
+		volumeOut, err := b.exec.Output(ctx, "osascript", "-e", "output volume of (get volume settings)")
+		if err != nil {
+			return 0, false, fmt.Errorf("audio: read macOS output volume: %w", err)
+		}
+		volumeText := strings.TrimSpace(string(volumeOut))
+		if volumeText == "missing value" {
+			return 0, false, fmt.Errorf("audio: macOS output volume is missing value")
+		}
+		volume, err := strconv.Atoi(volumeText)
+		if err != nil || volume < 0 || volume > 100 {
+			return 0, false, fmt.Errorf("audio: parse macOS output volume %q", volumeText)
+		}
+		mutedOut, err := b.exec.Output(ctx, "osascript", "-e", "output muted of (get volume settings)")
+		if err != nil {
+			return 0, false, fmt.Errorf("audio: read macOS mute state: %w", err)
+		}
+		mutedText := strings.TrimSpace(string(mutedOut))
+		if mutedText == "missing value" {
+			return 0, false, fmt.Errorf("audio: macOS mute state is missing value")
+		}
+		muted, err := strconv.ParseBool(mutedText)
+		if err != nil {
+			return 0, false, fmt.Errorf("audio: parse macOS mute state %q: %w", mutedText, err)
+		}
+		return volume, muted, nil
+	}
 	out, err := b.exec.Output(ctx, "pactl", "get-sink-volume", "@DEFAULT_SINK@")
 	if err != nil {
 		return 0, false, err
@@ -105,6 +141,12 @@ func (b *Backend) Set(ctx context.Context, volume int, muted bool) error {
 		_, err := b.exec.Run(ctx, "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", arg)
 		return err
 	}
+	if b.name == "osascript" {
+		if _, err := b.exec.Run(ctx, "osascript", "-e", fmt.Sprintf("set volume output volume %d", volume)); err != nil {
+			return fmt.Errorf("audio: set macOS output volume: %w", err)
+		}
+		return b.setOSAScriptMuted(ctx, muted)
+	}
 	if _, err := b.exec.Run(ctx, "pactl", "set-sink-volume", "@DEFAULT_SINK@", strconv.Itoa(volume)+"%"); err != nil {
 		return err
 	}
@@ -128,6 +170,10 @@ func (b *Backend) SetVolume(ctx context.Context, volume int) error {
 		_, err := b.exec.Run(ctx, "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", strconv.Itoa(volume)+"%")
 		return err
 	}
+	if b.name == "osascript" {
+		_, err := b.exec.Run(ctx, "osascript", "-e", fmt.Sprintf("set volume output volume %d", volume))
+		return err
+	}
 	_, err := b.exec.Run(ctx, "pactl", "set-sink-volume", "@DEFAULT_SINK@", strconv.Itoa(volume)+"%")
 	return err
 }
@@ -145,10 +191,24 @@ func (b *Backend) SetMuted(ctx context.Context, muted bool) error {
 		_, err := b.exec.Run(ctx, "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", arg)
 		return err
 	}
+	if b.name == "osascript" {
+		return b.setOSAScriptMuted(ctx, muted)
+	}
 	arg := "false"
 	if muted {
 		arg = "true"
 	}
 	_, err := b.exec.Run(ctx, "pactl", "set-sink-mute", "@DEFAULT_SINK@", arg)
 	return err
+}
+
+func (b *Backend) setOSAScriptMuted(ctx context.Context, muted bool) error {
+	value := "false"
+	if muted {
+		value = "true"
+	}
+	if _, err := b.exec.Run(ctx, "osascript", "-e", "set volume output muted "+value); err != nil {
+		return fmt.Errorf("audio: set macOS mute state: %w", err)
+	}
+	return nil
 }
