@@ -1145,6 +1145,10 @@ ack and regardless of `events` filters. Covers **all known devices**
 {"devices": [{...DeviceSummary (see `devices`)...}]}
 ```
 
+Media inside a snapshot preserves the MPRIS `stale` marker during the
+30-second reconnect grace, so a client that joins after a drop still sees the
+retained track until the empty stale state arrives.
+
 ### 5.2 Pairing Events
 
 #### `pair.requested`
@@ -1680,6 +1684,12 @@ Now-playing state from a device's media player.
   "loopStatus": "None"
 }
 ```
+
+`stale` is omitted while the device is connected. During the 30-second
+reconnect grace it is `true` on both `mpris.update` and the `media` object in
+`state.snapshot`, so a client that joins mid-outage still sees the retained
+track. The empty state published at expiry also carries `"stale": true`; drop
+the track when `title`, `artist`, `player` and `album` are all empty.
 
 The extension is sniffed from the received bytes (JPEG/PNG/GIF/WebP),
 defaulting to `.jpg`. The cache directory holds at most 500 files and is

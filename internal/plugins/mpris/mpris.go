@@ -206,6 +206,10 @@ func (p *MPRISPlugin) OnDisconnect(dev device.Peer) {
 	if state := p.remoteStates[id]; state != nil {
 		cp := state.DeepCopy()
 		cp.Stale = true
+		// A stale copy must carry a loadable art path or none at all; the raw
+		// kdeconnect:/ placeholder is not a file URL and breaks client images.
+		cp.AlbumArtUrl = p.resolveArtURL(cp.AlbumArtUrl)
+		markArtPending(cp)
 		p.remoteStates[id] = cp
 		p.startStaleTimerLocked(id)
 		stale = cp.DeepCopy()

@@ -15,6 +15,8 @@ import (
 
 func newTestMPRIS(t *testing.T, bus *events.Bus) *MPRISPlugin {
 	t.Helper()
+	// Never let a test read or write the user's real album-art cache.
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	p := NewMPRISPlugin(nil, bus, false, config.MPRISConfig{}, log.Nop())
 	if p.watchCancel != nil {
 		t.Cleanup(p.watchCancel)
@@ -113,7 +115,10 @@ func TestOnDisconnectMarksStaleThenExpires(t *testing.T) {
 	p := newTestMPRIS(t, bus)
 	dev := testSender{id: "phone"}
 	p.mu.Lock()
-	p.remoteStates[dev.ID()] = &NowPlaying{Player: "Spotify", Title: "last track", PlaybackStatus: "Playing"}
+	p.remoteStates[dev.ID()] = &NowPlaying{
+		Player: "Spotify", Title: "last track", PlaybackStatus: "Playing",
+		AlbumArtUrl: "kdeconnect:/artUri?kdeArtHash=760817800",
+	}
 	p.mu.Unlock()
 
 	sub := bus.Subscribe(8, events.TypeMprisUpdate)
@@ -123,6 +128,9 @@ func TestOnDisconnectMarksStaleThenExpires(t *testing.T) {
 	stale := waitMprisEvent(t, sub.C)
 	if !stale.Stale || stale.Title != "last track" {
 		t.Fatalf("disconnect state = %+v, want retained stale track", stale)
+	}
+	if stale.AlbumArtUrl != "" || !stale.ArtPending {
+		t.Errorf("stale art = %q pending=%v, want empty pending URL", stale.AlbumArtUrl, stale.ArtPending)
 	}
 	expired := waitMprisEvent(t, sub.C)
 	if !expired.Stale || expired.Title != "" {

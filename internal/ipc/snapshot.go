@@ -38,6 +38,7 @@ type NowPlaying struct {
 	PlaybackStatus string `json:"playbackStatus"`
 	Shuffle        *bool  `json:"shuffle,omitempty"`
 	LoopStatus     string `json:"loopStatus,omitempty"`
+	Stale          bool   `json:"stale,omitempty"`
 }
 
 // MediaState is the cached now-playing state plus its age, so clients can
