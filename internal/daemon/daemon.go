@@ -239,6 +239,9 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	// 6. Transport Layer
 	go runTransport(ctx, env, bc, tcpListener)
+	// A restart leaves paired Bluetooth devices offline; redial them instead
+	// of waiting for the phone to find us.
+	env.StartBluetoothReconnects(ctx)
 
 	notifySystemdReady()
 

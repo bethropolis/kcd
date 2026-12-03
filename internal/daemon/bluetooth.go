@@ -99,6 +99,38 @@ func (env *transportEnv) DialBluetooth(ctx context.Context, address, expectedPee
 	return nil
 }
 
+// bluetoothReconnectTargets returns paired Bluetooth devices that are offline
+// and therefore need a startup dial.
+func bluetoothReconnectTargets(devs []*device.Device) []*device.Device {
+	var out []*device.Device
+	for _, dev := range devs {
+		if dev.State() != device.StatePaired || dev.IsConnected() || !dev.UsesBluetooth() {
+			continue
+		}
+		out = append(out, dev)
+	}
+	return out
+}
+
+// StartBluetoothReconnects redials paired Bluetooth devices left offline by a
+// daemon restart. Session drops already start the loop; without this, a restart
+// waits for the phone to dial in instead of reconnecting immediately.
+func (env *transportEnv) StartBluetoothReconnects(ctx context.Context) {
+	if env.bluetooth == nil {
+		return
+	}
+	for _, dev := range bluetoothReconnectTargets(env.devices.List()) {
+		if !dev.TryReconnect() {
+			continue
+		}
+		go env.ReconnectBluetoothWithBackoff(ctx, dev)
+	}
+}
+
+// reconnectWarnInterval rate-limits cause-change warnings so an alternating
+// error cannot turn a long outage into a log flood.
+const reconnectWarnInterval = time.Minute
+
 // ReconnectBluetoothWithBackoff redials a paired Bluetooth device until it
 // reconnects, is unpaired, the context ends, or stale_after passes.
 func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev *device.Device) {
@@ -118,6 +150,10 @@ func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev 
 	}
 	attempt := dev.ReconnectAttempt()
 	firstAttempt := true
+	started := time.Now()
+	warned := false
+	lastWarn := time.Time{}
+	lastCause := ""
 
 	logger.Info("bluetooth: starting auto-reconnect",
 		log.String("device_id", dev.ID()),
@@ -129,7 +165,9 @@ func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev 
 			return
 		}
 		lastSeen := dev.LastSeen()
-		if staleAfter > 0 && !lastSeen.IsZero() && time.Since(lastSeen) > staleAfter {
+		// The first attempt is unconditional: startup must try even when the
+		// persisted last_seen is older than the sighting-driven horizon.
+		if !firstAttempt && staleAfter > 0 && !lastSeen.IsZero() && time.Since(lastSeen) > staleAfter {
 			logger.Info("bluetooth: device stale, giving up",
 				log.String("device_id", dev.ID()),
 				log.Duration("stale_after", staleAfter))
@@ -163,9 +201,25 @@ func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev 
 			log.String("address", address),
 			log.Int("attempt", attempt+1))
 		if err := env.DialBluetooth(ctx, address, dev.ID()); err != nil {
-			logger.Debug("bluetooth: reconnect attempt failed",
-				log.String("device_id", dev.ID()),
-				log.Error(err))
+			cause := err.Error()
+			// Surface the first failure and any new cause at warn: a 65-minute
+			// outage must not need debug logging to explain itself.
+			if !warned || (cause != lastCause && time.Since(lastWarn) >= reconnectWarnInterval) {
+				logger.Warn("bluetooth: reconnect attempt failed",
+					log.String("device_id", dev.ID()),
+					log.String("address", address),
+					log.Int("attempt", attempt+1),
+					log.Duration("elapsed", time.Since(started)),
+					log.Error(err))
+				warned = true
+				lastWarn = time.Now()
+			} else {
+				logger.Debug("bluetooth: reconnect attempt failed",
+					log.String("device_id", dev.ID()),
+					log.Int("attempt", attempt+1),
+					log.Error(err))
+			}
+			lastCause = cause
 			attempt++
 			continue
 		}
