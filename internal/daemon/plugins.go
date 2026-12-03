@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
@@ -114,7 +115,9 @@ func setupPlugins(cfg *config.Config, bus *events.Bus, tlsCfg *tls.Config, logge
 	if cfg.Plugins.RemoteSystemVolume {
 		plugins.Register(remotesystemvolume.NewRemoteSystemVolumePlugin(bus, logger))
 	}
-	if cfg.Plugins.Digitizer {
+	if cfg.Plugins.Digitizer && runtime.GOOS == "darwin" {
+		logger.Warn("digitizer: unsupported on macOS")
+	} else if cfg.Plugins.Digitizer {
 		plugins.Register(digitizer.NewDigitizerPlugin(bus, logger))
 	}
 

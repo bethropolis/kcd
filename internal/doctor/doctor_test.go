@@ -1,7 +1,9 @@
 package doctor
 
 import (
+	"errors"
 	"fmt"
+	"strings"
 	"testing"
 )
 
@@ -15,5 +17,28 @@ func TestPortChecksUseConfiguredPort(t *testing.T) {
 	tcp := checkTCPPort(true, port)
 	if tcp.Name != fmt.Sprintf("port %d/tcp open", port) || !tcp.Pass {
 		t.Errorf("tcp check = %+v, want name port %d/tcp open passing", tcp, port)
+	}
+}
+
+func TestDarwinDesktopDependencies(t *testing.T) {
+	available := map[string]bool{"osascript": true, "pbcopy": true, "pbpaste": true, "afplay": true}
+	checks := desktopDependencyChecks("darwin", false, func(name string) (string, error) {
+		if available[name] {
+			return "/usr/bin/" + name, nil
+		}
+		return "", errors.New("missing")
+	})
+	if len(checks) != 6 {
+		t.Fatalf("got %d dependency checks, want 6", len(checks))
+	}
+	for _, check := range checks[:4] {
+		if !check.Pass || check.Optional {
+			t.Errorf("required macOS dependency check = %+v", check)
+		}
+	}
+	for _, check := range checks[4:] {
+		if check.Pass || !check.Optional || !strings.Contains(check.Detail, "install") {
+			t.Errorf("optional macOS dependency check = %+v", check)
+		}
 	}
 }
