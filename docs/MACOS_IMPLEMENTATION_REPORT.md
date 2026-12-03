@@ -17,6 +17,21 @@ dependencies.
   A later WhatsApp-specific test produced no `notification` watch event; that
   app-specific path is still being diagnosed.
 
+## Current feature status
+
+| Feature | Code status | What has been verified on this Mac |
+|---|---|---|
+| Pairing, discovery, ping, file sharing | Implemented | Daemon and phone testing are tracked separately in `MACOS_TESTING.md`; file sharing has not been confirmed in the latest user test. |
+| Clipboard, notifications, volume, battery, ring | Implemented | Platform tests and local tool checks pass. The user confirmed a phone notification reached kcd at least once. |
+| SFTP mounts | Darwin code implemented | Package tests and cross-compiles pass. A live mount is unverified because SSHFS and macFUSE are not installed. |
+| Remote mouse and keyboard | Not implemented for macOS | The existing plugin uses Linux input backends. |
+| Presenter and lock | Not implemented for macOS | Linux-specific screen-size and session-lock mechanisms remain. |
+| Digitizer and Mac media control | Unsupported | Digitizer relies on Linux `uinput`; Mac media control relies on a D-Bus media service. |
+
+This status separates code and automated checks from device-level checks. A
+passing build does not mean that a feature has been exercised with a phone or
+with a required third-party driver.
+
 ## Linux-to-macOS command mapping
 
 | Feature | Linux mechanism | macOS mechanism | macOS notes |
@@ -38,13 +53,13 @@ Milestone A uses macOS-provided command-line tools: `open`, `osascript`,
 tools `osascript`, `pbcopy`, `pbpaste`, and `afplay`; it reports `sshfs` and
 `cliclick` as optional because those features need extra user-installed tools.
 
-No third-party driver or kernel extension was installed or used for the
-existing core support. SFTP now has Darwin-specific mount detection, SSHFS
-process lookup, and unmount handling in code, but has not been exercised with a
-live mount. Testing that path requires a compatible `sshfs` package and
-macFUSE. Remote mouse and keyboard input will require `cliclick` and macOS
-Accessibility permission. These dependencies and permissions are managed by
-the Mac user; kcd does not install drivers or grant permissions itself.
+No third-party driver or kernel extension is installed on this Mac. SFTP now
+has Darwin-specific mount detection, SSHFS process lookup, and unmount handling
+in code, but has not been exercised with a live mount. Testing that path
+requires a compatible `sshfs` package and macFUSE. Remote mouse and keyboard
+input will use `cliclick` and requires macOS Accessibility permission. These
+dependencies and permissions are managed by the Mac user; kcd does not install
+drivers or grant permissions itself.
 
 ## Paths and install options
 
