@@ -1,0 +1,76 @@
+# macOS Support Implementation Report
+
+This report summarizes the macOS support added to kcd, how Linux desktop
+commands map to macOS tools, the system dependencies involved, and the current
+feature limits. The implementation keeps `CGO_ENABLED=0` and adds no Go module
+dependencies.
+
+## Platform and verification
+
+- Built and run on macOS arm64 with Go 1.26.11. The project targets Go 1.26.
+- Darwin arm64 and amd64 binaries cross-build; Linux amd64 still builds as a
+  statically linked binary.
+- Darwin unit tests, integration tests, vet, golangci-lint, and GoReleaser
+  configuration validation passed. Detailed command results are in
+  [MACOS_TESTING.md](MACOS_TESTING.md).
+- The user has tested phone notification delivery successfully at least once.
+  A later WhatsApp-specific test produced no `notification` watch event; that
+  app-specific path is still being diagnosed.
+
+## Linux-to-macOS command mapping
+
+| Feature | Linux mechanism | macOS mechanism | macOS notes |
+|---|---|---|---|
+| Open received files and URLs | `xdg-open` | `open` | URL handling remains restricted to HTTP and HTTPS. Executable and installer file types remain blocked from automatic opening. |
+| Show desktop notifications | `notify-send` or D-Bus | `osascript` with AppleScript `display notification` | Title and body are passed as separate argv values, not interpolated into AppleScript source. Notification close/replace is a no-op on macOS. |
+| Read and write clipboard text | `wl-paste`/`wl-copy` or `xclip` | `pbpaste`/`pbcopy` | Clipboard writes set `LC_CTYPE=UTF-8`; clipboard watch polls once per second. Binary clipboard file packets are skipped. |
+| Read/set system volume | `pactl` or `wpctl` | `osascript` volume settings | Handles devices that return AppleScript `missing value`. |
+| Read local battery | Linux power-supply sysfs | `pmset -g batt` | A shared parser handles percentage and charging state. Desktops without an internal battery report no battery. |
+| Ring the Mac | `paplay`, `play`, or `aplay` with a discovered sound file | `afplay /System/Library/Sounds/Ping.aiff` | Repeats within a bounded background context. |
+| Runtime socket directory | `/run/user/<uid>` or `XDG_RUNTIME_DIR` | `~/Library/Caches/kcd-run` when XDG is unset | `XDG_RUNTIME_DIR` still takes precedence. Socket paths are checked against the Darwin limit before bind. |
+| Daemon startup | systemd user service/socket | per-user LaunchAgent via `launchctl` | Installer places the plist in `~/Library/LaunchAgents`; logs go under `~/Library/Logs/kcd`. |
+
+## Tools and drivers
+
+Milestone A uses macOS-provided command-line tools: `open`, `osascript`,
+`pbcopy`, `pbpaste`, `pmset`, and `afplay`. The doctor checks the required
+tools `osascript`, `pbcopy`, `pbpaste`, and `afplay`; it reports `sshfs` and
+`cliclick` as optional because their features are not part of Milestone A.
+
+No third-party driver or kernel extension was installed or used for Milestone
+A. SFTP mounts are the next planned feature and will require a compatible
+`sshfs` plus macFUSE. Remote mouse and keyboard input will require `cliclick`
+and macOS Accessibility permission. The user installs those dependencies;
+kcd does not install drivers or grant permissions itself.
+
+## Paths and install options
+
+- Config: `~/.config/kcd/kcd.toml` unless XDG config is set.
+- Certificate: `~/.config/kcd/cert.pem` and `key.pem`.
+- Paired devices: `~/.local/state/kcd/devices.json` unless XDG state is set.
+- Default downloads: `~/Downloads/kcd`; `download_dir` overrides it.
+- IPC socket: `~/Library/Caches/kcd-run/kcd/kcd.sock` by default.
+- Run from source: `CGO_ENABLED=0 go build -o bin/kcd ./cmd/kcd`, then
+  `./bin/kcd daemon`.
+- Optional LaunchAgent install: `scripts/install.sh`; remove it with
+  `scripts/uninstall.sh`. The Homebrew cask installs the CLI without loading a
+  LaunchAgent.
+
+The installer copies `packaging/kcd.example.toml` only when the user's config
+does not already exist. It does not overwrite existing settings.
+
+## Implemented support and limits
+
+- Pairing, discovery, reconnect, ping, and file sharing use the existing
+  protocol and transport. Local Network permission may be needed.
+- Clipboard support on macOS is text-only.
+- Notifications show but cannot be closed or replaced through `osascript`.
+- Volume, battery status, and ringing use the built-in macOS tools above.
+- The digitizer plugin is not registered on macOS because it depends on Linux
+  `uinput`.
+- MPRIS remains registered so kcd can control phone media; controlling Mac
+  media still requires a D-Bus media service and is unsupported here.
+- SFTP mounts, mouse/keyboard input, presenter control, and locking are not
+  implemented yet. Their next steps are tracked in
+  [MACOS_SUPPORT.md](MACOS_SUPPORT.md).
+
