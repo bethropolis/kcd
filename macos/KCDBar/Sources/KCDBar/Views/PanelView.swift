@@ -26,8 +26,6 @@ struct PanelView: View {
     @State private var isFileImporterPresented = false
     @State private var hoveredDeviceID: String?
     @State private var replyDrafts: [String: String] = [:]
-    @State private var scrollOffset: CGFloat = 0
-    @State private var isMediaPinned = false
     @State private var selectedMediaDeviceID: String?
     @State private var isPagingMedia = false
 
@@ -98,73 +96,36 @@ struct PanelView: View {
         Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })
     }
 
-    private var mediaProgress: Double {
-        min(1, max(0, Double(scrollOffset / 120)))
-    }
-
-    private func updateScrollPosition() {
-        guard selectedMedia != nil else {
-            isMediaPinned = false
-            return
-        }
-        if isMediaPinned {
-            if scrollOffset < 88 { isMediaPinned = false }
-        } else if scrollOffset > 120 {
-            isMediaPinned = true
-        }
+    private var mediaExpandedHeight: CGFloat {
+        guard let media = selectedMedia?.media else { return 0 }
+        return MediaCardView.expandedHeight(for: media, hasError: quickActions.error != nil)
     }
 
     var body: some View {
         VStack(spacing: 0) {
-            ZStack(alignment: .top) {
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 0) {
-                        GeometryReader { proxy in
-                            Color.clear.preference(key: PanelScrollOffsetKey.self,
-                                                   value: -proxy.frame(in: .named("panelScroll")).minY)
-                        }
-                        .frame(height: 0)
-
-                        if let media = selectedMedia {
-                            MediaCardView(media: media.media, deviceID: media.device.id,
-                                          connected: true, pluginEnabled: capabilities?.plugins["MPRIS"] != false,
-                                          isPanelOpen: isPanelOpen, actions: quickActions, layout: .featured,
-                                          collapseProgress: mediaProgress, deviceName: media.device.name,
-                                          onMediaPage: pageMedia)
-                                .padding(.vertical, 7)
-                                .transition(.opacity)
-                        }
-
-                        deviceList
-                        divider
-                        quickActionsSection
-
-                        if !transfers.isEmpty { activitySection }
-                        if !selectedDeviceNotifications.isEmpty { notificationSection }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.bottom, 10)
-                }
-                .coordinateSpace(name: "panelScroll")
-                .onPreferenceChange(PanelScrollOffsetKey.self) { value in
-                    scrollOffset = value
-                    updateScrollPosition()
-                }
-                .scrollIndicators(.hidden)
-
-                if isMediaPinned, let media = selectedMedia {
+            CollapsingMediaScrollContainer(expandedHeight: mediaExpandedHeight,
+                                           hasPlayer: selectedMedia != nil,
+                                           isPanelOpen: isPanelOpen,
+                                           reduceTransparency: reduceTransparency) { progress in
+                if let media = selectedMedia {
                     MediaCardView(media: media.media, deviceID: media.device.id,
                                   connected: true, pluginEnabled: capabilities?.plugins["MPRIS"] != false,
-                                  isPanelOpen: isPanelOpen, actions: quickActions, layout: .sticky,
-                                  collapseProgress: 1, deviceName: media.device.name,
+                                  isPanelOpen: isPanelOpen, actions: quickActions, layout: .featured,
+                                  collapseProgress: Double(progress), deviceName: media.device.name,
                                   onMediaPage: pageMedia)
-                        .padding(.horizontal, 14)
-                        .frame(height: 54)
-                        .background(.ultraThinMaterial)
-                        .overlay(alignment: .bottom) { Divider().padding(.horizontal, 14) }
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                        .zIndex(1)
+                } else {
+                    EmptyView()
                 }
+            } content: {
+                VStack(alignment: .leading, spacing: 0) {
+                    deviceList
+                    divider
+                    quickActionsSection
+                    if !transfers.isEmpty { activitySection }
+                    if !selectedDeviceNotifications.isEmpty { notificationSection }
+                }
+                .padding(.horizontal, 14)
+                .padding(.bottom, 10)
             }
 
             footer
@@ -184,7 +145,6 @@ struct PanelView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: expandedDeviceID)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: otherDevicesExpanded)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: moreActionsExpanded)
-        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: isMediaPinned)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: selectedMedia?.device.id)
         .confirmationDialog(confirmationTitle, isPresented: confirmationPresented) {
             switch confirmation {
@@ -624,10 +584,183 @@ struct PanelView: View {
     }
 }
 
-private struct PanelScrollOffsetKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = nextValue()
+private struct CollapsingMediaScrollContainer<Player: View, Content: View>: View {
+    let expandedHeight: CGFloat
+    let hasPlayer: Bool
+    let isPanelOpen: Bool
+    let reduceTransparency: Bool
+    private let player: (CGFloat) -> Player
+    private let content: () -> Content
+
+    @State private var scrollOffset: CGFloat = 0
+
+    private var headerExpandedHeight: CGFloat {
+        hasPlayer ? expandedHeight + 16 : 0
+    }
+
+    private var collapseDistance: CGFloat {
+        max(0, headerExpandedHeight - 80)
+    }
+
+    private var progress: CGFloat {
+        guard hasPlayer, collapseDistance > 0 else { return 0 }
+        return min(1, max(0, scrollOffset / collapseDistance))
+    }
+
+    init(expandedHeight: CGFloat, hasPlayer: Bool, isPanelOpen: Bool,
+         reduceTransparency: Bool,
+         @ViewBuilder player: @escaping (CGFloat) -> Player,
+         @ViewBuilder content: @escaping () -> Content) {
+        self.expandedHeight = expandedHeight
+        self.hasPlayer = hasPlayer
+        self.isPanelOpen = isPanelOpen
+        self.reduceTransparency = reduceTransparency
+        self.player = player
+        self.content = content
+    }
+
+    var body: some View {
+        GeometryReader { scrollGeometry in
+            ScrollViewReader { scrollProxy in
+                ZStack(alignment: .top) {
+                    ScrollView {
+                        VStack(spacing: 0) {
+                            if hasPlayer {
+                                Color.clear
+                                    .frame(height: headerExpandedHeight)
+                                    .overlay(alignment: .topLeading) {
+                                        ScrollOffsetProbe { scrollOffset = $0 }
+                                            .frame(width: 1, height: 1)
+                                            .allowsHitTesting(false)
+                                    }
+                                    .id("mediaTop")
+                            }
+
+                            content()
+                                .frame(minHeight: hasPlayer
+                                       ? max(0, scrollGeometry.size.height - headerExpandedHeight)
+                                       : 0,
+                                       alignment: .topLeading)
+
+                            if hasPlayer {
+                                Color.clear.frame(height: collapseDistance)
+                            }
+                        }
+                    }
+                    .scrollIndicators(.hidden)
+
+                    if hasPlayer {
+                        player(progress)
+                            .frame(height: interpolate(expandedHeight, 72, progress))
+                            .padding(.top, interpolate(8, 4, progress))
+                            .padding(.horizontal, 14)
+                            .frame(height: interpolate(headerExpandedHeight, 80, progress), alignment: .top)
+                            .background {
+                                Group {
+                                    if reduceTransparency {
+                                        Color(nsColor: .windowBackgroundColor)
+                                    } else if #available(macOS 26.0, *) {
+                                        Color.clear.glassEffect(.regular, in: Rectangle())
+                                    } else {
+                                        Rectangle().fill(.ultraThinMaterial)
+                                    }
+                                }
+                                .opacity(progress)
+                            }
+                            .overlay(alignment: .bottom) {
+                                Divider().padding(.horizontal, 14).opacity(progress)
+                            }
+                            .zIndex(1)
+                    }
+                }
+                .onAppear {
+                    if isPanelOpen, hasPlayer { scrollProxy.scrollTo("mediaTop", anchor: .top) }
+                }
+                .onChange(of: isPanelOpen) { _, isOpen in
+                    guard isOpen, hasPlayer else { return }
+                    scrollOffset = 0
+                    scrollProxy.scrollTo("mediaTop", anchor: .top)
+                }
+            }
+        }
+    }
+
+    private func interpolate(_ expanded: CGFloat, _ compact: CGFloat, _ progress: CGFloat) -> CGFloat {
+        expanded + (compact - expanded) * progress
+    }
+}
+
+private struct ScrollOffsetProbe: NSViewRepresentable {
+    let onChange: (CGFloat) -> Void
+
+    func makeNSView(context: Context) -> ScrollOffsetProbeView {
+        let view = ScrollOffsetProbeView()
+        view.onChange = onChange
+        return view
+    }
+
+    func updateNSView(_ view: ScrollOffsetProbeView, context: Context) {
+        view.onChange = onChange
+        view.attachToScrollView()
+    }
+}
+
+private final class ScrollOffsetProbeView: NSView {
+    var onChange: ((CGFloat) -> Void)?
+    private weak var observedClipView: NSClipView?
+    private var boundsObserver: NSObjectProtocol?
+    private var lastPublishedOffset: CGFloat?
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        attachToScrollView()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        attachToScrollView()
+    }
+
+    func attachToScrollView() {
+        guard let clipView = enclosingScrollView?.contentView else { return }
+        guard observedClipView !== clipView else {
+            publishOffset()
+            return
+        }
+
+        detachFromScrollView()
+        observedClipView = clipView
+        clipView.postsBoundsChangedNotifications = true
+        boundsObserver = NotificationCenter.default.addObserver(
+            forName: NSView.boundsDidChangeNotification,
+            object: clipView,
+            queue: .main
+        ) { [weak self] _ in
+            self?.publishOffset()
+        }
+        publishOffset()
+    }
+
+    private func publishOffset() {
+        let offset = max(0, observedClipView?.bounds.origin.y ?? 0)
+        guard lastPublishedOffset.map({ abs($0 - offset) > 0.1 }) ?? true else { return }
+        lastPublishedOffset = offset
+        onChange?(offset)
+    }
+
+    private func detachFromScrollView() {
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+            self.boundsObserver = nil
+        }
+        observedClipView = nil
+        lastPublishedOffset = nil
+    }
+
+    deinit {
+        if let boundsObserver {
+            NotificationCenter.default.removeObserver(boundsObserver)
+        }
     }
 }
 

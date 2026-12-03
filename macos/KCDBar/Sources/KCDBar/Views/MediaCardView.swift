@@ -3,7 +3,11 @@ import SwiftUI
 import KCDKit
 
 struct MediaCardView: View {
-    enum Layout: Equatable { case featured, compact, sticky }
+    enum Layout: Equatable { case featured, compact }
+
+    static func expandedHeight(for media: KCDMediaState, hasError: Bool) -> CGFloat {
+        (media.length > 0 ? 256 : 217) + (hasError ? 20 : 0)
+    }
 
     let media: KCDMediaState
     let deviceID: String
@@ -31,32 +35,23 @@ struct MediaCardView: View {
     }
 
     private var isCompact: Bool { layout == .compact }
-    private var isSticky: Bool { layout == .sticky || (layout == .featured && collapseProgress >= 0.8) }
+    private var collapse: CGFloat { min(1, max(0, collapseProgress)) }
+    private var isVolumeScrollActive: Bool { !isCompact && collapse >= 0.8 }
 
     var body: some View {
-        VStack(spacing: isCompact || isSticky ? 4 : 8) {
+        Group {
             if isCompact {
-                compactTrackHeader
-                if media.length > 0 { positionControls }
-                transportControls
-            } else if isSticky {
-                stickyTrackHeader
+                VStack(spacing: 5) {
+                    compactTrackHeader
+                    if media.length > 0 { positionControls(progress: 0) }
+                    transportControls
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 3)
             } else {
-                featuredTrackHeader
-                if collapseProgress < 0.68, media.length > 0 {
-                    positionControls.transition(.opacity)
-                }
-                if collapseProgress < 0.45 {
-                    transportControls.transition(.opacity.combined(with: .move(edge: .top)))
-                }
-            }
-            if let error = actions.error {
-                Text(error).font(.system(size: 10)).foregroundStyle(.red)
-                    .lineLimit(2).multilineTextAlignment(.center)
+                featuredPlayer(progress: collapse)
             }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, isCompact || isSticky ? 2 : 7)
         .contentShape(Rectangle())
         .onHover { isHovered = $0 }
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
@@ -80,81 +75,155 @@ struct MediaCardView: View {
             }
         }
         .onDisappear { volumeDebounceTask?.cancel() }
-        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.86),
-                   value: collapseProgress < 0.45)
+        .animation(reduceMotion ? .easeInOut(duration: 0.12) : nil, value: collapse)
     }
 
-    private var artistText: some View {
-        Text(media.artist.isEmpty ? "Unknown Artist" : media.artist)
-            .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(1)
-    }
+    private func featuredPlayer(progress: CGFloat) -> some View {
+        let fullHeight = Self.expandedHeight(for: media, hasError: actions.error != nil)
+        return GeometryReader { geometry in
+            let width = geometry.size.width
+            let p = progress
+            let artSize = interpolate(112, 48, p)
+            let artX = interpolate(width / 2, 24, p)
+            let artY = interpolate(60, 28, p)
+            let textWidth = max(32, width - 56 - 88 - 4)
+            let titleWidth = interpolate(width, textWidth, p)
+            let titleLeft = interpolate(0, 56, p)
+            let titleX = titleLeft + titleWidth / 2
+            let alignmentProgress = textAlignmentProgress(p)
 
-    private var featuredTrackHeader: some View {
-        let collapsed = collapseProgress >= 0.45
-        let artSize = 112 - 64 * min(1, max(0, collapseProgress))
-        let layout: AnyLayout = collapsed ? AnyLayout(HStackLayout(spacing: 9)) : AnyLayout(VStackLayout(spacing: 5))
-        return layout {
-            featuredArtwork(size: artSize)
-            VStack(alignment: collapsed ? .leading : .center, spacing: 2) {
-                Text(media.title)
-                    .font(.system(size: collapsed ? 12 : 14, weight: .semibold))
-                    .lineLimit(1)
+            ZStack(alignment: .topLeading) {
+                featuredArtwork(size: artSize, cornerRadius: interpolate(12, 8, p))
+                    .position(x: artX, y: artY)
+
+                transitioningText(media.title, size: interpolate(14, 12, p),
+                                  weight: .semibold, width: titleWidth,
+                                  alignmentProgress: alignmentProgress)
                     .accessibilityAddTraits(.isHeader)
-                artistText
+                    .position(x: titleX, y: interpolate(130, 18, p))
+
+                transitioningText(media.artist.isEmpty ? "Unknown Artist" : media.artist,
+                                  size: interpolate(11, 10, p), width: titleWidth,
+                                  alignmentProgress: alignmentProgress, secondary: true)
+                    .position(x: titleX, y: interpolate(147, 35, p))
+
+                if media.length > 0 {
+                    positionControls(progress: p)
+                        .frame(width: width, height: interpolate(31, 4, p))
+                        .position(x: width / 2, y: interpolate(178, 66, p))
+                }
+
+                featuredTransportControls(progress: p)
+                    .position(x: interpolate(width / 2, width - 44, p),
+                              y: interpolate(media.length > 0 ? 226 : 187, 28, p))
+
+                if let error = actions.error {
+                    Text(error)
+                        .font(.system(size: 10))
+                        .foregroundStyle(.red)
+                        .lineLimit(1)
+                        .opacity(1 - p)
+                        .position(x: width / 2, y: fullHeight - 8)
+                }
             }
-            .frame(maxWidth: .infinity, alignment: collapsed ? .leading : .center)
-            if collapsed { miniTransportControls }
+            .frame(width: width, height: geometry.size.height, alignment: .topLeading)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Media player for \(deviceName)")
         }
-        .frame(maxWidth: .infinity, minHeight: collapsed ? 52 : nil)
+        .frame(height: interpolate(fullHeight, 72, progress))
     }
 
-    private var miniTransportControls: some View {
-        HStack(spacing: 1) {
-            miniTransportButton("backward.fill", label: "Previous track",
-                                enabled: controlsEnabled && media.canGoPrevious, action: "Previous")
-            miniTransportButton(media.isPlaying ? "pause.fill" : "play.fill",
-                                label: media.isPlaying ? "Pause" : "Play",
-                                enabled: controlsEnabled && (media.isPlaying ? media.canPause : media.canPlay),
-                                action: media.isPlaying ? "Pause" : "Play")
-            miniTransportButton("forward.fill", label: "Next track",
-                                enabled: controlsEnabled && media.canGoNext, action: "Next")
+    private func featuredTransportControls(progress: CGFloat) -> some View {
+        HStack(spacing: interpolate(32, 2, progress)) {
+            featuredTransportButton("backward.fill", label: "Previous track",
+                                    enabled: controlsEnabled && media.canGoPrevious,
+                                    action: "Previous", progress: progress)
+            featuredTransportButton(media.isPlaying ? "pause.fill" : "play.fill",
+                                    label: media.isPlaying ? "Pause" : "Play",
+                                    enabled: controlsEnabled && (media.isPlaying ? media.canPause : media.canPlay),
+                                    action: media.isPlaying ? "Pause" : "Play", progress: progress)
+            featuredTransportButton("forward.fill", label: "Next track",
+                                    enabled: controlsEnabled && media.canGoNext,
+                                    action: "Next", progress: progress)
         }
-        .transition(.opacity.combined(with: .scale(scale: 0.9)))
+        .frame(height: interpolate(46, 28, progress))
     }
 
-    private func miniTransportButton(_ symbol: String, label: String, enabled: Bool, action: String) -> some View {
-        Button { actions.performMediaAction(deviceID: deviceID, player: media.player, action: action) } label: {
+    private func featuredTransportButton(_ symbol: String, label: String, enabled: Bool,
+                                         action: String, progress: CGFloat) -> some View {
+        Button {
+            actions.performMediaAction(deviceID: deviceID, player: media.player, action: action)
+        } label: {
             Image(systemName: symbol)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: interpolate(20, 12, progress), weight: .medium))
                 .foregroundStyle(.primary)
-                .frame(width: 27, height: 32)
+                .frame(width: interpolate(44, 28, progress), height: interpolate(44, 28, progress))
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .disabled(!enabled || actions.isPerformingAction)
         .accessibilityLabel(label)
+        .help(label)
     }
 
-    private func featuredArtwork(size: CGFloat) -> some View {
+    private func interpolate(_ expanded: CGFloat, _ compact: CGFloat, _ progress: CGFloat) -> CGFloat {
+        expanded + (compact - expanded) * progress
+    }
+
+    private func textAlignmentProgress(_ progress: CGFloat) -> CGFloat {
+        let phase = min(1, max(0, (progress - 0.2) / 0.6))
+        return phase * phase * (3 - 2 * phase)
+    }
+
+    private func transitioningText(_ value: String, size: CGFloat, weight: Font.Weight? = nil,
+                                   width: CGFloat, alignmentProgress: CGFloat,
+                                   secondary: Bool = false) -> some View {
+        let font = weight.map { Font.system(size: size, weight: $0) } ?? Font.system(size: size)
+        let color: Color = secondary ? .secondary : .primary
+        return ZStack {
+            Text(value)
+                .font(font)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .multilineTextAlignment(.center)
+                .frame(width: width, alignment: .center)
+                .opacity(1 - alignmentProgress)
+
+            Text(value)
+                .font(font)
+                .foregroundStyle(color)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .multilineTextAlignment(.leading)
+                .frame(width: width, alignment: .leading)
+                .opacity(alignmentProgress)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(value)
+    }
+
+    private func featuredArtwork(size: CGFloat, cornerRadius: CGFloat = 12) -> some View {
         MediaArtwork(source: media.albumArtUrl, title: media.title)
             .frame(width: size, height: size)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .shadow(color: .black.opacity(0.12), radius: 7, x: 0, y: 3)
             .overlay(alignment: .leading) {
                 if isVolumeVisible, media.volume >= 0 {
                     VolumeLevelView(volume: Int(volumePosition))
                         .offset(x: -34)
+                        .opacity(max(0, 1 - collapse * 2))
                         .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
             }
             .overlay {
-                if isSticky, media.volume >= 0, controlsEnabled {
+                if isVolumeScrollActive, media.volume >= 0, controlsEnabled {
                     VolumeScrollCatcher { deltaX, deltaY in
                         if abs(deltaX) > abs(deltaY), !isCompact, let onMediaPage {
                             onMediaPage(deltaX < 0 ? 1 : -1)
                             return true
                         }
-                        if isSticky {
+                        if isVolumeScrollActive {
                             adjustVolume(by: deltaY)
                             return true
                         } else {
@@ -198,34 +267,22 @@ struct MediaCardView: View {
         }
     }
 
-    private var stickyTrackHeader: some View {
-        HStack(spacing: 8) {
-            featuredArtwork(size: 38)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(media.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                artistText
-            }
-            Spacer(minLength: 2)
-            miniTransportControls
-        }
-        .frame(maxWidth: .infinity, minHeight: 48)
-    }
-
     @ViewBuilder
-    private var positionControls: some View {
+    private func positionControls(progress: CGFloat) -> some View {
         if media.isPlaying && isPanelOpen {
             TimelineView(.periodic(from: .now, by: 1.0 / 12.0)) { context in
-                positionBar(at: Int64(context.date.timeIntervalSince1970 * 1000))
+                positionBar(at: Int64(context.date.timeIntervalSince1970 * 1000), progress: progress)
             }
         } else {
-            positionBar(at: Int64(Date().timeIntervalSince1970 * 1000))
+            positionBar(at: Int64(Date().timeIntervalSince1970 * 1000), progress: progress)
         }
     }
 
-    private func positionBar(at nowMs: Int64) -> some View {
+    private func positionBar(at nowMs: Int64, progress: CGFloat) -> some View {
         let live = media.livePosition(atUnixMillis: nowMs)
         let shown = isSeeking ? Int64(seekPosition) : live
-        return VStack(spacing: 2) {
+        let timeOpacity = max(0, 1 - progress * 2)
+        return VStack(spacing: 2 * timeOpacity) {
             GeometryReader { geometry in
                 let fraction = min(1, max(0, Double(shown) / Double(max(media.length, 1))))
                 ZStack(alignment: .leading) {
@@ -241,7 +298,7 @@ struct MediaCardView: View {
                 .frame(maxHeight: .infinity)
                 .contentShape(Rectangle().inset(by: -8))
                 .onHover { isSeekHovered = $0 }
-                .gesture(DragGesture(minimumDistance: 0)
+                .highPriorityGesture(DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         guard media.canSeek else { return }
                         isSeeking = true
@@ -267,7 +324,7 @@ struct MediaCardView: View {
                                      position: max(0, min(media.length, shown + delta)))
                 }
             }
-            .frame(height: 17)
+            .frame(height: interpolate(17, 4, progress))
             HStack {
                 Text(formatTime(shown))
                 Spacer()
@@ -275,6 +332,9 @@ struct MediaCardView: View {
             }
             .font(.system(size: 10).monospacedDigit())
             .foregroundStyle(.secondary)
+            .frame(height: 12 * timeOpacity)
+            .opacity(timeOpacity)
+            .clipped()
         }
     }
 
