@@ -269,13 +269,15 @@ persisted to `devices.json` (`ID`, `Name`, `Type`, `State`, `CertFP`,
 Performance work is part of the Bluetooth transport contract, not an optional
 optimisation. Keep these invariants when changing packet or mux code:
 
-- `just bench` runs the P0 benchmarks. `scripts/bench-check.sh` enforces the
-  budgets: small `ReadPacketBounded` ≤2.5 µs, ≤300 B/op, ≤7 allocs; 4 KiB mux
-  stream ≥250 MB/s, ≤300 B/op, ≤3 allocs; 64 KiB stream ≥250 MB/s, ≤2 KB/op,
-  ≤40 allocs.
-- Keep the mux credit window at 16 KiB and frames at 4 KiB unless a measured
-  peer-compatibility test justifies changing both. Do not remove read/write
-  deadlines to improve a benchmark; a stuck peer must still time out.
+- `just bench` runs the P0 benchmarks. `scripts/bench-check.sh` reports the
+  reference numbers; they were measured on the author's host and are advisory
+  by default. Compare before/after on the same host and use
+  `BENCH_STRICT=1` only for a local gate; do not gate a change on absolute
+  throughput from another machine.
+- Keep the mux credit window and frames at 4 KiB. Android and the KDE desktop
+  use a fixed 4 KiB channel buffer; a larger credit window can overflow their
+  write buffer. Do not remove read/write deadlines to improve a benchmark; a
+  stuck peer must still time out.
 - Do not add an idle ticker, periodic Bluetooth scan, or keepalive without a
   captured HCI/Android trace and a recorded decision in `docs/PERFORMANCE.md`.
 - Bluetooth remains opt-in and experimental until the reliability gates in

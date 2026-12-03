@@ -23,9 +23,12 @@ const (
 	frameReadCredit      byte = 3
 	frameWrite           byte = 4
 
-	frameHeaderLen   = 19
-	channelBuffer    = 4096
-	channelWindow    = 16 * 1024
+	frameHeaderLen = 19
+	channelBuffer  = 4096
+	// Android and the KDE desktop both use a 4096-byte channel buffer. Granting
+	// more read credit lets their fixed-size write buffers overflow; keep the
+	// window equal to the frame size.
+	channelWindow    = channelBuffer
 	maxChannels      = 64
 	maxRecentClosed  = 64
 	maxChannelCredit = 1 << 20
