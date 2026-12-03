@@ -20,6 +20,10 @@ func (p *MousepadPlugin) handleMove(body MousepadBody) {
 	if body.Dx == 0 && body.Dy == 0 {
 		return
 	}
+	if p.useCliclick {
+		p.handleCliclickMove(body)
+		return
+	}
 	if body.Scroll {
 		if p.useUinput {
 			if body.Dy > 0 {
@@ -54,6 +58,10 @@ func (p *MousepadPlugin) handleMove(body MousepadBody) {
 }
 
 func (p *MousepadPlugin) handleEvent(body MousepadBody) {
+	if p.useCliclick {
+		p.handleCliclickEvent(body)
+		return
+	}
 	// 1. Mouse Actions
 	if body.SingleClick {
 		if p.useUinput {

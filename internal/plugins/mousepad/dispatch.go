@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -14,6 +16,14 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	var body MousepadBody
 	if err := json.Unmarshal(pkt.Body, &body); err != nil {
 		return fmt.Errorf("mousepad: decode body: %w", err)
+	}
+	if p.useCliclick {
+		if len(body.Key) > maxCliclickTextBytes || strings.IndexByte(body.Key, 0) >= 0 {
+			return fmt.Errorf("mousepad: reject invalid cliclick text input")
+		}
+		if !validCliclickDelta(body.Dx) || !validCliclickDelta(body.Dy) {
+			return fmt.Errorf("mousepad: reject invalid cliclick pointer delta")
+		}
 	}
 
 	isPointerMove := (body.Dx != 0 || body.Dy != 0) && !body.Scroll && !body.SingleClick && !body.DoubleClick &&
@@ -36,7 +46,24 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	return nil
 }
 
+const maxCliclickTextBytes = 4096
+
+func validCliclickDelta(value float64) bool {
+	// Oversized pointer deltas can wrap when the shared motion coalescer converts
+	// them to int32 and could move the cursor unpredictably.
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= -1_000_000 && value <= 1_000_000
+}
+
 const minMoveInterval = 8 * time.Millisecond
+
+func (p *MousepadPlugin) moveInterval() time.Duration {
+	if p.useCliclick {
+		// Cliclick exits after each command, so combine touchpad deltas into
+		// fewer invocations instead of launching a process for every packet.
+		return 33 * time.Millisecond
+	}
+	return minMoveInterval
+}
 
 // worker is the single persistent goroutine that processes all mousepad events.
 func (p *MousepadPlugin) worker() {
@@ -122,7 +149,8 @@ func (p *MousepadPlugin) worker() {
 
 				// Check rate limit: flush at most every ~8ms
 				sinceLast := time.Since(lastMoveFlush)
-				if sinceLast >= minMoveInterval {
+				interval := p.moveInterval()
+				if sinceLast >= interval {
 					if moveTimer != nil {
 						moveTimer.Stop()
 						moveTimerCh = nil
@@ -130,7 +158,7 @@ func (p *MousepadPlugin) worker() {
 					flushMove()
 				} else {
 					if moveTimer == nil {
-						moveTimer = time.NewTimer(minMoveInterval - sinceLast)
+						moveTimer = time.NewTimer(interval - sinceLast)
 						moveTimerCh = moveTimer.C
 					}
 					break
@@ -142,6 +170,9 @@ func (p *MousepadPlugin) worker() {
 
 // Close stops the background worker goroutine and releases resources.
 func (p *MousepadPlugin) Close() error {
+	if p.useCliclick {
+		p.releaseCliclickButton()
+	}
 	p.cancel()
 	p.xdotoolMu.Lock()
 	if p.xdotoolIn != nil {

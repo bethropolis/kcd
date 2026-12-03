@@ -59,7 +59,7 @@ If a Linux file loses its suffix-free name, rename its tests to match.
   omits Linux's `kernel_cache` option. The code needs macFUSE and a compatible
   SSHFS package, which are not installed here, so a real mount/browse/unmount
   test is still pending.
-- [ ] **Mouse and keyboard** (`internal/plugins/mousepad`): add a macOS backend using `cliclick` (move, click, type). Scrolling needs another solution. Needs Accessibility permission.
+- [x] **Mouse and keyboard code** (`internal/plugins/mousepad`): a `cliclick` backend handles movement, left/right clicks, dragging, typing, modifiers, and supported special keys. Middle-click and scrolling need another solution. Needs `cliclick` and Accessibility permission; live testing is pending.
 - [ ] **Presenter** (`internal/plugins/presenter`): new screen-size lookup; move the cursor with `cliclick`.
 - [ ] **Lock** (`internal/plugins/lockdevice`): replace `loginctl`. Test `pmset displaysleepnow` (locks only if a password is required immediately). Report unlock and lock state as unsupported.
 

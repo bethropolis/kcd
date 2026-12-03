@@ -76,9 +76,9 @@ func (c *Config) Validate() error {
 
 	// Mousepad backend validation
 	switch c.Mousepad.Backend {
-	case "auto", "ydotool", "xdotool", "uinput":
+	case "auto", "ydotool", "xdotool", "uinput", "cliclick":
 	default:
-		return fmt.Errorf("config: invalid mousepad backend %q (expected auto, ydotool, xdotool)", c.Mousepad.Backend)
+		return fmt.Errorf("config: invalid mousepad backend %q (expected auto, ydotool, xdotool, uinput, cliclick)", c.Mousepad.Backend)
 	}
 
 	return nil

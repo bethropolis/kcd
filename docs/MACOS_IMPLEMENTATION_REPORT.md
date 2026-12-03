@@ -24,7 +24,7 @@ dependencies.
 | Pairing, discovery, ping, file sharing | Implemented | Daemon and phone testing are tracked separately in `MACOS_TESTING.md`; file sharing has not been confirmed in the latest user test. |
 | Clipboard, notifications, volume, battery, ring | Implemented | Platform tests and local tool checks pass. The user confirmed a phone notification reached kcd at least once. |
 | SFTP mounts | Darwin code implemented | Package tests and cross-compiles pass. A live mount is unverified because SSHFS and macFUSE are not installed. |
-| Remote mouse and keyboard | Not implemented for macOS | The existing plugin uses Linux input backends. |
+| Remote mouse and keyboard | Partial Darwin backend implemented | Package checks pass; live input is unverified because cliclick and Accessibility permission are not configured. Middle-click and scrolling are unsupported. |
 | Presenter and lock | Not implemented for macOS | Linux-specific screen-size and session-lock mechanisms remain. |
 | Digitizer and Mac media control | Unsupported | Digitizer relies on Linux `uinput`; Mac media control relies on a D-Bus media service. |
 
@@ -43,6 +43,7 @@ with a required third-party driver.
 | Read local battery | Linux power-supply sysfs | `pmset -g batt` | A shared parser handles percentage and charging state. Desktops without an internal battery report no battery. |
 | Ring the Mac | `paplay`, `play`, or `aplay` with a discovered sound file | `afplay /System/Library/Sounds/Ping.aiff` | Repeats within a bounded background context. |
 | Detect and release SFTP mounts | `/proc/mounts`, `/proc/<pid>/cmdline`, `fusermount` | `unix.Getfsstat`, `ps -axo pid=,command= -ww`, `umount`, then guarded `diskutil unmount force` | Requires a compatible SSHFS package and macFUSE driver; no live mount has been tested yet. Linux continues to use `/proc` and `fusermount`. |
+| Remote mouse and keyboard | `uinput`, `xdotool`, or `ydotool` | `cliclick` commands: `m:+dx,+dy`, `c:.`, `rc:.`, `dd:./dm:.../du:.`, `t:text`, and `kp:key` | Requires Accessibility permission for the process controlling kcd. Movement packets are coalesced because cliclick exits after processing its arguments. Middle-click and scrolling are unsupported. |
 | Runtime socket directory | `/run/user/<uid>` or `XDG_RUNTIME_DIR` | `~/Library/Caches/kcd-run` when XDG is unset | `XDG_RUNTIME_DIR` still takes precedence. Socket paths are checked against the Darwin limit before bind. |
 | Daemon startup | systemd user service/socket | per-user LaunchAgent via `launchctl` | Installer places the plist in `~/Library/LaunchAgents`; logs go under `~/Library/Logs/kcd`. |
 
@@ -57,9 +58,10 @@ No third-party driver or kernel extension is installed on this Mac. SFTP now
 has Darwin-specific mount detection, SSHFS process lookup, and unmount handling
 in code, but has not been exercised with a live mount. Testing that path
 requires a compatible `sshfs` package and macFUSE. Remote mouse and keyboard
-input will use `cliclick` and requires macOS Accessibility permission. These
-dependencies and permissions are managed by the Mac user; kcd does not install
-drivers or grant permissions itself.
+input uses `cliclick` and requires macOS Accessibility permission. The tool is
+not installed and live input has not been verified. These dependencies and
+permissions are managed by the Mac user; kcd does not install drivers or grant
+permissions itself.
 
 ## Paths and install options
 
@@ -89,6 +91,8 @@ does not already exist. It does not overwrite existing settings.
 - MPRIS remains registered so kcd can control phone media; controlling Mac
   media still requires a D-Bus media service and is unsupported here.
 - SFTP has Darwin code but still needs live macFUSE/SSHFS verification.
-  Mouse/keyboard input, presenter control, and locking remain unimplemented;
-  their next steps are tracked in [MACOS_SUPPORT.md](MACOS_SUPPORT.md).
+- Mouse and keyboard support is partial: cliclick handles movement, left/right
+  clicks, drag, typing, modifiers, and mapped special keys. Middle-click,
+  scrolling, and live testing remain open. Presenter control and locking are
+  unimplemented. See [MACOS_SUPPORT.md](MACOS_SUPPORT.md).
 

@@ -43,6 +43,14 @@ recognizes macFUSE's `macfuse`/`macfuse_*` names and the legacy `osxfuse` name;
 the mount and unmount behavior still needs confirmation against an installed
 driver and SSHFS package.
 
+The macOS mouse and keyboard backend now maps input to the optional `cliclick`
+tool. `CGO_ENABLED=0 go test -p 1 ./internal/plugins/mousepad ./internal/config`,
+`go vet` for those packages, and `golangci-lint run` pass. Static builds pass for
+macOS arm64/amd64 and Linux amd64. Homebrew `cliclick` 5.1 was installed, and
+its `-m test` mode accepted the mapped commands without performing input. Live
+pointer/keyboard input is not verified because Accessibility permission is not
+enabled. The backend does not currently support middle-click or scrolling.
+
 ## Device verification
 
 Pending: pairing, reconnect, ping, file sharing, clipboard, notifications,

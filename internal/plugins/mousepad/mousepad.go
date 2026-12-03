@@ -3,6 +3,7 @@ package mousepad
 import (
 	"context"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
@@ -32,8 +33,9 @@ func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors .
 		cancel:    cancel,
 	}
 
-	// Try uinput first if auto or explicit
-	if cfg.Backend == "auto" || cfg.Backend == "uinput" {
+	if runtime.GOOS == "darwin" && (cfg.Backend == "auto" || cfg.Backend == "cliclick") {
+		p.useCliclick = true
+	} else if cfg.Backend == "auto" || cfg.Backend == "uinput" {
 		if err := p.initUinput(); err != nil {
 			p.logger.Warn("uinput initialization failed, falling back to legacy backends", log.Error(err))
 		} else {
@@ -42,14 +44,21 @@ func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors .
 		}
 	}
 
-	if !p.useUinput {
+	if !p.useUinput && !p.useCliclick {
 		switch cfg.Backend {
 		case "ydotool":
 			p.useYdotool = true
 		case "xdotool":
 			p.useYdotool = false
-		default: // auto
+		case "cliclick":
+			p.logger.Warn("cliclick backend is only available on macOS; using the platform default")
 			p.useYdotool = os.Getenv("WAYLAND_DISPLAY") != ""
+		default: // auto
+			if runtime.GOOS == "darwin" {
+				p.useCliclick = true
+			} else {
+				p.useYdotool = os.Getenv("WAYLAND_DISPLAY") != ""
+			}
 		}
 	}
 

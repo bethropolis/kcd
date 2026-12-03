@@ -127,6 +127,7 @@ connectivity = true
 # Use the phone as a wireless trackpad and keyboard.
 # Wayland: requires ydotool (+ ydotoold running as a service).
 # X11:     requires xdotool.
+# macOS:   auto uses cliclick; allow the app controlling kcd in Accessibility.
 mousepad = true
 
 # Browse the phone's filesystem over SFTP.
@@ -398,4 +399,4 @@ suspend = "systemctl suspend"
 # ─── Mousepad: remote input settings ─────────────────────────────────────────
 
 [mousepad]
-# backend = "auto"              # auto, ydotool, xdotool
+# backend = "auto"              # auto, ydotool, xdotool, uinput, cliclick
