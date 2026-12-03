@@ -18,10 +18,15 @@ import (
 // FreeTCPPort returns an unused port from the KDE Connect range. Tests must
 // not rely on the default port: a running production daemon owns it, and the
 // daemon's bind fallback would leave the mock peer dialling production.
+// Skipping the default also keeps the daemon off the fallback path, which
+// writes cfg.TCPPort while tests read it through TCPAddr.
 func FreeTCPPort(t *testing.T) int {
 	t.Helper()
 	var lc net.ListenConfig
 	for port := protocol.TCPPortMin; port <= protocol.TCPPortMax; port++ {
+		if port == protocol.DefaultTCPPort {
+			continue
+		}
 		l, err := lc.Listen(context.Background(), "tcp", fmt.Sprintf("127.0.0.1:%d", port))
 		if err != nil {
 			continue
