@@ -13,6 +13,20 @@ import (
 )
 
 func (p *SftpPlugin) Handle(_ context.Context, dev device.Peer, pkt *protocol.Packet) error {
+	if pkt.Type == "kdeconnect.sftp" && device.PeerUsesBluetooth(dev) {
+		// The phone may advertise SFTP credentials on every connect. There is
+		// no reachable TCP endpoint over the native Bluetooth transport, so
+		// ignore it quietly instead of surfacing an error the user cannot act on.
+		p.mu.Lock()
+		notified := p.bluetoothNotified[dev.ID()]
+		p.bluetoothNotified[dev.ID()] = true
+		p.mu.Unlock()
+		if !notified {
+			p.logger.Debug("ignoring SFTP negotiation over Bluetooth",
+				log.String("device_id", dev.ID()))
+		}
+		return nil
+	}
 	var body SftpBody
 	if err := json.Unmarshal(pkt.Body, &body); err != nil {
 		return err

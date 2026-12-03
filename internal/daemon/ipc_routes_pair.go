@@ -211,7 +211,7 @@ func (h *pairHandler) pairListenResult(dev *device.Device, vKey string) ipc.Resp
 		DeviceID:        dev.ID(),
 		DeviceName:      dev.Name(),
 		VerificationKey: vKey,
-		Fingerprint:     dev.CertFP,
+		Fingerprint:     dev.CertFingerprint(),
 	})
 	return ipc.Response{OK: true, Data: data}
 }

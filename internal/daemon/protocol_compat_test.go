@@ -23,7 +23,9 @@ func TestProtocolCompatMatrixCoversAllCapabilities(t *testing.T) {
 	content := string(data)
 
 	cfg := config.Defaults()
-	logger := log.NewTest(t)
+	// Plugins with background D-Bus watchers outlive this capability check, so
+	// a test logger would log after the test completes under -race.
+	logger := log.Nop()
 	bus := events.NewBus(logger)
 	reg := plugin.NewRegistry(logger)
 	devices := device.NewRegistry(bus)

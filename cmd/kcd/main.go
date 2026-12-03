@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -24,12 +25,10 @@ var (
 )
 
 func getClient(cmd *cli.Command) (*client.Client, error) {
-	cfgPath := configPathFor(cmd)
-	cfg, err := config.Load(cfgPath)
+	cfg, err := loadConfig(cmd)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load config: %w", err)
+		return nil, err
 	}
-	reportConfigWarnings(cfg)
 	return &client.Client{
 		SocketPath:        cfg.SocketPath,
 		Timeout:           5 * time.Second,
@@ -189,18 +188,34 @@ func main() {
 				},
 			},
 			devicesCmd,
+			bluetoothCmd,
 			{
 
 				Name:      "connect",
-				Usage:     "Manually connect to a device by IP address (bypasses UDP discovery)",
-				ArgsUsage: "<ip-address>",
+				Usage:     "Manually connect to a device by IP address or Bluetooth address",
+				ArgsUsage: "[ip-address] [--bluetooth <address>]",
+				Flags: []cli.Flag{
+					&cli.StringFlag{Name: "bluetooth", Usage: "connect to a known BlueZ device MAC address instead"},
+				},
 				Action: func(ctx context.Context, cmd *cli.Command) error {
-					if cmd.NArg() < 1 {
-						return fmt.Errorf("missing IP address")
+					bluetoothAddress := strings.TrimSpace(cmd.String("bluetooth"))
+					if bluetoothAddress != "" && cmd.NArg() > 0 {
+						return fmt.Errorf("use either an IP address or --bluetooth, not both")
+					}
+					if bluetoothAddress == "" && cmd.NArg() < 1 {
+						return fmt.Errorf("missing IP address or --bluetooth <address>")
 					}
 					cl, err := getClient(cmd)
 					if err != nil {
 						return err
+					}
+					if bluetoothAddress != "" {
+						if err := cl.ConnectBluetooth(bluetoothAddress); err != nil {
+							return err
+						}
+						fmt.Printf("Bluetooth connected to %s.\n", bluetoothAddress)
+						fmt.Println("Check `kcd devices` for the paired identity.")
+						return nil
 					}
 					if err := cl.Connect(cmd.Args().First()); err != nil {
 						return err

@@ -33,6 +33,15 @@ type DiscoveryConfig struct {
 	BroadcastIdleInterval string `toml:"broadcast_idle_interval"`
 }
 
+// BluetoothConfig controls the optional RFCOMM transport. It is off by
+// default because Bluetooth requires OS-level pairing and BlueZ on the host.
+type BluetoothConfig struct {
+	Enabled        bool   `toml:"enabled"`
+	Adapter        string `toml:"adapter"`
+	SettleDelay    string `toml:"settle_delay"`
+	ConnectTimeout string `toml:"connect_timeout"`
+}
+
 // MPRISConfig controls local media polling. The D-Bus watcher itself is
 // event-driven; the position poller only runs while music plays.
 type MPRISConfig struct {
@@ -74,6 +83,8 @@ func (c *Config) validateDurations() error {
 		{"pairing.intent_ttl", c.Pairing.IntentTTL},
 		{"pairing.listen_timeout", c.Pairing.ListenTimeout},
 		{"mpris.position_interval", c.MPRIS.PositionInterval},
+		{"bluetooth.settle_delay", c.Bluetooth.SettleDelay},
+		{"bluetooth.connect_timeout", c.Bluetooth.ConnectTimeout},
 	} {
 		d, err := time.ParseDuration(setting.value)
 		if err != nil {

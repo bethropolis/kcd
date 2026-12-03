@@ -232,31 +232,39 @@ kcd devices [--json]
 | `--watch`, `-w` | Stream device changes live (clears screen on each change) |
 | `--connected` | Only show paired devices that are currently connected |
 | `--paired` | Only show paired devices, including offline ones (unpaired strangers are hidden; check the `CONNECTED` column for liveness) |
+| `--bluetooth` | Only show devices whose last successful transport was Bluetooth |
 
 **Example output**
 
 ```
-DEVICE ID                            NAME              TYPE       STATE      CONNECTED
----------------------------------------------------------------------------------------------------
-a1b2c3d4_e5f6_7890_abcd_ef1234567890 Pixel 8 Pro       phone      Paired     true
-b9e1f234_0000_1111_2222_333344445555 Galaxy Tab S9     tablet     Unpaired   false
+DEVICE ID                            NAME              TYPE     STATE      CONNECTED  TRANSPORT  ADDRESS
+------------------------------------------------------------------------------------------------------------------------------
+a1b2c3d4_e5f6_7890_abcd_ef1234567890 Pixel 8 Pro       phone    Paired     true       bluetooth  bt:AA:BB:CC:DD:EE:FF
+b9e1f234_0000_1111_2222_333344445555 Galaxy Tab S9     tablet   Unpaired   false      —          —
 ```
+
+`TRANSPORT` is the last successful transport (`tcp` or `bluetooth`).
+Bluetooth addresses are prefixed with `bt:` so they cannot be mistaken for
+IPv6 literals. Offline devices retain the transport and address from their
+last successful connection.
 
 **JSON output** (enriched with cached battery/media/signal; sections omitted
 when the device never reported them):
 
 ```bash
-kcd devices --json | jq '.[0] | {name, battery: .battery.charge}'
+kcd devices --json | jq '.[0] | {name, transport, bluetooth_address, battery: .battery.charge}'
 ```
 
 ```json
 [
   {
-    "ID": "a1b2c3d4_e5f6_7890_abcd_ef1234567890",
-    "Name": "Pixel 8 Pro",
-    "Type": "phone",
-    "State": "Paired",
-    "Connected": true
+    "id": "a1b2c3d4_e5f6_7890_abcd_ef1234567890",
+    "name": "Pixel 8 Pro",
+    "type": "phone",
+    "state": "PAIRED",
+    "connected": true,
+    "transport": "bluetooth",
+    "bluetooth_address": "AA:BB:CC:DD:EE:FF"
   }
 ]
 ```
@@ -290,25 +298,137 @@ mandatory, so the remaining arguments stay unambiguous.
 
 ---
 
+## bluetooth
+
+> **Experimental:** native Bluetooth is opt-in and can drop/reconnect on some
+> adapter/phone combinations. Keep LAN available as a fallback. For diagnostics,
+> run the daemon with `--log-level debug` and capture `btmon` on the host.
+
+Bluetooth commands operate at three layers:
+
+1. **BlueZ scan and OS pairing** — discover nearby devices and create the
+   Bluetooth bond.
+2. **Transport connection** — ask the daemon to open the KDE Connect RFCOMM
+   service.
+3. **KDE Connect pairing** — exchange and pin the KDE Connect certificate.
+
+Scan and OS-level pairing talk to the system D-Bus directly. `connect` uses the
+running daemon, and the existing `kcd pair <device-id>` command performs the
+KDE Connect pairing after the transport is connected.
+
+```
+kcd bluetooth scan [--adapter <name>] [--timeout <duration>] [--kcd] [--json]
+kcd bluetooth pair <address> [--adapter <name>] [--timeout <duration>] [--trust] [--json]
+kcd bluetooth connect <address>
+```
+
+**Scan**
+
+```bash
+kcd bluetooth scan
+kcd bluetooth scan --kcd
+kcd bluetooth scan --json | jq .
+```
+
+`scan` starts BlueZ discovery for the configured adapter, or the first powered
+adapter. It lists nearby BR/EDR devices and marks whether BlueZ has resolved
+the KDE Connect service UUID:
+
+```text
+ADDRESS             NAME                     PAIRED  CONNECTED  KCD   RSSI
+--------------------------------------------------------------------------------
+AA:BB:CC:DD:EE:FF   Pixel 8 Pro              true    false      yes   -42
+11:22:33:44:55:66   Headphones               true    true       no    -70
+```
+
+`KCD` is `yes` when the device advertises
+`185f3df4-3268-4e3f-9fca-d4d5059915bd`, `no` when its services are resolved
+without that UUID, and `?` while BlueZ has not resolved its services yet.
+Android only connects to **bonded** devices, so an Android phone normally
+appears in the scan only after it is paired at the OS level.
+
+**OS pairing**
+
+```bash
+kcd bluetooth pair AA:BB:CC:DD:EE:FF
+kcd bluetooth pair --trust AA:BB:CC:DD:EE:FF
+```
+
+`pair` registers a temporary interactive BlueZ agent, asks for confirmation or
+a passkey in the terminal, and calls `Device1.Pair`. It does not auto-accept
+pairing and does not leave an agent running. `--trust` also marks the device
+Trusted in BlueZ.
+
+If the system requires a desktop agent or the phone rejects the bond, use
+`bluetoothctl` instead:
+
+```text
+power on
+agent on
+default-agent
+scan on
+pair AA:BB:CC:DD:EE:FF
+trust AA:BB:CC:DD:EE:FF
+```
+
+**Transport connection**
+
+```bash
+kcd bluetooth connect AA:BB:CC:DD:EE:FF
+```
+
+The daemon must be running with `[bluetooth] enabled = true`. The command
+returns after the connection request is queued; check `kcd devices` for the
+device and `kcd status` for the `bt:` address.
+
+**KDE Connect pairing**
+
+```bash
+kcd devices
+kcd pair <device-id>
+```
+
+The device ID is available only after the RFCOMM identity handshake. If the
+phone initiates KDE Connect pairing, accept it from the phone instead.
+
+---
+
 ## connect
 
-Manually connect to a device by IP address. Use this when UDP broadcast and mDNS are blocked (corporate Wi-Fi, Docker, university networks).
+Manually connect to a device by IP address, or by Bluetooth address when the
+Bluetooth transport is enabled. Use the IP form when UDP broadcast and mDNS are
+blocked (corporate Wi-Fi, Docker, university networks).
 
 ```
 kcd connect <ip-address>
+kcd connect --bluetooth <address>
 ```
 
-**Example**
+**Examples**
 
 ```bash
 kcd connect 192.168.1.50
+kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 ```
 
 > On the Android side, open KDE Connect → ⋮ → "Add device by IP address" and enter your PC's IP if the phone isn't finding the PC either.
 
+> **Bluetooth:** use `kcd bluetooth scan` and `kcd bluetooth pair` for
+> discovery and OS-level bonding, then `kcd connect --bluetooth` or
+> `kcd bluetooth connect` for the transport. See [bluetooth](#bluetooth).
+> kcd registers the KDE Connect RFCOMM service and uses the persisted
+> certificate fingerprint to authenticate the device. The `--bluetooth` form
+> requires `[bluetooth] enabled = true` and a restart after changing that
+> setting.
+
 > **Auto-reconnect:** paired devices reconnect automatically after a
 > connection drop. The daemon dials the last known IP with exponential
-> backoff up to 5 minutes. To stop reconnection, unpair the device.
+> backoff up to 5 minutes. A device whose last successful transport was
+> Bluetooth reconnects through BlueZ instead; the first attempt is immediate.
+> If BlueZ reports a stale already-connected profile, kcd resets it and retries
+> once. For unexplained drops, run `kcd --log-level debug daemon` and capture
+> `btmon`; link-close logs now include the multiplexer cause. To stop
+> reconnection, unpair the device.
 
 ---
 
@@ -519,6 +639,11 @@ Control media playback on remote devices (phones) and show their now-playing sta
 
 All action subcommands (`play`, `pause`, `toggle`, `next`, `prev`, `stop`, `volume`, `seek`) support **auto-device** and **auto-player** — omit `--device` and `--player` and they automatically target the first connected phone with cached MPRIS state.
 
+The first query after a connect may wait up to 1.5 seconds for a fresh reply.
+During a short disconnect the last state is retained for up to 30 seconds and
+marked `(stale)` in human output / `"stale": true` in JSON; a fresh update
+clears it.
+
 ### mpris list
 
 List active media players on remote devices. Refreshes state by sending `requestPlayerList` to all connected phones.
@@ -705,7 +830,9 @@ Send a local file to a device.
 kcd share <device-id> <file-path>
 ```
 
-The file is transferred over a dedicated TCP side-channel (ports 1739–1764) and saved to the phone's Downloads folder.
+The file is transferred over a dedicated payload channel (a TCP side-channel on
+LAN, a multiplexed RFCOMM channel on Bluetooth) and saved to the phone's
+Downloads folder.
 
 **Example**
 

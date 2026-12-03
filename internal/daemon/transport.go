@@ -171,6 +171,13 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 		}
 
 		if known && dev.State() == device.StatePaired {
+			// The last successful transport wins. A Bluetooth-preferred device
+			// reconnects through BlueZ; a LAN sighting must not create a second
+			// session or start the UDP reconnect broadcaster again.
+			if dev.UsesBluetooth() {
+				dev.SetLastSeen(time.Now())
+				return
+			}
 			// A paired sighting proves the peer is alive here: redial when
 			// disconnected or roamed, ignore same-IP (read-idle cannot tell
 			// zombies from healthy sessions). Setup re-verifies the cert.

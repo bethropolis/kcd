@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/transport"
 )
 
 func TestRegistrySaveLoadPreservesPersistentFieldsAndResetsPending(t *testing.T) {
@@ -16,10 +17,12 @@ func TestRegistrySaveLoadPreservesPersistentFieldsAndResetsPending(t *testing.T)
 	reg := NewRegistry(nil)
 	paired := NewDevice("paired", "Phone", "phone", log.Nop())
 	paired.SetState(StatePaired)
-	paired.CertFP = "fingerprint"
+	paired.SetCertFingerprint("fingerprint")
 	paired.SetLastSeen(lastSeen)
 	paired.SetLastIP(net.ParseIP("192.0.2.4"))
 	paired.SetLastPort(1740)
+	paired.transportKind = transport.KindBluetooth
+	paired.bluetoothAddress = "AA:BB:CC:DD:EE:FF"
 	reg.Add(paired)
 	pending := NewDevice("pending", "Tablet", "tablet", log.Nop())
 	pending.SetState(StatePairRequestedByPeer)
@@ -39,6 +42,9 @@ func TestRegistrySaveLoadPreservesPersistentFieldsAndResetsPending(t *testing.T)
 	info := got.Info()
 	if info.State != StatePaired || info.CertFP != "fingerprint" || !info.LastSeen.Equal(lastSeen) || info.LastIP != "192.0.2.4" || info.LastPort != 1740 {
 		t.Fatalf("persistent fields changed: %+v", info)
+	}
+	if info.Transport != string(transport.KindBluetooth) || info.BluetoothAddress != "AA:BB:CC:DD:EE:FF" {
+		t.Fatalf("transport fields changed: %+v", info)
 	}
 	got, ok = loaded.Get("pending")
 	if !ok || got.State() != StateUnpaired {

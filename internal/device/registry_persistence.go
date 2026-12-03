@@ -3,6 +3,7 @@ package device
 import (
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/protocol"
+	"github.com/bethropolis/kcd/internal/transport"
 )
 
 // Save writes one consistent registry listing to disk.
@@ -31,8 +32,10 @@ func (r *Registry) Load(path string, logger log.Logger) error {
 		info.Name = protocol.SanitizeDeviceName(info.Name)
 		dev := NewDevice(info.ID, info.Name, info.Type, logger)
 		dev.SetState(info.State)
-		dev.CertFP = info.CertFP
+		dev.SetCertFingerprint(info.CertFP)
 		dev.SetLastSeen(info.LastSeen)
+		dev.transportKind = transport.Kind(info.Transport)
+		dev.bluetoothAddress = info.BluetoothAddress
 		if ip, port := info.DialTarget(); ip != nil {
 			dev.SetLastIP(ip)
 			dev.SetLastPort(port)

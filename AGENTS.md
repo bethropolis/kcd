@@ -263,6 +263,25 @@ persisted to `devices.json` (`ID`, `Name`, `Type`, `State`, `CertFP`,
 - Code that runs external commands takes an injectable runner, so tests never spawn real `loginctl`, `xdotool` and so on.
 - A bug fix comes with a test that fails without the fix.
 
+## Performance Contract
+
+Performance work is part of the Bluetooth transport contract, not an optional
+optimisation. Keep these invariants when changing packet or mux code:
+
+- `just bench` runs the P0 benchmarks. `scripts/bench-check.sh` enforces the
+  budgets: small `ReadPacketBounded` ≤2.5 µs, ≤300 B/op, ≤7 allocs; 4 KiB mux
+  stream ≥250 MB/s, ≤300 B/op, ≤3 allocs; 64 KiB stream ≥250 MB/s, ≤2 KB/op,
+  ≤40 allocs.
+- Keep the mux credit window at 16 KiB and frames at 4 KiB unless a measured
+  peer-compatibility test justifies changing both. Do not remove read/write
+  deadlines to improve a benchmark; a stuck peer must still time out.
+- Do not add an idle ticker, periodic Bluetooth scan, or keepalive without a
+  captured HCI/Android trace and a recorded decision in `docs/PERFORMANCE.md`.
+- Bluetooth remains opt-in and experimental until the reliability gates in the
+  execution plan pass. Do not turn it on by default in a performance change.
+- Record before/after numbers, host, kernel, Go version and build provenance
+  when changing a hot path. Keep raw captures outside the repository.
+
 ## Verification (what CI runs)
 
 ```bash
@@ -272,10 +291,12 @@ golangci-lint run                                       # govet, staticcheck, un
 CGO_ENABLED=1 go test -p 1 -race -count=1 ./...
 CGO_ENABLED=1 go test -tags integration -race -count=1 ./internal/integration/...
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/kcd ./cmd/kcd && file bin/kcd
+just bench && scripts/bench-check.sh
 go mod tidy && git diff --exit-code go.mod go.sum
 ```
 
-`just build`, `just test` and `just integration` wrap the common cases.
+`just build`, `just test`, `just bench` and `just integration` wrap the common
+cases.
 `hk check` runs the pre-commit set. If `go` is missing, `mise install`
 provides the pinned toolchain. Report failures with their output; never claim
 a check passed without running it.

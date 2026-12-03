@@ -14,14 +14,15 @@ var _ plugin.Plugin = (*SftpPlugin)(nil)
 
 func NewSftpPlugin(cfg config.SFTPConfig, bus *events.Bus, logger log.Logger) *SftpPlugin {
 	p := &SftpPlugin{
-		cfg:           cfg,
-		bus:           bus,
-		logger:        logger.With(log.String("plugin", "sftp")),
-		lastBody:      make(map[string]SftpBody),
-		pending:       make(map[string]chan sftpResult),
-		mountPoints:   make(map[string]string),
-		mountReadOnly: make(map[string]bool),
-		mountPIDs:     make(map[string]int),
+		cfg:               cfg,
+		bus:               bus,
+		logger:            logger.With(log.String("plugin", "sftp")),
+		lastBody:          make(map[string]SftpBody),
+		pending:           make(map[string]chan sftpResult),
+		mountPoints:       make(map[string]string),
+		mountReadOnly:     make(map[string]bool),
+		mountPIDs:         make(map[string]int),
+		bluetoothNotified: make(map[string]bool),
 	}
 	p.runSSHFS = p.defaultRunSSHFS
 	return p
@@ -53,5 +54,6 @@ func (p *SftpPlugin) OnDisconnect(dev device.Peer) {
 	// Evict cached credentials to prevent slow memory leak.
 	p.mu.Lock()
 	delete(p.lastBody, deviceID)
+	delete(p.bluetoothNotified, deviceID)
 	p.mu.Unlock()
 }

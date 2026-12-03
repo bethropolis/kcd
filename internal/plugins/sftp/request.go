@@ -13,6 +13,9 @@ import (
 // RequestMount sends a kdeconnect.sftp.request packet asking the device to
 // start its SFTP server and return credentials.
 func (p *SftpPlugin) RequestMount(dev device.Peer) error {
+	if device.PeerUsesBluetooth(dev) {
+		return fmt.Errorf("sftp: not supported over Bluetooth")
+	}
 	pkt, err := protocol.NewPacket("kdeconnect.sftp.request", map[string]any{
 		"startBrowsing": true,
 	})

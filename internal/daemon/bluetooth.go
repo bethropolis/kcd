@@ -1,0 +1,178 @@
+package daemon
+
+import (
+	"context"
+	"encoding/pem"
+	"fmt"
+	"time"
+
+	"github.com/bethropolis/kcd/internal/bluetooth"
+	"github.com/bethropolis/kcd/internal/config"
+	"github.com/bethropolis/kcd/internal/device"
+	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/protocol"
+	"github.com/bethropolis/kcd/internal/transport"
+)
+
+// buildBluetoothIdentity includes the local certificate because Bluetooth has
+// no TLS handshake to carry it.
+func buildBluetoothIdentity(cfg *config.Config, incoming, outgoing []string, certificate string) (*protocol.Packet, error) {
+	return protocol.NewIdentityPacketWithCertificate(
+		cfg.DeviceID, cfg.DeviceName, cfg.DeviceType, 0,
+		incoming, outgoing, certificate,
+	)
+}
+
+func certificatePEM(der []byte) string {
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
+}
+
+// startBluetooth registers the BlueZ profile. A missing adapter or BlueZ must
+// not prevent the LAN transport from starting, so callers log and continue.
+func startBluetooth(ctx context.Context, env *transportEnv, certificate string) error {
+	if !env.cfg.Bluetooth.Enabled {
+		return nil
+	}
+	mgr, err := bluetooth.NewManager(env.cfg.Bluetooth.Adapter, config.Duration(env.cfg.Bluetooth.SettleDelay), env.logger)
+	if err != nil {
+		return err
+	}
+	incoming, outgoing := env.plugins.Capabilities()
+	identity, err := buildBluetoothIdentity(env.cfg, incoming, outgoing, certificate)
+	if err != nil {
+		_ = mgr.Close()
+		return err
+	}
+	env.bluetooth = mgr
+	env.bluetoothIdentity = identity
+	mgr.SetHandler(func(link *bluetooth.Link) {
+		env.handleBluetoothLink(ctx, link)
+	})
+	if err := mgr.Register(ctx); err != nil {
+		env.bluetooth = nil
+		_ = mgr.Close()
+		return err
+	}
+	return nil
+}
+
+func (env *transportEnv) handleBluetoothLink(ctx context.Context, link *bluetooth.Link) {
+	conn := transport.NewBluetoothConn(link.Conn, link.Address, nil)
+	conn.SetPayloadLink(link.Payload)
+	if err := env.HandleBluetoothConnection(ctx, conn, link.Incoming, ""); err != nil {
+		env.logger.Warn("bluetooth: connection rejected",
+			log.String("address", link.Address),
+			log.Error(err))
+		_ = conn.Close()
+	}
+}
+
+// DialBluetooth connects to a known BlueZ device and performs the identity
+// exchange. The caller owns the resulting device connection through the registry.
+func (env *transportEnv) DialBluetooth(ctx context.Context, address, expectedPeerID string) error {
+	if env.bluetooth == nil {
+		return fmt.Errorf("bluetooth transport is not enabled")
+	}
+	normalized, err := bluetooth.NormalizeAddress(address)
+	if err != nil {
+		return err
+	}
+	timeout := config.Duration(env.cfg.Bluetooth.ConnectTimeout)
+	connectCtx := ctx
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		connectCtx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
+	link, err := env.bluetooth.Connect(connectCtx, normalized)
+	if err != nil {
+		return err
+	}
+	conn := transport.NewBluetoothConn(link.Conn, link.Address, nil)
+	conn.SetPayloadLink(link.Payload)
+	// Use the caller's lifetime for the session; the connect timeout only
+	// bounds BlueZ service discovery, not the device read/write loops.
+	if err := env.HandleBluetoothConnection(ctx, conn, false, expectedPeerID); err != nil {
+		_ = conn.Close()
+		return err
+	}
+	return nil
+}
+
+// ReconnectBluetoothWithBackoff redials a paired Bluetooth device until it
+// reconnects, is unpaired, the context ends, or stale_after passes.
+func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev *device.Device) {
+	address := dev.BluetoothAddress()
+	if address == "" || env.bluetooth == nil {
+		dev.ReconnectDone()
+		return
+	}
+	defer dev.ReconnectDone()
+
+	opts := env.cfg
+	logger := env.logger
+	maxBackoff := config.Duration(opts.Reconnect.MaxBackoff)
+	staleAfter := time.Duration(0)
+	if opts.Reconnect.SightingDriven {
+		staleAfter = config.Duration(opts.Reconnect.StaleAfter)
+	}
+	attempt := dev.ReconnectAttempt()
+	firstAttempt := true
+
+	logger.Info("bluetooth: starting auto-reconnect",
+		log.String("device_id", dev.ID()),
+		log.String("address", address),
+	)
+
+	for {
+		if ctx.Err() != nil || dev.State() != device.StatePaired || dev.IsConnected() {
+			return
+		}
+		lastSeen := dev.LastSeen()
+		if staleAfter > 0 && !lastSeen.IsZero() && time.Since(lastSeen) > staleAfter {
+			logger.Info("bluetooth: device stale, giving up",
+				log.String("device_id", dev.ID()),
+				log.Duration("stale_after", staleAfter))
+			return
+		}
+
+		if !firstAttempt {
+			backoff := device.ReconnectBackoff(attempt, maxBackoff, config.Duration(opts.Reconnect.InitialBackoff))
+			logger.Debug("bluetooth: waiting before next attempt",
+				log.String("device_id", dev.ID()),
+				log.Int("attempt", attempt+1),
+				log.Duration("backoff", backoff))
+
+			timer := time.NewTimer(backoff)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-dev.ReconnectWake():
+				timer.Stop()
+			case <-timer.C:
+			}
+			if dev.IsConnected() || dev.State() != device.StatePaired {
+				return
+			}
+		}
+		firstAttempt = false
+
+		logger.Info("bluetooth: dialling",
+			log.String("device_id", dev.ID()),
+			log.String("address", address),
+			log.Int("attempt", attempt+1))
+		if err := env.DialBluetooth(ctx, address, dev.ID()); err != nil {
+			logger.Debug("bluetooth: reconnect attempt failed",
+				log.String("device_id", dev.ID()),
+				log.Error(err))
+			attempt++
+			continue
+		}
+		logger.Info("bluetooth: auto-reconnect succeeded",
+			log.String("device_id", dev.ID()),
+			log.Int("attempts", attempt+1))
+		dev.SetReconnectAttempt(attempt + 1)
+		return
+	}
+}

@@ -82,6 +82,44 @@ func TestBuildSnapshotCoversOfflineDevices(t *testing.T) {
 	}
 }
 
+func TestSummarizeDevicePreservesBluetoothTransport(t *testing.T) {
+	logger := log.NewTest(t)
+	dev := device.NewDevice("dev-bt", "Bluetooth Phone", "phone", logger)
+	dev.SetCertFingerprint("sha256:test-cert")
+	left, right := net.Pipe()
+	defer right.Close()
+	conn := transport.NewBluetoothConn(left, "AA:BB:CC:DD:EE:FF", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dev.Connect(ctx, conn, nil, nil, nil)
+	defer dev.Disconnect()
+
+	sum := ipc.SummarizeDevice(dev, nil)
+	if sum.Transport != string(transport.KindBluetooth) {
+		t.Errorf("transport = %q, want %q", sum.Transport, transport.KindBluetooth)
+	}
+	if sum.BluetoothAddress != "AA:BB:CC:DD:EE:FF" {
+		t.Errorf("bluetooth address = %q", sum.BluetoothAddress)
+	}
+	if sum.CertFP != "sha256:test-cert" {
+		t.Errorf("cert_fp = %q, want stored fingerprint", sum.CertFP)
+	}
+
+	raw, err := json.Marshal(sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]interface{}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"transport", "bluetooth_address"} {
+		if _, ok := decoded[key]; !ok {
+			t.Errorf("summary missing %q: %s", key, raw)
+		}
+	}
+}
+
 // Battery omission contract: a fresh device serializes with no battery key
 // (unknown, not 0%); one packet makes the key appear with the sent values;
 // a real 0% packet is preserved as a present zero, not collapsed to unknown.
