@@ -9,7 +9,7 @@ on:
       - "packaging/**"
       - "desktop-integration/**"
   pull_request:
-    branches: [main, master]
+    branches: [main, master, dev/next]
     paths-ignore:
       - "**.md"
       - ".goreleaser.yaml"
