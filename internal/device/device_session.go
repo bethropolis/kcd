@@ -39,6 +39,9 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 		})
 	}
 
+	if d.conn == nil {
+		d.connectedSince = time.Now()
+	}
 	d.conn = conn
 
 	// Renew the send channel on (re)connect in case it was closed during disconnect.
@@ -58,8 +61,9 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	d.logger.Info("device connected", log.String("remote_addr", conn.RemoteAddr().String()))
 	if bus != nil {
 		bus.Publish(events.TypeDeviceConnected, d.id, map[string]interface{}{
-			"name": d.name,
-			"type": d.Type,
+			"name":           d.name,
+			"type":           d.Type,
+			"connectedSince": d.ConnectedSince().UnixNano(),
 		})
 	}
 
@@ -99,6 +103,7 @@ func (d *Device) Disconnect() {
 	d.logger.Info("device disconnected")
 	_ = d.conn.Close()
 	d.conn = nil
+	d.connectedSince = time.Time{}
 	d.lastConnect = time.Time{}
 
 	// Capture these to call outside the lock to prevent deadlocks!
@@ -143,6 +148,7 @@ func (d *Device) disconnectConn(conn *transport.Conn) {
 	d.logger.Info("device disconnected")
 	_ = d.conn.Close()
 	d.conn = nil
+	d.connectedSince = time.Time{}
 	d.lastConnect = time.Time{}
 
 	// Capture callbacks to execute outside the lock

@@ -24,6 +24,24 @@ import (
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
+func TestNotificationHandlerLeasesAreReferenceCounted(t *testing.T) {
+	p := &NotificationPlugin{}
+	releaseFirst := p.AcquireNotificationHandler()
+	releaseSecond := p.AcquireNotificationHandler()
+	if !p.notificationsHandled() {
+		t.Fatal("notification handling should suppress popups while a watch owns them")
+	}
+	releaseFirst()
+	if !p.notificationsHandled() {
+		t.Fatal("one remaining watch should keep popup suppression active")
+	}
+	releaseFirst()
+	releaseSecond()
+	if p.notificationsHandled() {
+		t.Fatal("popup suppression should end after every watch releases")
+	}
+}
+
 func newPlugin(t *testing.T) *NotificationPlugin {
 	t.Helper()
 	logger := log.NewTest(t)

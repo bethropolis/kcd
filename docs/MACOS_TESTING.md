@@ -43,16 +43,16 @@ recognizes macFUSE's `macfuse`/`macfuse_*` names and the legacy `osxfuse` name;
 the mount and unmount behavior still needs confirmation against an installed
 driver and SSHFS package.
 
-The macOS mouse and keyboard backend now maps input to the optional `cliclick`
-tool. `CGO_ENABLED=0 go test -p 1 ./internal/plugins/mousepad ./internal/config`,
+An earlier mouse and keyboard implementation mapped input to the optional
+`cliclick` tool. `CGO_ENABLED=0 go test -p 1 ./internal/plugins/mousepad ./internal/config`,
 `go vet` for those packages, and `golangci-lint run` pass. Static builds pass for
 macOS arm64/amd64 and Linux amd64. Homebrew `cliclick` 5.1 was installed, and
 its `-m test` mode accepted the mapped commands without performing input. Live
 pointer/keyboard input is not verified because Accessibility permission is not
 enabled. The backend does not currently support middle-click or scrolling.
 
-Presenter support uses Finder desktop bounds from `osascript` and sends absolute
-positions to `cliclick`. The bounds query on this Mac returned `0, 0, 3390,
+The earlier Presenter implementation used Finder desktop bounds from
+`osascript` and sent absolute positions to `cliclick`. The bounds query on this Mac returned `0, 0, 3390,
 1080`; `system_profiler` reports a Retina built-in display plus an external
 display. Finder bounds are passed through without a Retina multiplier, and the
 fake-runner tests cover parsing, negative display origins, cursor arguments,
@@ -64,13 +64,18 @@ passed after this change. The integration suite was attempted separately but
 could not complete: a running kcd daemon already owns port 1716, and pairing
 tests failed with `device not found`. The active daemon was left running.
 
-The current candidate replaces `cliclick` as the default macOS input path with
-native Core Graphics events through a CGO-free Go binding. Darwin arm64 and
-amd64, plus Linux amd64, builds compile. `cliclick` remains available by
-setting `[mousepad].backend = "cliclick"` and `[presenter].backend = "cliclick"`.
-Native input still needs live verification; check movement, click/drag,
-keyboard input, scrolling, Presenter movement, and Retina/multi-display
-alignment before calling the macOS input work validated.
+The active implementation uses native Core Graphics events through a CGO-free Go
+binding and does not require an external pointer utility. Darwin arm64 and amd64,
+plus Linux amd64, builds compile. The user confirmed pointer movement, clicks,
+and Presenter movement. Scroll, keyboard input, drag, and Retina/multi-display
+alignment still need live checks. The previous working `cliclick` implementation
+is preserved in commit `9bb953d` as a rollback checkpoint.
+
+The macOS LockDevice path uses `pmset displaysleepnow`. It was not run during
+implementation because it sleeps the active display. Verify it manually with
+the immediate-password-after-sleep setting enabled; unlock and state reporting
+remain unsupported. The Android app does not send LockDevice requests; use a
+paired desktop peer that supports the plugin to exercise the local Mac path.
 
 ## Device verification
 

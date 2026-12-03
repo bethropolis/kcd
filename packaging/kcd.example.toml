@@ -140,7 +140,8 @@ findmyphone = true
 # Let the phone ring this machine to locate it.
 findthisdevice = true
 
-# Lock / unlock the desktop session via loginctl.
+# Allow paired devices to request a desktop lock. Linux uses loginctl;
+# macOS sleeps the display with pmset and cannot remotely unlock.
 lockdevice = true
 
 # Control desktop audio volume from the phone via D-Bus / PulseAudio-PipeWire.
@@ -399,10 +400,11 @@ suspend = "systemctl suspend"
 # ─── Mousepad: remote input settings ─────────────────────────────────────────
 
 [mousepad]
-# backend = "auto"              # auto, native, ydotool, xdotool, uinput, cliclick
-# macOS auto uses native Core Graphics events. Set cliclick to use that fallback.
+# backend = "auto"              # auto, native, ydotool, xdotool, uinput
+# macOS uses native Core Graphics events; no external input utility is required.
+# Legacy "cliclick" backend values still select native input for existing configs.
 
 # ─── Presenter: pointer input settings ───────────────────────────────────────
 
 [presenter]
-# backend = "auto"              # auto, native, cliclick
+# backend = "auto"              # auto, native

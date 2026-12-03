@@ -152,8 +152,8 @@ is not running (the daemon-running check will show as failed).
 
 Checks include daemon reachability, discovery ports, config and certificate
 files, plus platform desktop tools. On macOS, `osascript`, `pbcopy`, `pbpaste`,
-and `afplay` are required; `sshfs` (SFTP) and `cliclick` (optional remote-input
-fallback) are optional. Linux checks include `notify-send`, clipboard tools, `sshfs`, and
+and `afplay` are required; `sshfs` (SFTP) is optional. Linux checks include
+`notify-send`, clipboard tools, `sshfs`, and
 mouse input tools.
 
 ---
@@ -813,12 +813,17 @@ kcd lock   [device-id]
 kcd unlock [device-id]
 ```
 
-These send the KDE Connect lock packet to the **remote** device — they do not lock this PC. The reverse direction is separate: when a paired device sends a lock request, the daemon runs `loginctl lock-session` / `loginctl unlock-session` on this desktop.
+These send the KDE Connect lock packet to the **remote** device — they do not lock this PC. The reverse direction is separate: when a paired device sends a lock request, Linux runs `loginctl`; macOS runs `pmset displaysleepnow`.
 
 Incoming remote lock requests can lock the desktop by default. Remote unlock is disabled unless `[lockdevice].allow_remote_unlock = true` is set in `kcd.toml`.
 
+On macOS, remote unlock is unsupported regardless of that setting. Locking sleeps the display and only requires authentication if macOS is configured to require a password immediately after sleep. State requests report `isLocked: false` because macOS lock state is not queried.
+
 > Peer support varies: Plasma desktops and other `kcd` instances honour
 > the request, but the Android app ships no lock plugin and ignores it.
+
+The Android app also does not send incoming LockDevice requests. To test the
+macOS desktop-lock path, use a paired desktop peer that supports this plugin.
 
 ---
 

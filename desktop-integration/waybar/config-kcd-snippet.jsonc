@@ -4,8 +4,7 @@
 //
 //   "modules-right": ["custom/kcd", "clock", ...]
 //
-// The script connects persistently to the kcd daemon socket.
-// restart-interval must be 0 — otherwise Waybar kills the connection every N seconds.
+// The script connects persistently to the kcd daemon socket and handles reconnects.
 //
 
   "custom/kcd": {
@@ -13,6 +12,5 @@
     "return-type": "json",
     "format": "{}",
     "on-click": "id=$(kcd devices --connected --json | jq -r '.[0].id // empty'); [ -n \"$id\" ] && kcd ping \"$id\"",
-    "on-click-right": "foot -e kcd devices --paired",
-    "restart-interval": 0
+    "on-click-right": "foot -e kcd devices --paired"
   },

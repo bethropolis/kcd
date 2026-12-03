@@ -49,13 +49,12 @@ func (b screenBounds) point(x, y float64) (int, int) {
 // PresenterPlugin handles kdeconnect.presenter packets containing
 // gyroscope-based pointer deltas (dx/dy) from the Android presenter remote.
 type PresenterPlugin struct {
-	logger      log.Logger
-	exec        *sysexec.Exec
-	goos        string
-	useNative   bool
-	useCliclick bool
-	ctx         context.Context
-	cancel      context.CancelFunc
+	logger    log.Logger
+	exec      *sysexec.Exec
+	goos      string
+	useNative bool
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	mu      sync.Mutex
 	failLog sync.Once
@@ -95,8 +94,7 @@ func NewPresenterPlugin(logger log.Logger, cfg config.PresenterConfig, executors
 		moveCh: make(chan struct{}, 1),
 	}
 	if p.goos == "darwin" {
-		p.useCliclick = cfg.Backend == "cliclick"
-		p.useNative = !p.useCliclick
+		p.useNative = true
 	}
 	p.detectScreen()
 	go p.worker()
@@ -297,33 +295,18 @@ func (p *PresenterPlugin) moveCursor(x, y int) {
 	}
 	ctx, cancel := context.WithTimeout(p.ctx, presenterCommandTimeout)
 	defer cancel()
-	var name string
-	var args []string
-	if p.goos == "darwin" {
-		name = "cliclick"
-		args = []string{"m:" + cliclickCoordinate(x) + "," + cliclickCoordinate(y)}
-	} else {
-		name = "ydotool"
-		args = []string{"mousemove", "--absolute", "-x", strconv.Itoa(x), "-y", strconv.Itoa(y)}
-		if _, err := p.exec.Run(ctx, name, args...); err == nil {
-			return
-		}
-		name = "xdotool"
-		args = []string{"mousemove", strconv.Itoa(x), strconv.Itoa(y)}
+	name := "ydotool"
+	args := []string{"mousemove", "--absolute", "-x", strconv.Itoa(x), "-y", strconv.Itoa(y)}
+	if _, err := p.exec.Run(ctx, name, args...); err == nil {
+		return
 	}
+	name = "xdotool"
+	args = []string{"mousemove", strconv.Itoa(x), strconv.Itoa(y)}
 	if _, err := p.exec.Run(ctx, name, args...); err != nil && p.ctx.Err() == nil {
 		p.failLog.Do(func() {
 			p.logger.Warn("presenter: move cursor failed", log.String("cmd", name), log.Error(err))
 		})
 	}
-}
-
-func cliclickCoordinate(value int) string {
-	coordinate := strconv.Itoa(value)
-	if value < 0 {
-		return "=" + coordinate
-	}
-	return coordinate
 }
 
 // Close stops the presenter worker.

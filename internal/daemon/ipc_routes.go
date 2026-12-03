@@ -96,7 +96,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 			Events:        events.AllTypes(),
 			OptInEvents:   eventNames(events.OptInOnly()),
 			Plugins:       pluginState,
-			Features:      []string{"errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas"},
+			Features:      []string{"errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas", "watchHandles"},
 		})
 		if err != nil {
 			return ipc.Response{OK: false, Error: "failed to build capability response"}

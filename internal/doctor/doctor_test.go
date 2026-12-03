@@ -28,8 +28,8 @@ func TestDarwinDesktopDependencies(t *testing.T) {
 		}
 		return "", errors.New("missing")
 	})
-	if len(checks) != 6 {
-		t.Fatalf("got %d dependency checks, want 6", len(checks))
+	if len(checks) != 5 {
+		t.Fatalf("got %d dependency checks, want 5", len(checks))
 	}
 	for _, check := range checks[:4] {
 		if !check.Pass || check.Optional {

@@ -43,9 +43,10 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 	devs := s.handler.devices.Connected()
 	for _, dev := range devs {
 		devData := map[string]interface{}{
-			"id":   dev.ID(),
-			"name": dev.Name(),
-			"type": dev.Type,
+			"id":             dev.ID(),
+			"name":           dev.Name(),
+			"type":           dev.Type,
+			"connectedSince": dev.ConnectedSince().UnixNano(),
 		}
 
 		initEv := map[string]interface{}{
@@ -105,9 +106,37 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 	for _, e := range p.Events {
 		filters = append(filters, events.EventType(e))
 	}
+	handlesNotifications := false
+	for _, capability := range p.Handles {
+		if capability == "notifications" {
+			handlesNotifications = true
+			break
+		}
+	}
+	if handlesNotifications {
+		for _, wanted := range []events.EventType{events.TypeNotification, events.TypeNotificationCanceled} {
+			found := false
+			for _, filter := range filters {
+				if filter == wanted {
+					found = true
+					break
+				}
+			}
+			if !found {
+				filters = append(filters, wanted)
+			}
+		}
+	}
 
 	sub := bus.Subscribe(events.WatchSubscriberCap, filters...)
 	defer sub.Close()
+	if handlesNotifications && s.handler.plugins != nil {
+		for _, pl := range s.handler.plugins.All() {
+			if supplier, ok := pl.(plugin.NotificationHandlerSupplier); ok {
+				defer supplier.AcquireNotificationHandler()()
+			}
+		}
+	}
 	if p.Since > 0 {
 		replay, gap := bus.EventsSince(p.Since, filters...)
 		if gap {

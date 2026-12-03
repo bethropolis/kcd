@@ -49,8 +49,8 @@ macOS supports pairing, ping, file sharing, text clipboard sync, notifications,
 system volume, battery status, and ringing the Mac. SFTP has macOS platform code
 and requires a compatible SSHFS package plus macFUSE; live mounting has not yet
 been verified. Remote mouse and keyboard input uses native Core Graphics events
-and requires Device Control and Data Access permission; `cliclick` remains an
-optional fallback. Presenter pointer control uses the same native input path.
+and requires Device Control and Data Access permission. Presenter pointer
+control uses the same native input path.
 Live latency and Retina-coordinate alignment still need testing. Local MPRIS media control,
 digitizer input, and locking are not supported on macOS. macOS notifications
 cannot be closed or replaced.
@@ -91,6 +91,22 @@ kcd daemon
 
 The Homebrew cask installs the CLI. Use the source installer above to install
 and load the LaunchAgent automatically.
+
+### KCDBar menu bar app
+
+KCDBar provides a native macOS menu bar interface for a running `kcd` daemon.
+Build and install it from a source checkout with:
+
+```bash
+cd macos/KCDBar
+./scripts/install-app.sh
+```
+
+The app is installed to `~/Applications/KCDBar.app` and opened. To choose a
+different destination, pass its `.app` path to the script. Open Settings from
+the panel’s gear button to configure launch at login, the preferred phone, and
+the daemon socket path. The app requires macOS 14 or newer; its panel uses
+Liquid Glass on macOS 26 and a material fallback on earlier supported versions.
 
 ### Binary releases
 

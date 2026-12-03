@@ -63,10 +63,12 @@ type SignalState struct {
 // DeviceInfo stays the on-disk shape so persisted state never grows them.
 type DeviceSummary struct {
 	device.DeviceInfo
-	Battery *BatteryStatus  `json:"battery,omitempty"`
-	Media   *MediaState     `json:"media,omitempty"`
-	Signal  *SignalState    `json:"signal,omitempty"`
-	Sftp    *SftpMountState `json:"sftp,omitempty"`
+	ConnectedSince  int64           `json:"connectedSince,omitempty"`
+	Battery         *BatteryStatus  `json:"battery,omitempty"`
+	Media           *MediaState     `json:"media,omitempty"`
+	Signal          *SignalState    `json:"signal,omitempty"`
+	Sftp            *SftpMountState `json:"sftp,omitempty"`
+	VerificationKey string          `json:"verificationKey,omitempty"`
 }
 
 // SftpMountState carries a device's current SFTP mount state so clients can
@@ -94,6 +96,9 @@ func SummarizeDevice(dev *device.Device, plugins *plugin.Registry) DeviceSummary
 			LastSeen:  lastSeen,
 			Connected: dev.IsConnected(),
 		},
+	}
+	if connectedSince := dev.ConnectedSince(); !connectedSince.IsZero() {
+		sum.ConnectedSince = connectedSince.UnixNano()
 	}
 
 	// Omit battery until the first real packet: the zero values are not
@@ -139,6 +144,9 @@ func SummarizeDevice(dev *device.Device, plugins *plugin.Registry) DeviceSummary
 			if mp := ms.MountedPath(dev.ID()); mp != "" {
 				sum.Sftp = &SftpMountState{Mounted: true, MountPoint: mp}
 			}
+		}
+		if ps, ok := pl.(plugin.PairingInfoSupplier); ok {
+			sum.VerificationKey = ps.PairingVerificationKey(dev.ID())
 		}
 	}
 	return sum

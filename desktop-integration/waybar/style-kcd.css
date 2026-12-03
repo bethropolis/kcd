@@ -16,7 +16,7 @@
 
 /* ── No device connected ──────────────────────────────────────────────────── */
 #custom-kcd.kcd-disconnected {
-    color: alpha(currentColor, 0.35);   /* dim/ghost when nothing is around */
+    color: #6c7086;
 }
 
 /* ── Device connected, battery healthy ───────────────────────────────────── */
@@ -28,25 +28,35 @@
 #custom-kcd.kcd-charging {
     color: #89dceb;   /* Catppuccin sky — distinct from plain green */
     /* Optional: subtle animated glow while charging */
-    animation: kcd-pulse 2.5s ease-in-out infinite;
+    animation-name: kcd-pulse;
+    animation-duration: 2.5s;
+    animation-timing-function: ease-in-out;
+    animation-iteration-count: infinite;
 }
 
 /* ── Low battery (<20%) ───────────────────────────────────────────────────── */
 #custom-kcd.kcd-low {
     color: #f38ba8;   /* Catppuccin red */
-    animation: kcd-blink 1.2s step-start infinite;
-}
-
-/* ── Error state (daemon not found, etc.) ────────────────────────────────── */
-#custom-kcd.kcd-error {
-    color: #fab387;   /* Catppuccin peach */
-    opacity: 0.7;
+    animation-name: kcd-blink;
+    animation-duration: 1.2s;
+    animation-timing-function: linear;
+    animation-iteration-count: infinite;
 }
 
 /* ── Hover: always show full brightness regardless of state ──────────────── */
 #custom-kcd:hover {
-    background: alpha(white, 0.08);
+    background: rgba(255, 255, 255, 0.08);
     color: #cdd6f4;   /* Catppuccin text */
     animation: none;  /* stop blink/pulse on hover so tooltip is readable */
+}
+
+@keyframes kcd-pulse {
+    from { opacity: 0.7; }
+    to { opacity: 1; }
+}
+
+@keyframes kcd-blink {
+    from { opacity: 0.45; }
+    to { opacity: 1; }
 }
 

@@ -1,0 +1,435 @@
+import AppKit
+import Combine
+import Observation
+import SwiftUI
+import KCDKit
+
+@main
+@MainActor
+enum KCDBarApplication {
+    static func main() {
+        let application = NSApplication.shared
+        application.setActivationPolicy(.accessory)
+        let delegate = KCDBarAppDelegate()
+        application.delegate = delegate
+        application.run()
+    }
+}
+
+@MainActor
+final class KCDBarModel: ObservableObject {
+    let client: IPCClient
+    let deviceStore: DeviceStore
+    let daemonControl: DaemonControl
+    let pairing: PairingController
+    let quickActions: QuickActionsController
+    let notifications: NotificationController
+    let preferences: KCDBarPreferences
+    @Published var isDropTargeted = false
+    @Published var isPanelOpen = false
+    @Published var isModalPresented = false
+    private var preferencesObservation: AnyCancellable?
+
+    init() {
+        let preferences = KCDBarPreferences()
+        self.preferences = preferences
+        let client = IPCClient(socketPath: preferences.resolvedSocketPath)
+        self.client = client
+        let store = DeviceStore()
+        deviceStore = store
+        daemonControl = DaemonControl()
+        pairing = PairingController(client: client, deviceStore: store)
+        let actions = QuickActionsController(client: client, deviceStore: store)
+        quickActions = actions
+        let notifications = NotificationController(client: client, store: store)
+        self.notifications = notifications
+        preferencesObservation = preferences.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async { self?.objectWillChange.send() }
+            DispatchQueue.main.async { self?.syncPlaybackWatch() }
+        }
+        store.setShareEventHandler { event in actions.handleShareEvent(event) }
+        store.setNotificationEventHandler { event in notifications.handle(event) }
+        store.start(client: client, includeMediaEvents: preferences.showPlaybackAnimation)
+    }
+
+    var dropTargetDevice: KCDDeviceSummary? {
+        guard let device = DeviceStoreReducer.firstConnectedDevice(in: Array(deviceStore.state.devices.values)) else { return nil }
+        return device
+    }
+
+    var menuBarPresentation: KCDMenuBarPresentation {
+        DeviceStoreReducer.presentation(for: deviceStore.state)
+    }
+
+    var panelState: KCDPanelState {
+        KCDPanelStateResolver.resolve(state: deviceStore.state, installation: daemonControl.installation)
+    }
+
+    func applySocketPath() {
+        Task {
+            await client.updateSocketPath(preferences.resolvedSocketPath)
+            deviceStore.restart(client: client, includeMediaEvents: preferences.showPlaybackAnimation)
+        }
+    }
+
+    func syncPlaybackWatch() {
+        let enabled = preferences.showPlaybackAnimation
+        deviceStore.restartMainWatch(client: client, includeMediaEvents: enabled)
+        if enabled {
+            deviceStore.stopMediaWatch()
+        } else if isPanelOpen, deviceStore.state.devices.values.contains(where: { $0.connected && $0.state == "PAIRED" }) {
+            deviceStore.startMediaWatch(client: client)
+        }
+    }
+
+    func acceptDroppedFiles(_ urls: [URL]) -> Bool {
+        guard let device = dropTargetDevice,
+              deviceStore.state.capabilities?.plugins["Share"] != false else { return false }
+        quickActions.sendFiles(urls, to: device.id)
+        return true
+    }
+}
+
+@MainActor
+final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+    private var model: KCDBarModel!
+    private var statusItem: NSStatusItem!
+    private var statusDropView: KCDStatusDropView!
+    private var statusObservation: AnyCancellable?
+    private var panel: KCDPanelWindow!
+    private var panelHost: KCDPanelHostingController!
+    private var settingsWindow: NSWindow?
+    private var playbackAnimationTimer: Timer?
+    private var playbackAnimationPhase = 0
+    private var screenIsSleeping = false
+    private var workspaceObservers: [NSObjectProtocol] = []
+    private var localClickMonitor: Any?
+    private var globalClickMonitor: Any?
+    private var isPanelOpen: Bool { model?.isPanelOpen ?? false }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: 42)
+        model = KCDBarModel()
+
+        let workspaceCenter = NSWorkspace.shared.notificationCenter
+        workspaceObservers.append(workspaceCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.screenIsSleeping = true
+                self?.updateStatusButton()
+            }
+        })
+        workspaceObservers.append(workspaceCenter.addObserver(forName: NSWorkspace.screensDidWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in
+                self?.screenIsSleeping = false
+                self?.updateStatusButton()
+            }
+        })
+        workspaceObservers.append(workspaceCenter.addObserver(forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.updateStatusButton() }
+        })
+
+        guard let button = statusItem.button else {
+            NSLog("KCDBar: status item did not provide a button")
+            return
+        }
+        button.imagePosition = .imageLeading
+        let view = KCDStatusDropView(frame: button.bounds)
+        view.onClick = { [weak self] in self?.togglePanel() }
+        view.canAcceptDrop = { [weak self] in
+            guard let model = self?.model else { return false }
+            return model.dropTargetDevice != nil && model.deviceStore.state.capabilities?.plugins["Share"] != false
+        }
+        view.onDrop = { [weak self] urls in _ = self?.model.acceptDroppedFiles(urls) }
+        view.onDragTargetChanged = { [weak self] targeted in self?.model.isDropTargeted = targeted }
+        view.toolTip = "Drop files to send to the connected phone"
+        view.autoresizingMask = [.width, .height]
+        button.addSubview(view)
+        statusDropView = view
+        button.setAccessibilityLabel("KCDBar. Drop files here to send to the connected phone.")
+        updateStatusButton()
+        statusItem.isVisible = model.preferences.showInMenuBar
+        statusObservation = model.objectWillChange.sink { [weak self] _ in
+            DispatchQueue.main.async {
+                self?.updateStatusButton()
+                self?.statusItem.isVisible = self?.model.preferences.showInMenuBar ?? true
+            }
+        }
+        observeDevicePresentation()
+
+        panel = KCDPanelWindow(contentRect: NSRect(x: 0, y: 0, width: 326, height: 300),
+                               styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.level = .statusBar
+        panel.isFloatingPanel = true
+        panel.hidesOnDeactivate = false
+        panel.hasShadow = true
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        panel.delegate = self
+
+        panelHost = KCDPanelHostingController(rootView: KCDPanelRootView(model: model) { [weak self] in
+            self?.showSettings()
+        })
+        panelHost.sizingOptions = [.preferredContentSize]
+        panelHost.view.wantsLayer = true
+        panelHost.view.layer?.cornerRadius = 17
+        panelHost.view.layer?.masksToBounds = true
+        panel.contentViewController = panelHost
+        panel.onCancel = { [weak self] in self?.closePanel() }
+    }
+
+    private func togglePanel() {
+        if isPanelOpen {
+            closePanel()
+        } else {
+            showPanel()
+        }
+    }
+
+    private func showSettings() {
+        closePanel()
+        if let settingsWindow {
+            NSApp.activate(ignoringOtherApps: true)
+            settingsWindow.makeKeyAndOrderFront(nil)
+            return
+        }
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 470, height: 410),
+                              styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
+        window.title = "KCDBar Settings"
+        window.isReleasedWhenClosed = false
+        window.center()
+        window.contentViewController = NSHostingController(
+            rootView: KCDSettingsView(model: model, preferences: model.preferences)
+        )
+        settingsWindow = window
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        showSettings()
+        return true
+    }
+
+    private func showPanel() {
+        guard let button = statusItem.button else {
+            NSLog("KCDBar: cannot open panel because the status item button is unavailable")
+            return
+        }
+        let availableHeight = max(180, (button.window?.screen?.visibleFrame.height ?? 720) - 20)
+        let fitted = panelHost.sizeThatFits(in: NSSize(width: 320, height: availableHeight))
+        let height = min(availableHeight, max(170, fitted.height))
+        panel.setFrame(panelFrame(size: NSSize(width: 320, height: height), screen: button.window?.screen), display: true)
+        model.isPanelOpen = true
+        installClickMonitors()
+        panel.makeKeyAndOrderFront(nil)
+        panelDidShow()
+    }
+
+    private func closePanel() {
+        guard isPanelOpen else { return }
+        removeClickMonitors()
+        panel.orderOut(nil)
+        panelDidClose()
+    }
+
+    private func panelDidShow() {
+        model.daemonControl.refreshInstallation()
+        let mediaAvailable = model.deviceStore.state.capabilities?.plugins["MPRIS"] != false
+        let phoneConnected = model.deviceStore.state.devices.values.contains { $0.state == "PAIRED" && $0.connected }
+        if mediaAvailable && phoneConnected && !model.preferences.showPlaybackAnimation {
+            model.deviceStore.startMediaWatch(client: model.client)
+        }
+    }
+
+    private func panelDidClose() {
+        model.isPanelOpen = false
+        model.deviceStore.stopMediaWatch()
+    }
+
+    private func panelFrame(size: NSSize, screen: NSScreen?) -> NSRect {
+        let visible = (screen ?? NSScreen.main)?.visibleFrame ?? NSRect(origin: .zero, size: size)
+        let panelWidth = min(size.width, visible.width - 16)
+        let panelHeight = min(size.height, visible.height - 16)
+        let buttonFrame = statusButtonFrame
+        let anchoredX = buttonFrame.flatMap { frame in
+            frame.intersects((screen ?? NSScreen.main)?.frame ?? visible) ? frame.maxX - panelWidth : nil
+        } ?? (visible.maxX - panelWidth - 8)
+        let x = min(max(anchoredX, visible.minX + 8), visible.maxX - panelWidth - 8)
+        let y = visible.maxY - panelHeight - 8
+        return NSRect(x: x, y: y, width: panelWidth, height: panelHeight)
+    }
+
+    private func installClickMonitors() {
+        localClickMonitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] event in
+            guard let self, self.isPanelOpen else { return event }
+            let location = NSEvent.mouseLocation
+            if !self.model.isModalPresented && !self.panel.frame.contains(location) &&
+                !(self.statusButtonFrame?.contains(location) ?? false) {
+                self.closePanel()
+            }
+            return event
+        }
+        globalClickMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown]) { [weak self] _ in
+            Task { @MainActor in
+                guard let self, self.isPanelOpen, !self.model.isModalPresented,
+                      !self.panel.frame.contains(NSEvent.mouseLocation),
+                      !(self.statusButtonFrame?.contains(NSEvent.mouseLocation) ?? false) else { return }
+                self.closePanel()
+            }
+        }
+    }
+
+    private var statusButtonFrame: NSRect? {
+        guard let button = statusItem.button, let window = button.window else { return nil }
+        return window.convertToScreen(button.convert(button.bounds, to: nil))
+    }
+
+    private func updateStatusButton() {
+        guard let button = statusItem?.button, let model else { return }
+        let presentation = model.menuBarPresentation
+        let symbol = model.isDropTargeted ? "tray.and.arrow.down.fill" : presentation.symbolName
+        let accessibleStatus: String
+        if model.isDropTargeted {
+            accessibleStatus = "KCDBar, release to send files"
+        } else {
+            accessibleStatus = presentation.batteryText.map { "KCDBar, \(presentation.symbolName == "iphone.slash" ? "phone offline" : "phone connected"), \($0)" }
+                ?? "KCDBar, \(presentation.symbolName == "iphone.slash" ? "phone offline" : "phone status")"
+        }
+        let showPlaybackBars = presentation.isPlaying && model.preferences.showPlaybackAnimation
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let animatePlayback = showPlaybackBars && !screenIsSleeping && !reduceMotion
+        let image: NSImage?
+        if showPlaybackBars {
+            image = playbackBars(phase: playbackAnimationPhase, animated: animatePlayback)
+        } else {
+            image = statusPhoneImage(symbol: symbol, description: accessibleStatus)
+        }
+        button.image = image
+        button.title = ""
+        button.setAccessibilityLabel(accessibleStatus)
+        button.setAccessibilityHelp("Opens KCDBar phone controls")
+        let batteryDigits = model.isDropTargeted || !model.preferences.showBatteryPercentage ||
+            presentation.symbolName == "iphone.slash" ? "" : (presentation.batteryText ?? "").filter(\.isNumber)
+        let fixedBatteryDigits = batteryDigits.isEmpty ? "   " : String(repeating: " ", count: max(0, 3 - batteryDigits.count)) + batteryDigits
+        button.attributedTitle = NSAttributedString(string: fixedBatteryDigits, attributes: [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular),
+            .foregroundColor: NSColor.labelColor,
+        ])
+        if button.contentTintColor != nil { button.contentTintColor = nil }
+        updatePlaybackAnimationTimer(isAnimating: animatePlayback)
+        if statusDropView?.frame != button.bounds { statusDropView?.frame = button.bounds }
+    }
+
+    private func playbackBars(phase: Int, animated: Bool) -> NSImage {
+        let heights = animated
+            ? (0..<3).map { 5.0 + (Double((phase + $0 * 2) % 6) / 5.0) * 9.0 }
+            : [6.0, 11.0, 15.0]
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            NSColor.labelColor.setFill()
+            for (index, height) in heights.enumerated() {
+                let x = 2.0 + Double(index) * 5.0
+                let bar = NSBezierPath(roundedRect: NSRect(x: x, y: (rect.height - height) / 2, width: 2.5, height: height),
+                                       xRadius: 1.25, yRadius: 1.25)
+                bar.fill()
+            }
+            return true
+        }
+        image.isTemplate = true
+        image.accessibilityDescription = "Playing"
+        return image
+    }
+
+    private func statusPhoneImage(symbol: String, description: String) -> NSImage? {
+        guard let glyph = NSImage(systemSymbolName: symbol, accessibilityDescription: description)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 16, weight: .regular)) else { return nil }
+        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
+            glyph.draw(in: NSRect(x: 1, y: 1, width: 16, height: 16))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private func updatePlaybackAnimationTimer(isAnimating: Bool) {
+        guard isAnimating else {
+            playbackAnimationTimer?.invalidate()
+            playbackAnimationTimer = nil
+            return
+        }
+        guard playbackAnimationTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0 / 6.0, repeats: true) { [weak self] _ in
+            Task { @MainActor in
+                guard let self else { return }
+                self.playbackAnimationPhase = (self.playbackAnimationPhase + 1) % 6
+                self.updateStatusButton()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        playbackAnimationTimer = timer
+    }
+
+    private func observeDevicePresentation() {
+        guard let model else { return }
+        withObservationTracking {
+            _ = model.deviceStore.presentation
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                self?.updateStatusButton()
+                self?.model.objectWillChange.send()
+                self?.observeDevicePresentation()
+            }
+        }
+    }
+
+    private func removeClickMonitors() {
+        if let localClickMonitor { NSEvent.removeMonitor(localClickMonitor) }
+        if let globalClickMonitor { NSEvent.removeMonitor(globalClickMonitor) }
+        localClickMonitor = nil
+        globalClickMonitor = nil
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        playbackAnimationTimer?.invalidate()
+        for observer in workspaceObservers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
+        closePanel()
+        model.deviceStore.stop()
+    }
+}
+
+@MainActor
+private final class KCDPanelHostingController: NSHostingController<KCDPanelRootView> {}
+
+@MainActor
+private final class KCDPanelWindow: NSPanel {
+    var onCancel: (() -> Void)?
+
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { false }
+
+    override func cancelOperation(_ sender: Any?) {
+        onCancel?()
+    }
+}
+
+private struct KCDPanelRootView: View {
+    @ObservedObject var model: KCDBarModel
+    var onOpenSettings: () -> Void
+
+    var body: some View {
+        PanelView(
+            state: model.panelState,
+            capabilities: model.deviceStore.state.capabilities,
+            daemonControl: model.daemonControl,
+            pairing: model.pairing,
+            notificationController: model.notifications,
+            devices: Array(model.deviceStore.state.devices.values),
+            notifications: model.deviceStore.state.notifications,
+            quickActions: model.quickActions,
+            isPanelOpen: model.isPanelOpen,
+            transfers: model.deviceStore.state.transfers,
+            modalStateChanged: { model.isModalPresented = $0 },
+            onOpenSettings: onOpenSettings
+        )
+    }
+}

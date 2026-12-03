@@ -18,11 +18,11 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	if err := json.Unmarshal(pkt.Body, &body); err != nil {
 		return fmt.Errorf("mousepad: decode body: %w", err)
 	}
-	if p.useCliclick || p.useNative {
-		if len(body.Key) > maxCliclickTextBytes || strings.IndexByte(body.Key, 0) >= 0 {
+	if p.useNative {
+		if len(body.Key) > maxMacInputTextBytes || strings.IndexByte(body.Key, 0) >= 0 {
 			return fmt.Errorf("mousepad: reject invalid macOS text input")
 		}
-		if !validCliclickDelta(body.Dx) || !validCliclickDelta(body.Dy) {
+		if !validMacInputDelta(body.Dx) || !validMacInputDelta(body.Dy) {
 			return fmt.Errorf("mousepad: reject invalid macOS pointer delta")
 		}
 	}
@@ -47,9 +47,9 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	return nil
 }
 
-const maxCliclickTextBytes = 4096
+const maxMacInputTextBytes = 4096
 
-func validCliclickDelta(value float64) bool {
+func validMacInputDelta(value float64) bool {
 	// Oversized pointer deltas can wrap when the shared motion coalescer converts
 	// them to int32 and could move the cursor unpredictably.
 	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= -1_000_000 && value <= 1_000_000
@@ -58,13 +58,6 @@ func validCliclickDelta(value float64) bool {
 const minMoveInterval = 8 * time.Millisecond
 
 func (p *MousepadPlugin) moveInterval() time.Duration {
-	if p.useCliclick {
-		// Cliclick exits after each command, so combine touchpad deltas into
-		// fewer invocations instead of launching a process for every packet.
-		// A 16 ms window keeps the pointer near 60 updates per second without
-		// making the command-per-update process cost the packet rate.
-		return 16 * time.Millisecond
-	}
 	return minMoveInterval
 }
 
@@ -173,9 +166,6 @@ func (p *MousepadPlugin) worker() {
 
 // Close stops the background worker goroutine and releases resources.
 func (p *MousepadPlugin) Close() error {
-	if p.useCliclick {
-		p.releaseCliclickButton()
-	}
 	if p.useNative && p.nativeLeftHeld.Load() {
 		err := macinput.SetButton(macinput.ButtonLeft, false, 0)
 		p.logNativeInputError(err)

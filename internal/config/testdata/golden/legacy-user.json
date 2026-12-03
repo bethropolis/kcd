@@ -123,6 +123,9 @@
   "Mousepad": {
     "Backend": "auto"
   },
+  "Presenter": {
+    "Backend": "auto"
+  },
   "SMS": {
     "NotifyIncoming": true,
     "AlwaysArm": false

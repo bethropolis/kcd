@@ -29,8 +29,8 @@ func (c *Client) Devices() ([]device.DeviceInfo, error) {
 	return devices, nil
 }
 
-// PairListen enters listen mode: waits for an incoming pair request, auto-accepts
-// it, and returns the paired device info. Blocks up to 60 seconds.
+// PairListen waits for an incoming pair request and returns it without accepting.
+// Call Pair explicitly after the user verifies the returned code.
 func (c *Client) PairListen() (*ipc.PairListenResult, error) {
 	// Copy the client so a long listen never changes concurrent calls' deadlines.
 	listenClient := *c

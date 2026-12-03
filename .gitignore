@@ -24,6 +24,7 @@ profile.cov
 
 # Dependency directories (remove the comment below to include it)
 # vendor/
+.build/
 
 # Go workspace file
 go.work
@@ -41,4 +42,5 @@ dist/
 /downloads
 /reference/
 /refrence/
+codegrab-output.md
 

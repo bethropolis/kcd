@@ -1,7 +1,7 @@
 #!/bin/bash
 # kcd-waybar.sh — Lightweight Waybar custom module for the kcd daemon.
 #
-# Requires: jq, and one of: nc (preferred), socat, or kcd CLI on PATH.
+# Requires: jq, and one of: socat, ncat, OpenBSD nc, or the kcd CLI on PATH.
 # Connects directly to the daemon Unix socket via the lightest tool
 # available, then feeds events into an in-process while-loop (no subshell).
 #
@@ -14,18 +14,30 @@
 #   "custom/kcd": {
 #       "exec": "~/.config/waybar/scripts/kcd-waybar.sh",
 #       "return-type": "json",
-#       "restart-interval": 0
 #   }
 
-# Kill child processes immediately when Waybar kills this script
-trap "exit" INT TERM
-trap "kill 0" EXIT
+STREAM_FD=""
+STREAM_PID=""
+
+cleanup_stream() {
+    if [ -n "$STREAM_PID" ]; then
+        kill "$STREAM_PID" 2>/dev/null || true
+        wait "$STREAM_PID" 2>/dev/null || true
+        STREAM_PID=""
+    fi
+}
+
+trap 'exit 0' INT TERM
+trap cleanup_stream EXIT
 
 CHARGE=0
 CHARGING="false"
 TITLE=""
 ARTIST=""
 CONNECTED="false"
+PRIMARY_ID=""
+LAST_OUTPUT=""
+declare -A DEVICE_NAME DEVICE_STATE DEVICE_CONNECTED DEVICE_CHARGE DEVICE_CHARGING DEVICE_TITLE DEVICE_ARTIST
 
 # Nerd Font icons (Font Awesome codepoints) — $'...' required for \u
 ICON_OFF=$'\uf127'          # unlink
@@ -40,12 +52,14 @@ NL=$'\n'
 
 render() {
     if [ "$CONNECTED" != "true" ]; then
-        jq -n -c -M \
+        local output
+        output=$(jq -n -c -M \
             --arg text "$ICON_OFF" \
             --arg tooltip "Disconnected" \
             --arg class "kcd-disconnected" \
             --argjson percentage 0 \
-            '{text: $text, tooltip: $tooltip, class: $class, percentage: $percentage}'
+            '{text: $text, tooltip: $tooltip, class: $class, percentage: $percentage}')
+        if [ "$output" != "$LAST_OUTPUT" ]; then printf '%s\n' "$output"; LAST_OUTPUT="$output"; fi
         return
     fi
 
@@ -75,43 +89,91 @@ render() {
         fi
     fi
 
-    jq -n -c -M \
+    local output
+    output=$(jq -n -c -M \
         --arg text "${icon} ${CHARGE}%" \
         --arg tooltip "$tooltip" \
         --arg css "$css" \
         --argjson percentage "$CHARGE" \
-        '{text: $text, tooltip: $tooltip, class: $css, percentage: $percentage}'
+        '{text: $text, tooltip: $tooltip, class: $css, percentage: $percentage}')
+    if [ "$output" != "$LAST_OUTPUT" ]; then printf '%s\n' "$output"; LAST_OUTPUT="$output"; fi
+}
+
+refresh_primary() {
+    local id best=""
+    for id in "${!DEVICE_NAME[@]}"; do
+        [ "${DEVICE_STATE[$id]}" = "PAIRED" ] && [ "${DEVICE_CONNECTED[$id]:-false}" = "true" ] || continue
+        if [ -z "$best" ] || [[ "${DEVICE_NAME[$id]}" < "${DEVICE_NAME[$best]}" ]] || \
+           { [ "${DEVICE_NAME[$id]}" = "${DEVICE_NAME[$best]}" ] && [[ "$id" < "$best" ]]; }; then best="$id"; fi
+    done
+    PRIMARY_ID="$best"
+    CONNECTED="false"
+    CHARGE=0
+    CHARGING="false"
+    TITLE=""
+    ARTIST=""
+    if [ -n "$best" ]; then
+        CONNECTED="true"
+        CHARGE="${DEVICE_CHARGE[$best]:-0}"
+        CHARGING="${DEVICE_CHARGING[$best]:-false}"
+        TITLE="${DEVICE_TITLE[$best]:-}"
+        ARTIST="${DEVICE_ARTIST[$best]:-}"
+    fi
+}
+
+valid_device_id() {
+    [[ "$1" =~ ^[A-Za-z0-9_-]+$ ]]
 }
 
 handle_event() {
     local event="$1"
     local type
     type=$(echo "$event" | jq -r '.type')
+    local id
+    id=$(echo "$event" | jq -r '.deviceId // empty')
+    if [ "$type" != "state.snapshot" ]; then valid_device_id "$id" || return; fi
 
     case "$type" in
+        "state.snapshot")
+            DEVICE_NAME=(); DEVICE_STATE=(); DEVICE_CONNECTED=(); DEVICE_CHARGE=(); DEVICE_CHARGING=(); DEVICE_TITLE=(); DEVICE_ARTIST=()
+            while IFS= read -r device; do
+                [ -n "$device" ] || continue
+                id=$(jq -r '.id' <<< "$device")
+                valid_device_id "$id" || continue
+                DEVICE_NAME[$id]=$(jq -r '.name // .id' <<< "$device")
+                DEVICE_STATE[$id]=$(jq -r '.state' <<< "$device")
+                DEVICE_CONNECTED[$id]=$(jq -r '.connected // false' <<< "$device")
+                DEVICE_CHARGE[$id]=$(jq -r '.battery.charge // 0' <<< "$device")
+                DEVICE_CHARGING[$id]=$(jq -r '.battery.charging // false' <<< "$device")
+                DEVICE_TITLE[$id]=$(jq -r '.media.title // empty' <<< "$device")
+                DEVICE_ARTIST[$id]=$(jq -r '.media.artist // empty' <<< "$device")
+            done < <(jq -c '.payload.devices[]?' <<< "$event")
+            ;;
         "device.connected")
-            CONNECTED="true"
+            DEVICE_STATE[$id]="${DEVICE_STATE[$id]:-PAIRED}"
+            DEVICE_CONNECTED[$id]="true"
             ;;
         "device.disconnected")
-            CONNECTED="false"
+            DEVICE_CONNECTED[$id]="false"
             ;;
         "battery.update")
-            CHARGE=$(echo "$event" | jq -r '.payload.charge // 0')
-            CHARGING=$(echo "$event" | jq -r '.payload.charging // false')
-            CONNECTED="true"
+            DEVICE_CHARGE[$id]=$(echo "$event" | jq -r '.payload.charge // 0')
+            DEVICE_CHARGING[$id]=$(echo "$event" | jq -r '.payload.charging // false')
+            DEVICE_CONNECTED[$id]="true"
             ;;
         "mpris.update")
             PLAYING=$(echo "$event" | jq -r '.payload.isPlaying // false')
             if [ "$PLAYING" = "true" ]; then
-                TITLE=$(echo "$event" | jq -r '.payload.title // empty')
-                ARTIST=$(echo "$event" | jq -r '.payload.artist // empty')
+                DEVICE_TITLE[$id]=$(echo "$event" | jq -r '.payload.title // empty')
+                DEVICE_ARTIST[$id]=$(echo "$event" | jq -r '.payload.artist // empty')
             else
-                TITLE=""
-                ARTIST=""
+                DEVICE_TITLE[$id]=""
+                DEVICE_ARTIST[$id]=""
             fi
             ;;
     esac
 
+    refresh_primary
     render
 }
 
@@ -133,17 +195,18 @@ reconnect_delay() {
 connect_and_stream() {
     [[ -S "$SOCKET" ]] || return 1
 
-    if command -v nc >/dev/null 2>&1; then
-        # OpenBSD netcat — ~0.5 MB
-        nc -U "$SOCKET" <<< "$PAYLOAD" 2>/dev/null
-        return $?
-    elif command -v socat >/dev/null 2>&1; then
+    if command -v socat >/dev/null 2>&1; then
         # socat — ~1 MB
-        socat -,ignoreeof "UNIX-CONNECT:$SOCKET" <<< "$PAYLOAD" 2>/dev/null
-        return $?
+        exec socat STDIO,ignoreeof "UNIX-CONNECT:$SOCKET" <<< "$PAYLOAD" 2>/dev/null
+    elif command -v ncat >/dev/null 2>&1; then
+        # Ncat keeps the read side open after stdin reaches EOF.
+        exec ncat --no-shutdown -U "$SOCKET" <<< "$PAYLOAD" 2>/dev/null
+    elif command -v nc >/dev/null 2>&1 && nc -h 2>&1 | grep -qi 'openbsd'; then
+        # OpenBSD netcat half-closes stdin while retaining the socket read side.
+        exec nc -U "$SOCKET" <<< "$PAYLOAD" 2>/dev/null
     elif command -v kcd >/dev/null 2>&1; then
         # kcd watch — ~10 MB fallback
-        kcd watch --json \
+        exec kcd watch --json \
             -e device.connected \
             -e device.disconnected \
             -e battery.update \
@@ -157,15 +220,19 @@ while true; do
     # Clear stale state before each connect attempt
     TITLE=""
     ARTIST=""
+    DEVICE_CONNECTED=()
+    refresh_primary
     CONNECTED="false"
     render
 
-    {
-        read -r _
-        while read -r event; do
-            handle_event "$event"
-        done
-    } < <(connect_and_stream) || true
+    exec {STREAM_FD}< <(connect_and_stream)
+    STREAM_PID=$!
+    IFS= read -r -u "$STREAM_FD" _ || true
+    while IFS= read -r -u "$STREAM_FD" event; do
+        handle_event "$event"
+    done
+    exec {STREAM_FD}<&-
+    cleanup_stream
 
     # Connection dropped — clear stale state immediately
     TITLE=""

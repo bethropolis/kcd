@@ -98,7 +98,7 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 
 	// Apply per-app notification filter and popup policy.
 	action := p.resolveAction(body.AppName)
-	if body.Silent || action == "silent" || !p.popups.Allows("notification") {
+	if body.Silent || action == "silent" || p.notificationsHandled() || !p.popups.Allows("notification") {
 		return nil
 	}
 

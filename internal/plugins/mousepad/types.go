@@ -15,19 +15,16 @@ import (
 )
 
 type MousepadPlugin struct {
-	logger      log.Logger
-	exec        *sysexec.Exec
-	cfg         config.MousepadConfig
-	useYdotool  bool
-	useUinput   bool
-	useCliclick bool
-	useNative   bool
-	isWayland   bool
+	logger     log.Logger
+	exec       *sysexec.Exec
+	cfg        config.MousepadConfig
+	useYdotool bool
+	useUinput  bool
+	useNative  bool
+	isWayland  bool
 
-	cliclickMu       sync.Mutex
-	cliclickLeftHeld bool
-	nativeLeftHeld   atomic.Bool
-	nativeFailLog    sync.Once
+	nativeLeftHeld atomic.Bool
+	nativeFailLog  sync.Once
 
 	xdotoolMu sync.Mutex
 	xdotoolIn io.WriteCloser

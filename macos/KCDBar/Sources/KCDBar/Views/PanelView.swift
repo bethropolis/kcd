@@ -1,0 +1,693 @@
+import AppKit
+import SwiftUI
+import KCDKit
+import UniformTypeIdentifiers
+
+struct PanelView: View {
+    let state: KCDPanelState
+    let capabilities: KCDHelloResponse?
+    let daemonControl: DaemonControl
+    let pairing: PairingController
+    @ObservedObject var notificationController: NotificationController
+    var devices: [KCDDeviceSummary] = []
+    var notifications: [KCDRemoteNotification] = []
+    var quickActions: QuickActionsController
+    var isPanelOpen = false
+    var transfers: [KCDFileTransfer] = []
+    var modalStateChanged: (Bool) -> Void = { _ in }
+    var onOpenSettings: () -> Void = {}
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var expandedDeviceID: String?
+    @State private var otherDevicesExpanded = false
+    @State private var moreActionsExpanded = true
+    @State private var confirmation: Confirmation?
+    @State private var isFileImporterPresented = false
+    @State private var hoveredDeviceID: String?
+    @State private var replyDrafts: [String: String] = [:]
+    @State private var scrollOffset: CGFloat = 0
+    @State private var isMediaPinned = false
+    @State private var selectedMediaDeviceID: String?
+    @State private var isPagingMedia = false
+
+    private enum Confirmation: Identifiable {
+        case unpair(String), accept(String), refuse(String)
+        var id: String {
+            switch self {
+            case .unpair(let id), .accept(let id), .refuse(let id): id
+            }
+        }
+    }
+
+    private var pairedDevices: [KCDDeviceSummary] {
+        DeviceStoreReducer.orderedPairedDevices(in: devices).filter { $0.connected && !daemonStopped }
+    }
+
+    private var unpairedDevices: [KCDDeviceSummary] {
+        devices.filter { $0.state != "PAIRED" || !$0.connected || daemonStopped }.sorted {
+            let order = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+        }
+    }
+
+    private var firstConnectedDevice: KCDDeviceSummary? {
+        DeviceStoreReducer.firstConnectedDevice(in: devices)
+    }
+
+    private var primaryMediaDeviceID: String? {
+        selectedMedia?.device.id
+    }
+
+    private var mediaChoices: [(device: KCDDeviceSummary, media: KCDMediaState)] {
+        DeviceStoreReducer.orderedPairedDevices(in: devices).compactMap { device in
+            guard device.connected, let media = device.media, hasTrack(media) else { return nil }
+            return (device, media)
+        }
+    }
+
+    private var selectedMedia: (device: KCDDeviceSummary, media: KCDMediaState)? {
+        let choices = mediaChoices
+        if let selectedMediaDeviceID, let selected = choices.first(where: { $0.device.id == selectedMediaDeviceID }) { return selected }
+        return choices.first
+    }
+
+    private var selectedDeviceNotifications: [KCDRemoteNotification] {
+        guard let id = selectedMedia?.device.id ?? firstConnectedDevice?.id else { return [] }
+        return notifications.filter { $0.deviceID == id }
+    }
+
+    private func pageMedia(_ direction: Int) {
+        let choices = mediaChoices
+        guard !isPagingMedia, choices.count > 1, let current = selectedMedia,
+              let index = choices.firstIndex(where: { $0.device.id == current.device.id }) else { return }
+        selectedMediaDeviceID = choices[(index + direction + choices.count) % choices.count].device.id
+        isPagingMedia = true
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(700))
+            isPagingMedia = false
+        }
+    }
+
+    private var daemonStopped: Bool {
+        if case .daemonStopped = state { return true }
+        return false
+    }
+
+    private var confirmationPresented: Binding<Bool> {
+        Binding(get: { confirmation != nil }, set: { if !$0 { confirmation = nil } })
+    }
+
+    private var mediaProgress: Double {
+        min(1, max(0, Double(scrollOffset / 120)))
+    }
+
+    private func updateScrollPosition() {
+        guard selectedMedia != nil else {
+            isMediaPinned = false
+            return
+        }
+        if isMediaPinned {
+            if scrollOffset < 88 { isMediaPinned = false }
+        } else if scrollOffset > 120 {
+            isMediaPinned = true
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .top) {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        GeometryReader { proxy in
+                            Color.clear.preference(key: PanelScrollOffsetKey.self,
+                                                   value: -proxy.frame(in: .named("panelScroll")).minY)
+                        }
+                        .frame(height: 0)
+
+                        if let media = selectedMedia {
+                            MediaCardView(media: media.media, deviceID: media.device.id,
+                                          connected: true, pluginEnabled: capabilities?.plugins["MPRIS"] != false,
+                                          isPanelOpen: isPanelOpen, actions: quickActions, layout: .featured,
+                                          collapseProgress: mediaProgress, deviceName: media.device.name,
+                                          onMediaPage: pageMedia)
+                                .padding(.vertical, 7)
+                                .transition(.opacity)
+                        }
+
+                        deviceList
+                        divider
+                        quickActionsSection
+
+                        if !transfers.isEmpty { activitySection }
+                        if !selectedDeviceNotifications.isEmpty { notificationSection }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 10)
+                }
+                .coordinateSpace(name: "panelScroll")
+                .onPreferenceChange(PanelScrollOffsetKey.self) { value in
+                    scrollOffset = value
+                    updateScrollPosition()
+                }
+                .scrollIndicators(.hidden)
+
+                if isMediaPinned, let media = selectedMedia {
+                    MediaCardView(media: media.media, deviceID: media.device.id,
+                                  connected: true, pluginEnabled: capabilities?.plugins["MPRIS"] != false,
+                                  isPanelOpen: isPanelOpen, actions: quickActions, layout: .sticky,
+                                  collapseProgress: 1, deviceName: media.device.name,
+                                  onMediaPage: pageMedia)
+                        .padding(.horizontal, 14)
+                        .frame(height: 54)
+                        .background(.ultraThinMaterial)
+                        .overlay(alignment: .bottom) { Divider().padding(.horizontal, 14) }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .zIndex(1)
+                }
+            }
+
+            footer
+        }
+        .frame(width: 320, height: 520)
+        .background {
+            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+            if reduceTransparency {
+                shape.fill(Color(nsColor: .windowBackgroundColor))
+            } else if #available(macOS 26.0, *) {
+                Color.clear.glassEffect(.regular, in: shape)
+            } else {
+                shape.fill(.ultraThinMaterial)
+            }
+        }
+        .task(id: daemonStopped) { await daemonControl.refreshServiceStatus() }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: expandedDeviceID)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: otherDevicesExpanded)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: moreActionsExpanded)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.86), value: isMediaPinned)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: selectedMedia?.device.id)
+        .confirmationDialog(confirmationTitle, isPresented: confirmationPresented) {
+            switch confirmation {
+            case .unpair(let id):
+                Button("Unpair", role: .destructive) { pairing.unpair(deviceID: id) }
+            case .accept(let id):
+                Button("Accept") { pairing.accept(deviceID: id) }
+            case .refuse(let id):
+                Button("Refuse", role: .destructive) { pairing.refuse(deviceID: id) }
+            case nil:
+                EmptyView()
+            }
+            Button("Cancel", role: .cancel) { confirmation = nil }
+        } message: {
+            Text(confirmationMessage)
+        }
+        .fileImporter(isPresented: $isFileImporterPresented, allowedContentTypes: [.item], allowsMultipleSelection: true) { result in
+            guard let firstConnectedDevice else { return }
+            switch result {
+            case .success(let urls): quickActions.sendFiles(urls, to: firstConnectedDevice.id)
+            case .failure(let error): quickActions.reportError(error.localizedDescription)
+            }
+        }
+        .onChange(of: isFileImporterPresented) { _, presented in
+            modalStateChanged(presented || confirmationPresented.wrappedValue)
+        }
+        .onChange(of: confirmationPresented.wrappedValue) { _, presented in
+            modalStateChanged(presented || isFileImporterPresented)
+        }
+        .task(id: feedbackKey) {
+            guard !feedbackKey.isEmpty else { return }
+            try? await Task.sleep(for: .seconds(4))
+            guard !Task.isCancelled else { return }
+            quickActions.clearFeedback()
+        }
+    }
+
+    private var deviceList: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            sectionHeading("Devices")
+                .padding(.bottom, 3)
+            ForEach(pairedDevices) { device in
+                deviceRow(device)
+                if expandedDeviceID == device.id { expandedDeviceDetails(device) }
+            }
+            if pairedDevices.isEmpty, !daemonStopped {
+                Text("No connected devices")
+                    .font(.system(size: 13)).foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
+            }
+            otherDevicesDisclosure
+            if daemonStopped { startDaemonRow }
+        }
+        .padding(.top, 10)
+    }
+
+    private func deviceRow(_ device: KCDDeviceSummary) -> some View {
+        let isExpanded = expandedDeviceID == device.id
+        let online = device.connected && !daemonStopped
+        return Button {
+            expandedDeviceID = isExpanded ? nil : device.id
+        } label: {
+            HStack(spacing: 9) {
+                Image(systemName: device.type == "desktop" ? "desktopcomputer" : "iphone")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(online ? Color.white : Color.secondary)
+                    .frame(width: 28, height: 28)
+                    .background(online ? Color.accentColor : Color.primary.opacity(0.07), in: Circle())
+                Text(device.name)
+                    .font(.system(size: 13, weight: .medium))
+                    .lineLimit(1)
+                    .foregroundStyle(online ? .primary : .secondary)
+                Spacer(minLength: 4)
+                Text(online ? (device.battery.map { "\($0.charge)%" } ?? "Connected") : "Offline")
+                    .font(.system(size: 12, weight: .regular).monospacedDigit())
+                    .foregroundStyle(online ? .secondary : .tertiary)
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.tertiary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .frame(width: 14)
+            }
+            .padding(.horizontal, 6)
+            .frame(maxWidth: .infinity, minHeight: 36)
+            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(hoveredDeviceID == device.id ? Color.primary.opacity(0.07) : .clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .onHover { hoveredDeviceID = $0 ? device.id : nil }
+        .accessibilityLabel("\(device.name), \(online ? "connected" : "offline")\(device.battery.map { ", battery \($0.charge) percent" } ?? "")")
+        .accessibilityHint(isExpanded ? "Hide device details" : "Show device details")
+        .contextMenu {
+            Button("Copy Device ID") {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(device.id, forType: .string)
+            }
+            Button("Unpair…", role: .destructive) { confirmation = .unpair(device.id) }
+        }
+    }
+
+    @ViewBuilder
+    private func expandedDeviceDetails(_ device: KCDDeviceSummary) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            if device.id != primaryMediaDeviceID, let media = device.media, hasTrack(media) {
+                MediaCardView(media: media, deviceID: device.id,
+                              connected: device.connected && !daemonStopped,
+                              pluginEnabled: capabilities?.plugins["MPRIS"] != false,
+                              isPanelOpen: isPanelOpen, actions: quickActions, layout: .compact)
+            }
+            HStack(spacing: 12) {
+                if let battery = device.battery {
+                    Label("\(battery.charge)%\(battery.charging ? " Charging" : "")", systemImage: "battery.100percent")
+                }
+                if let network = networkDescription(device) {
+                    Label(network, systemImage: "antenna.radiowaves.left.and.right")
+                }
+            }
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+            Button("Unpair…", role: .destructive) { confirmation = .unpair(device.id) }
+                .font(.system(size: 12))
+                    .frame(minHeight: 36, alignment: .leading)
+        }
+        .padding(.leading, 37)
+        .padding(.top, 3)
+        .padding(.bottom, 6)
+        .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+
+    private var otherDevicesDisclosure: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Button { otherDevicesExpanded.toggle() } label: {
+                HStack {
+                    Text("Other Devices").font(.system(size: 13, weight: .medium)).foregroundStyle(.primary)
+                    Text("\(unpairedDevices.count)").font(.system(size: 12)).foregroundStyle(.tertiary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 10, weight: .semibold)).foregroundStyle(.tertiary)
+                        .rotationEffect(.degrees(otherDevicesExpanded ? 90 : 0))
+                }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .background(hoveredDeviceID == "__other_devices" ? Color.primary.opacity(0.07) : .clear,
+                        in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .onHover { hoveredDeviceID = $0 ? "__other_devices" : nil }
+            .accessibilityHint(otherDevicesExpanded ? "Hide nearby devices" : "Show nearby devices")
+
+            if otherDevicesExpanded {
+                if unpairedDevices.isEmpty {
+                    Text("No other devices discovered.")
+                        .font(.system(size: 12)).foregroundStyle(.secondary)
+                        .frame(minHeight: 30, alignment: .leading)
+                }
+                ForEach(unpairedDevices) { candidate in unpairedDeviceRow(candidate) }
+                HStack {
+                    Spacer()
+                    Button(pairing.isDiscovering ? "Stop Discovering" : "Discover Devices") {
+                        pairing.setDiscovering(!pairing.isDiscovering)
+                    }
+                    .font(.system(size: 12, weight: .medium))
+                    .disabled(pairing.busyDeviceID != nil)
+                }
+                .padding(.horizontal, 6)
+                .frame(maxWidth: .infinity, minHeight: 36)
+                if let error = pairing.error {
+                    Text(error).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func unpairedDeviceRow(_ candidate: KCDDeviceSummary) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: candidate.type == "desktop" ? "desktopcomputer" : "iphone")
+                .font(.system(size: 12)).foregroundStyle(.secondary).frame(width: 20)
+            Text(candidate.name).font(.system(size: 13)).lineLimit(1)
+            Spacer(minLength: 4)
+            if candidate.state == "PAIR_REQUESTED_BY_PEER" {
+                Button("Refuse") { confirmation = .refuse(candidate.id) }
+                Button("Accept") { confirmation = .accept(candidate.id) }
+            } else if candidate.state == "PAIR_REQUESTED" {
+                Text(candidate.verificationKey ?? "Waiting…").font(.system(size: 11, design: .monospaced))
+            } else if candidate.state == "PAIRED" {
+                Text("Offline").foregroundStyle(.secondary)
+                Button("Unpair…", role: .destructive) { confirmation = .unpair(candidate.id) }
+            } else {
+                Button("Pair") { pairing.requestPairing(deviceID: candidate.id) }
+            }
+        }
+        .font(.system(size: 12))
+        .frame(minHeight: 36)
+        .disabled(pairing.busyDeviceID != nil)
+        if candidate.state == "PAIR_REQUESTED_BY_PEER" {
+            Text("Verification code: \(candidate.verificationKey ?? "Waiting…")")
+                .font(.system(size: 11, design: .monospaced)).foregroundStyle(.secondary)
+                .padding(.leading, 28)
+        }
+    }
+
+    @ViewBuilder
+    private var startDaemonRow: some View {
+        HStack(spacing: 8) {
+            Text("kcd is stopped").font(.system(size: 13)).foregroundStyle(.secondary)
+            Spacer()
+            Button(daemonControl.isStarting ? "Starting…" : "Start kcd") {
+                Task { await daemonControl.start() }
+            }
+            .font(.system(size: 13, weight: .medium))
+            .disabled(daemonControl.isChangingService)
+        }
+        .frame(minHeight: 38)
+        if let error = daemonControl.startError {
+            Text(error).font(.system(size: 12)).foregroundStyle(.red)
+        }
+    }
+
+    private var quickActionsSection: some View {
+        let device = firstConnectedDevice
+        let plugins = capabilities?.plugins ?? [:]
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                sectionHeading("Quick Actions")
+                Spacer()
+                Button { moreActionsExpanded.toggle() } label: {
+                    Image(systemName: moreActionsExpanded ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(moreActionsExpanded ? "Hide other quick actions" : "Show other quick actions")
+                .help(moreActionsExpanded ? "Hide other quick actions" : "Show other quick actions")
+            }
+            HStack(spacing: 0) {
+                actionButton("Ring", symbol: "bell", device: device, enabled: device != nil && plugins["FindMyPhone"] != false) {
+                    if let device { quickActions.perform("findmyphone", deviceID: device.id, successMessage: "Phone is ringing") }
+                }
+                actionButton("Clipboard", symbol: "doc.on.clipboard", device: device, enabled: device != nil && plugins["Clipboard"] != false) {
+                    if let device { quickActions.perform("clipboard_push", deviceID: device.id, successMessage: "Clipboard sent") }
+                }
+                actionButton("Send File", symbol: "paperplane", device: device, enabled: device != nil && plugins["Share"] != false) {
+                    isFileImporterPresented = true
+                }
+            }
+            if moreActionsExpanded {
+              HStack(spacing: 0) {
+                actionButton("Ping", symbol: "waveform", device: device, enabled: device != nil && plugins["Ping"] != false) {
+                    if let device { quickActions.perform("ping", deviceID: device.id, successMessage: "Ping sent") }
+                }
+                actionButton(device?.sftp?.mounted == true ? "Unmount Files" : "Mount Files",
+                             symbol: device?.sftp?.mounted == true ? "externaldrive.badge.minus" : "externaldrive",
+                             device: device, enabled: device != nil && plugins["SFTP"] != false) {
+                    if let device { quickActions.toggleSFTP(deviceID: device.id, mounted: device.sftp?.mounted == true) }
+                }
+                actionButton("Screenshot", symbol: "viewfinder", device: device, enabled: device != nil && plugins["Share"] != false) {
+                    if let device { quickActions.captureScreenshot(to: device.id) }
+                }
+              }
+            }
+            if let error = quickActions.error {
+                Text(error).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            } else if let message = quickActions.message {
+                Text(message).font(.system(size: 12)).foregroundStyle(.secondary)
+            }
+            if let error = pairing.error {
+                Text(error).font(.system(size: 12)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .padding(.top, 9)
+    }
+
+    private func actionButton(_ title: String, symbol: String, device: KCDDeviceSummary?, enabled: Bool,
+                              action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 3) {
+                Image(systemName: symbol)
+                    .font(.system(size: 15, weight: .medium))
+                    .frame(width: 36, height: 36)
+                    .background(Color.primary.opacity(0.07), in: Circle())
+                Text(title).font(.system(size: 11)).lineLimit(1).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled || quickActions.isBusy)
+        .foregroundStyle(.primary)
+        .help(device?.name ?? "No connected phone")
+        .accessibilityLabel(title)
+        .accessibilityHint(device?.name ?? "No connected phone")
+    }
+
+    private var activitySection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            divider
+            sectionHeading("Recent Activity")
+            ForEach(transfers.suffix(3).reversed()) { transfer in
+                HStack(spacing: 6) {
+                    Image(systemName: transfer.success == true ? "checkmark.circle" : transfer.success == false ? "xmark.circle" : "arrow.up.circle")
+                        .foregroundStyle(transfer.success == false ? .red : .secondary)
+                    Text(transfer.file).font(.system(size: 12)).lineLimit(1)
+                    Spacer()
+                    Text(activityStatus(transfer)).font(.system(size: 11)).foregroundStyle(.secondary)
+                }
+                .frame(minHeight: 28)
+            }
+        }
+        .padding(.top, 2)
+    }
+
+    private var notificationSection: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            divider
+            sectionHeading("Notifications")
+            ForEach(selectedDeviceNotifications.suffix(3).reversed()) { item in
+                HStack(alignment: .top, spacing: 8) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.appName.isEmpty ? item.title : item.appName)
+                            .font(.system(size: 12, weight: .semibold)).lineLimit(1)
+                        Text(item.text.isEmpty ? item.ticker ?? "" : item.text)
+                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
+                        if item.requestReplyId != nil {
+                            HStack(spacing: 5) {
+                                TextField("Reply", text: Binding(
+                                    get: { replyDrafts[item.id, default: ""] },
+                                    set: { replyDrafts[item.id] = $0 }
+                                ))
+                                .textFieldStyle(.roundedBorder).font(.system(size: 12))
+                                Button("Send") {
+                                    let text = replyDrafts[item.id, default: ""]
+                                    guard !text.isEmpty else { return }
+                                    notificationController.reply(item, message: text)
+                                    replyDrafts[item.id] = ""
+                                }
+                                .disabled(replyDrafts[item.id, default: ""].isEmpty)
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Button {
+                        notificationController.dismiss(item)
+                    } label: {
+                        Image(systemName: "xmark")
+                    }
+                    .buttonStyle(.plain)
+                    .frame(width: 30, height: 30)
+                    .accessibilityLabel("Dismiss \(item.appName) notification")
+                }
+                .frame(minHeight: 36)
+                if !item.actions.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(Array(item.actions.prefix(3)), id: \.self) { action in
+                            Button(action) { notificationController.perform(item, action: action) }
+                                .font(.system(size: 11)).buttonStyle(.borderless)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private var footer: some View {
+        VStack(spacing: 0) {
+            divider
+            HStack {
+                Button(action: onOpenSettings) {
+                    Label("Settings", systemImage: "gearshape")
+                        .frame(minHeight: 36, alignment: .leading)
+                }
+                .keyboardShortcut(",", modifiers: .command)
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+                Spacer()
+                Button { NSApp.terminate(nil) } label: {
+                    Label("Quit", systemImage: "power")
+                        .frame(minHeight: 36, alignment: .trailing)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.primary)
+            }
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 14)
+        .padding(.bottom, 4)
+    }
+
+    private var divider: some View {
+        Divider().padding(.vertical, 7)
+    }
+
+    private var feedbackKey: String {
+        [quickActions.message, quickActions.error].compactMap { $0 }.joined(separator: "|")
+    }
+
+    private var confirmationTitle: String {
+        switch confirmation {
+        case .unpair: "Unpair device?"
+        case .accept: "Accept pairing?"
+        case .refuse: "Refuse pairing?"
+        case nil: "Pairing"
+        }
+    }
+
+    private var confirmationMessage: String {
+        if case .unpair = confirmation { return "This device will need to be paired again to reconnect." }
+        return "Only accept if the verification code matches on both devices."
+    }
+
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 13, weight: .semibold))
+            .foregroundStyle(.secondary)
+            .frame(minHeight: 24, alignment: .leading)
+    }
+
+    private func hasTrack(_ media: KCDMediaState) -> Bool {
+        !media.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+            (media.isPlaying || media.playbackStatus.localizedCaseInsensitiveCompare("Paused") == .orderedSame)
+    }
+
+    private func networkDescription(_ device: KCDDeviceSummary) -> String? {
+        guard let signal = device.signal?.signalStrengths.values.sorted(by: { $0.networkType < $1.networkType }).first else { return nil }
+        return signal.networkDetailedType?.isEmpty == false ? signal.networkDetailedType : signal.networkType
+    }
+
+    private func activityStatus(_ transfer: KCDFileTransfer) -> String {
+        if transfer.success == true { return transfer.direction == .sent ? "Sent" : "Received" }
+        if transfer.success == false { return "Failed" }
+        if let fraction = transfer.fractionCompleted { return "\(Int(fraction * 100))%" }
+        return transfer.direction == .sent ? "Sending" : "Receiving"
+    }
+}
+
+private struct PanelScrollOffsetKey: PreferenceKey {
+    static var defaultValue: CGFloat = 0
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+        value = nextValue()
+    }
+}
+
+@MainActor
+private struct PanelPreview: View {
+    let state: KCDPanelState
+    let devices: [KCDDeviceSummary]
+
+    var body: some View {
+        let client = IPCClient()
+        let store = DeviceStore()
+        PanelView(state: state, capabilities: nil, daemonControl: DaemonControl(),
+                  pairing: PairingController(client: client, deviceStore: store),
+                  notificationController: NotificationController(client: client, store: store),
+                  devices: devices, quickActions: QuickActionsController(client: client, deviceStore: store))
+    }
+}
+
+private func previewMedia(playing: Bool) -> KCDMediaState {
+    let status = playing ? "Playing" : "Paused"
+    let data = """
+    {"player":"Music","title":"Midnight City","artist":"M83","album":"Hurry Up, We're Dreaming","albumArtUrl":"","length":229000,"pos":103000,"posAnchorMs":0,"isPlaying":\(playing),"volume":70,"canControl":true,"canGoNext":true,"canGoPrevious":true,"canPause":true,"canPlay":true,"canSeek":true,"playbackStatus":"\(status)"}
+    """.data(using: .utf8)!
+    return try! JSONDecoder().decode(KCDMediaState.self, from: data)
+}
+
+#Preview("Playing") {
+    PanelPreview(state: .connected(KCDDeviceSummary(id: "p1", name: "BETHRÖ", type: "phone", state: "PAIRED", connected: true,
+                                                    connectedSince: 1, battery: KCDBatteryStatus(charge: 55, charging: false, batteryAgeMs: 0),
+                                                    media: previewMedia(playing: true))),
+                 devices: [KCDDeviceSummary(id: "p1", name: "BETHRÖ", type: "phone", state: "PAIRED", connected: true,
+                                             connectedSince: 1, battery: KCDBatteryStatus(charge: 55, charging: false, batteryAgeMs: 0),
+                                             media: previewMedia(playing: true))])
+}
+
+#Preview("Paused") {
+    let device = KCDDeviceSummary(id: "p1", name: "BETHRÖ", type: "phone", state: "PAIRED", connected: true,
+                                 connectedSince: 1, media: previewMedia(playing: false))
+    PanelPreview(state: .connected(device), devices: [device])
+}
+
+#Preview("No media") {
+    let device = KCDDeviceSummary(id: "p1", name: "BETHRÖ", type: "phone", state: "PAIRED", connected: true)
+    PanelPreview(state: .connected(device), devices: [device])
+}
+
+#Preview("Two devices") {
+    let first = KCDDeviceSummary(id: "p1", name: "BETHRÖ", type: "phone", state: "PAIRED", connected: true,
+                                connectedSince: 1, battery: KCDBatteryStatus(charge: 55, charging: false, batteryAgeMs: 0),
+                                media: previewMedia(playing: true))
+    let second = KCDDeviceSummary(id: "p2", name: "itel RS4", type: "phone", state: "PAIRED", connected: false,
+                                 battery: KCDBatteryStatus(charge: 28, charging: false, batteryAgeMs: 0))
+    PanelPreview(state: .connected(first), devices: [second, first])
+}
+
+#Preview("Offline") {
+    let device = KCDDeviceSummary(id: "p1", name: "BETHRÖ", type: "phone", state: "PAIRED", connected: false)
+    PanelPreview(state: .pairedOffline(device), devices: [device])
+}
+
+#Preview("Daemon stopped") {
+    PanelPreview(state: .daemonStopped, devices: [])
+}

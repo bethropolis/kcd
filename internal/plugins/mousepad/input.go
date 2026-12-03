@@ -21,10 +21,6 @@ func (p *MousepadPlugin) handleMove(body MousepadBody) {
 	if body.Dx == 0 && body.Dy == 0 {
 		return
 	}
-	if p.useCliclick {
-		p.handleCliclickMove(body)
-		return
-	}
 	if p.useNative {
 		var err error
 		if body.Scroll {
@@ -69,10 +65,6 @@ func (p *MousepadPlugin) handleMove(body MousepadBody) {
 }
 
 func (p *MousepadPlugin) handleEvent(body MousepadBody) {
-	if p.useCliclick {
-		p.handleCliclickEvent(body)
-		return
-	}
 	if p.useNative {
 		p.handleNativeEvent(body)
 		return

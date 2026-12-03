@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/bethropolis/kcd/internal/testutil"
 )
 
@@ -65,6 +67,72 @@ func TestNamedFilterStillDeliversItsOwnTypes(t *testing.T) {
 	}
 }
 
+func TestWatchHandlesNotificationsAddsFilterAndReleasesOwnership(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	logger := log.NewTest(t)
+	owner := &notificationOwnerStub{acquired: make(chan struct{}, 1), released: make(chan struct{}, 1)}
+	plugs := plugin.NewRegistry(logger)
+	plugs.Register(owner)
+	sock := filepath.Join(testutil.ShortTempDir(t), "watch-handles.sock")
+	srv := NewServer(sock, NewHandler(device.NewRegistry(nil), plugs, bus), logger)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = srv.Listen(ctx) }()
+	t.Cleanup(cancel)
+	conn := dialWatchPayload(t, sock, WatchPayload{Events: []string{"battery.update"}, Handles: []string{"notifications"}})
+	t.Cleanup(func() { conn.Close() })
+	rd := bufio.NewReader(conn)
+	_, _ = rd.ReadBytes('\n')
+	_, _ = rd.ReadBytes('\n')
+	waitForSubscriber(t, bus, events.TypeNotification)
+	select {
+	case <-owner.acquired:
+	case <-time.After(time.Second):
+		t.Fatal("watch did not acquire notification ownership")
+	}
+	if owner.active.Load() != 1 {
+		t.Fatalf("active notification owners = %d, want 1", owner.active.Load())
+	}
+	bus.Publish(events.TypeNotification, "dev1", map[string]any{"title": "hello"})
+	got := drainEvents(conn, rd, time.Second)
+	if _, ok := got[events.TypeNotification]; !ok {
+		t.Fatalf("handles claim did not deliver notification: %v", eventKeys(got))
+	}
+	_ = conn.Close()
+	bus.Publish(events.TypeNotification, "dev1", map[string]any{"title": "disconnect probe"})
+	select {
+	case <-owner.released:
+	case <-time.After(time.Second):
+		t.Fatal("notification ownership was not released after disconnect")
+	}
+	if owner.active.Load() != 0 {
+		t.Fatalf("active notification owners after disconnect = %d, want 0", owner.active.Load())
+	}
+}
+
+type notificationOwnerStub struct {
+	active   atomic.Int64
+	acquired chan struct{}
+	released chan struct{}
+}
+
+func (*notificationOwnerStub) Name() string            { return "notification-owner-test" }
+func (*notificationOwnerStub) IncomingTypes() []string { return nil }
+func (*notificationOwnerStub) OutgoingTypes() []string { return nil }
+func (*notificationOwnerStub) Timeout() time.Duration  { return 0 }
+func (*notificationOwnerStub) Handle(context.Context, device.Peer, *protocol.Packet) error {
+	return nil
+}
+func (*notificationOwnerStub) OnConnect(device.Peer)    {}
+func (*notificationOwnerStub) OnDisconnect(device.Peer) {}
+func (p *notificationOwnerStub) AcquireNotificationHandler() func() {
+	p.active.Add(1)
+	p.acquired <- struct{}{}
+	return func() {
+		p.active.Add(-1)
+		p.released <- struct{}{}
+	}
+}
+
 func startWatchStream(t *testing.T, bus *events.Bus, filters []string) (net.Conn, *bufio.Reader) {
 	t.Helper()
 
@@ -91,6 +159,11 @@ func startWatchStream(t *testing.T, bus *events.Bus, filters []string) (net.Conn
 
 func dialWatch(t *testing.T, sock string, filters []string) net.Conn {
 	t.Helper()
+	return dialWatchPayload(t, sock, WatchPayload{Events: filters})
+}
+
+func dialWatchPayload(t *testing.T, sock string, payload WatchPayload) net.Conn {
+	t.Helper()
 	waitForSocket(t, sock)
 
 	conn, err := (&net.Dialer{}).DialContext(context.Background(), "unix", sock)
@@ -98,8 +171,8 @@ func dialWatch(t *testing.T, sock string, filters []string) net.Conn {
 		t.Fatalf("dial: %v", err)
 	}
 	req := Request{Command: CmdWatch}
-	if len(filters) > 0 {
-		data, _ := json.Marshal(WatchPayload{Events: filters})
+	if len(payload.Events) > 0 || len(payload.Handles) > 0 {
+		data, _ := json.Marshal(payload)
 		req.Payload = data
 	}
 	line, _ := json.Marshal(req)

@@ -301,7 +301,7 @@ a check passed without running it.
 |---|---|
 | **Un-arming the phone** | Not possible. Android's `haveMessagesBeenRequested` is set by any `sms.request*` packet and nothing clears it, so the phone pushes every new message for the life of the connection. kcd's only lever is consent: unfiltered subscribers never receive the opt-in SMS types, so an incidental `kcd watch` doesn't arm the phone. Once armed, ending it requires disabling the plugin on the phone. |
 | **macOS device verification** | Pairing and plugin interoperability with a KDE Connect phone have not been verified yet. See `docs/MACOS_TESTING.md`; don't report the macOS milestone as fully validated until those checks pass. |
-| **macOS desktop features** | Mac media control, SFTP mounts, remote input, presenter control, locking, and digitizer are unsupported or deferred. |
+| **macOS desktop features** | Mac media control and digitizer are unsupported or deferred. SFTP requires macFUSE/SSHFS and live verification. Remote input, Presenter, and conditional screen lock have code support but still need device-level checks. |
 
 ## Common Issues
 

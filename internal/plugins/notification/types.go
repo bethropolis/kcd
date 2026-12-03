@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
@@ -32,7 +33,17 @@ type NotificationPlugin struct {
 	popups         config.PopupsConfig
 	backend        string
 	goos           string
+	handlers       atomic.Int64
 }
+
+// AcquireNotificationHandler suppresses desktop popups until the returned release function runs.
+func (p *NotificationPlugin) AcquireNotificationHandler() func() {
+	p.handlers.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { p.handlers.Add(-1) }) }
+}
+
+func (p *NotificationPlugin) notificationsHandled() bool { return p.handlers.Load() > 0 }
 
 // Close removes the icon temp directory. Call when the plugin is no longer needed.
 func (p *NotificationPlugin) Close() {

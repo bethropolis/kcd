@@ -28,7 +28,7 @@ If a Linux file loses its suffix-free name, rename its tests to match.
   - `internal/config/plugins.go` (two defaults)
   - `internal/plugins/share/handle.go` (including the hardcoded URL call; keep the `isOpenableURL` check)
   - `internal/plugins/sftp/mount.go` (`autoOpen` fallback)
-- [x] **Doctor** (`internal/doctor/doctor.go`): per-OS tools; `sshfs` and `cliclick` are optional on macOS.
+- [x] **Doctor** (`internal/doctor/doctor.go`): per-OS tools; `sshfs` is optional on macOS.
 
 **Done when:** `kcd daemon` starts, `kcd doctor` runs, and discovery, pairing, ping and file transfer work both ways. Allow "Local Network" access if macOS asks.
 
@@ -59,9 +59,10 @@ If a Linux file loses its suffix-free name, rename its tests to match.
   omits Linux's `kernel_cache` option. The code needs macFUSE and a compatible
   SSHFS package, which are not installed here, so a real mount/browse/unmount
   test is still pending.
-- [x] **Mouse and keyboard code** (`internal/plugins/mousepad`): the native Core Graphics backend handles movement, clicks, scrolling, dragging, typing, modifiers, and supported special keys without an installed input tool. `cliclick` remains an optional fallback. Native input requires Device Control and Data Access permission; live verification is pending.
-- [x] **Presenter code** (`internal/plugins/presenter`): screen bounds come from Finder via `osascript`; absolute movement uses native Core Graphics events by default, with `cliclick` available as a fallback. Real pointer movement and Retina alignment still need live verification.
-- [ ] **Lock** (`internal/plugins/lockdevice`): replace `loginctl`. Test `pmset displaysleepnow` (locks only if a password is required immediately). Report unlock and lock state as unsupported.
+- [x] **Mouse and keyboard code** (`internal/plugins/mousepad`): the native Core Graphics backend handles movement, clicks, scrolling, dragging, typing, modifiers, and supported special keys without an installed input tool. The user confirmed pointer movement, clicks, and Presenter movement; scroll, keyboard, and Retina alignment still need live checks.
+- Later idea: map three- and four-finger horizontal swipes to Space switching. KDE Connect's Android client currently reports multi-finger movement as scrolling without finger count, so this would require an Android app change and custom build; keep the current touch behavior simple for users.
+- [x] **Presenter code** (`internal/plugins/presenter`): screen bounds come from Finder via `osascript`; absolute movement uses native Core Graphics events. The user confirmed pointer movement; Retina alignment still needs live verification.
+- [x] **Lock** (`internal/plugins/lockdevice`): `pmset displaysleepnow` sleeps the display and locks only when macOS is configured to require a password immediately. Remote unlock is unsupported; state reports `false` because macOS state is not queried. The command has not been run during implementation. The stock Android app has no Lock plugin, so testing requires a paired desktop peer that sends a lock request.
 
 ## Not supported yet
 

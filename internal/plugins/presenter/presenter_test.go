@@ -121,20 +121,6 @@ func TestGetScreenBoundsDarwinUsesFinderBounds(t *testing.T) {
 	}
 }
 
-func TestMoveCursorDarwinUsesCliclickArgv(t *testing.T) {
-	runner := &presenterRunner{calls: make(chan presenterCall, 1)}
-	p := &PresenterPlugin{logger: log.Nop(), exec: sysexec.New(runner), goos: "darwin", ctx: context.Background()}
-	p.moveCursor(-12, 34)
-	select {
-	case call := <-runner.calls:
-		if call.name != "cliclick" || !reflect.DeepEqual(call.args, []string{"m:=-12,34"}) {
-			t.Fatalf("call = %#v", call)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("timed out waiting for cursor command")
-	}
-}
-
 func TestPresenterDeltasAccumulateClampAndStopResets(t *testing.T) {
 	p := presenterForTest()
 	p.ratio = 1

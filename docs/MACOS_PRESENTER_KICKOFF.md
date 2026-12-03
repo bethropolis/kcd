@@ -1,5 +1,8 @@
 # Kickoff Prompt: macOS Lock Support
 
+**Status:** Lock support is implemented. Use [MACOS_TESTING.md](MACOS_TESTING.md)
+for its manual verification limits; do not restart this kickoff task.
+
 Paste this prompt into the next coding session.
 
 ---
@@ -52,8 +55,9 @@ not redo it. Do not start another feature after Lock without asking the user.
 
 - macOS arm64 host; Go 1.26.11 is available via
   `/opt/homebrew/opt/go@1.26/bin/go`.
-- `cliclick` 5.1 is installed, but macOS Accessibility permission is not
-  enabled. Do not change privacy settings or perform real pointer actions.
+- Presenter and remote input use native Core Graphics events; no external
+  pointer utility is required. Do not change privacy settings or perform real
+  pointer actions during the Lock task.
 - SFTP code also awaits live macFUSE/SSHFS validation; those tools are not
   installed.
 - Preserve the pre-existing untracked `codegrab-output.md` and
