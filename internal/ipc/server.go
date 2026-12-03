@@ -79,6 +79,9 @@ func (s *Server) Listen(ctx context.Context) error {
 			return s.serve(ctx, l, true)
 		}
 	}
+	if err := validateSocketPath(s.path); err != nil {
+		return err
+	}
 
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
@@ -102,6 +105,13 @@ func (s *Server) Listen(ctx context.Context) error {
 	}
 
 	return s.serve(ctx, l, false)
+}
+
+func validateSocketPath(path string) error {
+	if len(path) > maxUnixSocketPath {
+		return fmt.Errorf("ipc: socket path is %d bytes; maximum is %d bytes: %s", len(path), maxUnixSocketPath, path)
+	}
+	return nil
 }
 
 func (s *Server) serve(ctx context.Context, l net.Listener, activated bool) error {

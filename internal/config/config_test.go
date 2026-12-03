@@ -42,6 +42,16 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestValidateMacOSBackends(t *testing.T) {
+	cfg := Defaults()
+	cfg.Backends.Volume = "osascript"
+	cfg.Backends.Notify = "osascript"
+	cfg.Popups.Backend = "osascript"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate rejected macOS backends: %v", err)
+	}
+}
+
 func TestValidateRejectsNameThatSanitizesEmpty(t *testing.T) {
 	cfg := Defaults()
 	cfg.DeviceName = "!!!"

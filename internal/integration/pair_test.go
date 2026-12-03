@@ -40,7 +40,7 @@ func nextDomainEvent(t *testing.T, evCh <-chan events.Event, timeout time.Durati
 
 func TestPairFlowIntegration(t *testing.T) {
 
-	dir := t.TempDir()
+	dir := testutil.ShortTempDir(t)
 	t.Setenv("XDG_STATE_HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 
@@ -154,7 +154,7 @@ func TestPairFlowIntegration(t *testing.T) {
 // this side displays one. The accept path returns empty, so the code
 // proves it came from the outbound request.
 func TestPairInitiateReturnsVerificationKeyIntegration(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.ShortTempDir(t)
 	t.Setenv("XDG_STATE_HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 

@@ -311,7 +311,7 @@ func TestBindTCPListenerFallback(t *testing.T) {
 func TestBindTCPListenerExplicitFails(t *testing.T) {
 	ctx := context.Background()
 	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", "127.0.0.1:0")
+	ln, err := lc.Listen(ctx, "tcp", ":0")
 	if err != nil {
 		t.Fatal(err)
 	}

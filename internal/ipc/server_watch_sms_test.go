@@ -13,6 +13,7 @@ import (
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/testutil"
 )
 
 // A bare `kcd watch` used to subscribe to every event, delivering SMS bodies
@@ -67,7 +68,7 @@ func TestNamedFilterStillDeliversItsOwnTypes(t *testing.T) {
 func startWatchStream(t *testing.T, bus *events.Bus, filters []string) (net.Conn, *bufio.Reader) {
 	t.Helper()
 
-	sock := filepath.Join(t.TempDir(), "watch.sock")
+	sock := filepath.Join(testutil.ShortTempDir(t), "watch.sock")
 	logger := log.NewTest(t)
 	h := NewHandler(device.NewRegistry(nil), plugin.NewRegistry(logger), bus)
 	srv := NewServer(sock, h, logger)

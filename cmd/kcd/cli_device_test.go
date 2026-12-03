@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/testutil"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -20,7 +20,7 @@ import (
 // device list, plus a client wired to it.
 func startDeviceStub(t *testing.T, devs []device.DeviceInfo) *client.Client {
 	t.Helper()
-	sockPath := filepath.Join(t.TempDir(), "test.sock")
+	sockPath := testutil.ShortTempDir(t) + "/test.sock"
 	logger := log.NewTest(t)
 
 	devReg := device.NewRegistry(nil)

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strconv"
 	"strings"
 
@@ -174,11 +175,18 @@ func DefaultCacheDir() string {
 
 // DefaultRuntimeDir returns the runtime base directory for the active instance.
 func DefaultRuntimeDir() string {
-	runtimeDir := os.Getenv("XDG_RUNTIME_DIR")
-	if runtimeDir == "" {
-		runtimeDir = filepath.Join("/run/user", fmt.Sprintf("%d", os.Getuid()))
+	home, _ := os.UserHomeDir()
+	return instanceDir(filepath.Join(runtimeBase(runtime.GOOS, os.Getenv("XDG_RUNTIME_DIR"), home, os.Getuid()), "kcd"))
+}
+
+func runtimeBase(goos, xdgRuntime, home string, uid int) string {
+	if xdgRuntime != "" {
+		return xdgRuntime
 	}
-	return instanceDir(filepath.Join(runtimeDir, "kcd"))
+	if goos == "darwin" {
+		return filepath.Join(home, "Library", "Caches", "kcd-run")
+	}
+	return filepath.Join("/run/user", fmt.Sprintf("%d", uid))
 }
 
 // DefaultMountDir puts mounts where nothing routinely deletes them: mounts

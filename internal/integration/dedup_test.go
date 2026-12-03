@@ -76,7 +76,7 @@ func expectNoFor(t *testing.T, evCh <-chan events.Event, deviceID string, d time
 // handshake replaces the live session (old socket closed, writer migrates),
 // and the superseded session's death is silent.
 func TestDuplicateSessionFailoverIntegration(t *testing.T) {
-	dir := t.TempDir()
+	dir := testutil.ShortTempDir(t)
 	t.Setenv("XDG_STATE_HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
 
