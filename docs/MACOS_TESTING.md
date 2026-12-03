@@ -26,7 +26,9 @@ against a KDE Connect phone.
   - `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/kcd`: passed.
   - `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/kcd`: passed; `file` reports a statically linked ELF executable.
   - Installer shell syntax, plist lint, `git diff --check`: passed.
-  - `golangci-lint`, Nix, and GoReleaser are not installed in this environment; those checks were not run.
+  - `golangci-lint run` (2.15.0): passed.
+  - `goreleaser check` (2.20.3): passed.
+  - `nix flake check` was not run. Homebrew has no Nix formula; the documented macOS setup is a multi-user installation requiring administrator authentication.
 
 The macOS host reports `osascript`, `pbcopy`, `pbpaste`, `afplay`, and `pmset`
 at their expected system paths. AppleScript argument passing with a leading

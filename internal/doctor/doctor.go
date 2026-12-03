@@ -112,22 +112,6 @@ func checkDaemon() Check {
 	return Check{Name: "daemon running", Detail: "daemon not reachable at " + socketPath, Pass: false}
 }
 
-func checkBin(name, bin, hint string) Check {
-	if _, err := exec.LookPath(bin); err == nil {
-		return Check{Name: name, Pass: true}
-	}
-	return Check{Name: name, Detail: hint, Pass: false}
-}
-
-func checkAny(name, hint string, bins ...string) Check {
-	for _, b := range bins {
-		if _, err := exec.LookPath(b); err == nil {
-			return Check{Name: name, Pass: true}
-		}
-	}
-	return Check{Name: name, Detail: hint, Pass: false}
-}
-
 func checkUDPPort(daemonRunning bool, port int) Check {
 	name := fmt.Sprintf("port %d/udp open", port)
 	if daemonRunning {
