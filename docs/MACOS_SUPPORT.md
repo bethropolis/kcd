@@ -1,0 +1,87 @@
+# macOS Support for kcd
+
+**Status:** Milestone A implementation is in progress on macOS. Darwin unit and
+integration tests pass on macOS arm64; the real-phone check is pending. See
+[MACOS_TESTING.md](MACOS_TESTING.md) for environment and results.
+
+## Rules
+
+- Keep `CGO_ENABLED=0`.
+- Linux behaviour must not change.
+- Existing `kcd.toml`, `devices.json`, IPC and CLI flags must keep working.
+- Never put phone-supplied text inside a script or shell string. Pass it as an argument or stdin.
+- Follow `AGENTS.md` (plugins don't import each other, `Handle()` returns immediately).
+
+## How to split code
+
+Use `x_linux.go` and `x_darwin.go` for OS-specific functions. Go picks the file from the suffix.
+For one-line differences, use `runtime.GOOS == "darwin"`.
+If a Linux file loses its suffix-free name, rename its tests to match.
+
+---
+
+## Phase 1: Boot, pair, share
+
+- [x] **Runtime dir** (`internal/config/config_store.go`, `DefaultRuntimeDir`)
+  On macOS, if `XDG_RUNTIME_DIR` is empty, use `~/Library/Caches/kcd`. `/run/user/<uid>` does not exist there. Keep `instanceDir()`. Keep the socket path short (macOS limit is about 104 bytes).
+- [x] **Opener**: use `open` instead of `xdg-open` in:
+  - `internal/config/plugins.go` (two defaults)
+  - `internal/plugins/share/handle.go` (including the hardcoded URL call; keep the `isOpenableURL` check)
+  - `internal/plugins/sftp/mount.go` (`autoOpen` fallback)
+- [x] **Doctor** (`internal/doctor/doctor.go`): per-OS tools; `sshfs` and `cliclick` are optional on macOS.
+
+**Done when:** `kcd daemon` starts, `kcd doctor` runs, and discovery, pairing, ping and file transfer work both ways. Allow "Local Network" access if macOS asks.
+
+## Phase 2: Desktop features
+
+- [x] **Clipboard set** (`internal/desktop/clipboard/set.go`): pipe text into `pbcopy`.
+- [x] **Clipboard read/receive** (`internal/plugins/clipboard`): `pbpaste` reads and `pbcopy` writes text; binary clipboard file packets are skipped.
+- [x] **Clipboard watch** (`cmd/kcd/cli_clipboard.go`): macOS polls `pbpaste` every 1s and pushes changes.
+- [x] **Notifications** (`internal/plugins/notification/desktop.go`):
+  ```
+  osascript -e 'on run argv' -e 'display notification (item 2 of argv) with title (item 1 of argv)' -e 'end run' -- TITLE TEXT
+  ```
+  Closing and replacing popups is not supported this way; make it a no-op. Test a title starting with `-`.
+- [x] **Volume** (`internal/desktop/audio/backend.go`): add an `osascript` backend.
+  - Read: `output volume of (get volume settings)`, `output muted of (get volume settings)`
+  - Set: `set volume output volume 50`, `set volume output muted true`
+  - Handle `missing value` (some output devices have no volume control).
+- [x] **Battery** (`internal/plugins/battery`): split by OS and parse `pmset -g batt`; no battery returns `errNoBattery`.
+- [x] **Ring this computer** (`internal/plugins/findthisdevice`): play `/System/Library/Sounds/Ping.aiff` with `afplay` for about 10 seconds.
+
+**Done when:** each feature works with a real phone.
+
+## Phase 3: Harder features
+
+- [ ] **SFTP** (`internal/plugins/sftp`), needs macFUSE and `sshfs`:
+  - `mounttable.go`: replace `/proc/mounts` with `unix.Getfsstat`. Check which filesystem type name your FUSE install reports.
+  - `unmount.go`: replace the `/proc` process search (parse `ps -axo pid,command`) and `fusermount` (use `umount`, then `diskutil unmount force`).
+  - `mount.go`: check every `-o` option works on macOS; update the install and permission hints.
+- [ ] **Mouse and keyboard** (`internal/plugins/mousepad`): add a macOS backend using `cliclick` (move, click, type). Scrolling needs another solution. Needs Accessibility permission.
+- [ ] **Presenter** (`internal/plugins/presenter`): new screen-size lookup; move the cursor with `cliclick`.
+- [ ] **Lock** (`internal/plugins/lockdevice`): replace `loginctl`. Test `pmset displaysleepnow` (locks only if a password is required immediately). Report unlock and lock state as unsupported.
+
+## Not supported yet
+
+| Feature | Action on macOS |
+|---|---|
+| Controlling Mac media from the phone | Needs D-Bus today. Keep the MPRIS plugin on so the Mac can still control phone media; test that |
+| Pause media on call | Same D-Bus limit |
+| Digitizer | Don't register it (`internal/daemon/plugins.go`); it uses Linux `uinput` |
+| Run commands, hooks | No change expected; test. Linux-only commands in your config won't work |
+
+## Phase 4: Ship
+
+- [x] Add a LaunchAgent plist with Homebrew paths.
+- [x] `scripts/install.sh` and `uninstall.sh`: add a macOS path using `launchctl`.
+- [x] `flake.nix`: add darwin to `platforms`.
+- [x] Add darwin builds to release and CI configs.
+- [x] Update `README.md`, `docs/CLI.md` and `kcd.example.toml`.
+
+## Checks before each merge
+
+```sh
+CGO_ENABLED=0 go test -p 1 ./...
+CGO_ENABLED=0 GOOS=linux  go build ./...
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go vet ./...
+```

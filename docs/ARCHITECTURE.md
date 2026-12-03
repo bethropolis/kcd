@@ -275,9 +275,9 @@ Hand-rolled `exec.CommandContext` stays only where the seam is
 inexpressive — do not "migrate" these without replacing the missing
 capability:
 
-- **stdin piping**: share clipboard `wl-copy`/`xclip`, sftp `sshfs` (password on stdin).
+- **stdin piping**: share clipboard `wl-copy`/`xclip`/`pbcopy`, sftp `sshfs` (password on stdin).
 - **`Start()`-without-`Wait` detach**: sftp auto-open of the mount (waiting would block on the file manager).
-- **custom `Env` / `WaitDelay`**: clipboard runners (Wayland env injection, anti-`wl-copy`-fork hang, `/dev/null` fds so `Wait()` isn't pinned).
+- **custom `Env` / `WaitDelay`**: clipboard runners (Wayland and macOS UTF-8 environment injection, anti-`wl-copy`-fork hang, `/dev/null` fds so `Wait()` isn't pinned).
 - **injectable constructor**: notification `newExec` field (tests stub `notify-send`).
 - **stdout purity + stored IDs**: notification send/close (`--print-id` output becomes the next `-r` replace ID).
 - **long-lived streaming child**: `wl-paste --watch` supervisor loop in the CLI.
@@ -287,7 +287,7 @@ an explicit timeout — `context.Background()` with no deadline is a
 goroutine leak when the child wedges.
 
 Clipboard text sharing uses `internal/desktop/clipboard`; `systemvolume` and
-`findthisdevice` share the pactl/wpctl backend in `internal/desktop/audio`.
+`findthisdevice` share the platform audio backend in `internal/desktop/audio`.
 Plugins depend on these neutral packages, never on each other.
 
 ### Implemented plugins

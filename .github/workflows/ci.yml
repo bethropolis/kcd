@@ -40,6 +40,26 @@ jobs:
         # Race detector (-race) requires cgo enabled. Only enable CGO for the test step.
         run: CGO_ENABLED=1 go test -p 1 -race -count=1 ./...
 
+  macos-test:
+    name: macOS tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run macOS tests
+        run: CGO_ENABLED=0 go test -p 1 -count=1 ./...
+
   build:
     name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
     runs-on: ubuntu-latest

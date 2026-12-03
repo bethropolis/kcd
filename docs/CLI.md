@@ -1,6 +1,6 @@
 # kcd CLI Reference
 
-`kcd` is both the daemon and the command-line client. Sub-commands that interact with a running daemon communicate over a Unix socket (`/run/user/$UID/kcd/kcd.sock`). The daemon itself is started with `kcd daemon`.
+`kcd` is both the daemon and the command-line client. Sub-commands that interact with a running daemon communicate over a Unix socket (`/run/user/$UID/kcd/kcd.sock` on Linux; `~/Library/Caches/kcd-run/kcd/kcd.sock` by default on macOS). The daemon itself is started with `kcd daemon`.
 
 ---
 
@@ -29,19 +29,19 @@ Commands supporting `--json` emit two-space indented JSON for readability and ea
 Edit `$XDG_CONFIG_HOME/kcd/kcd.toml` (default `~/.config/kcd/kcd.toml`).
 All settings are optional; see the annotated example in the packaging directory.
 
-Changes take effect either by reload or by restart:
+Configuration changes take effect on reload only for the three settings
+listed here. Other settings require a restart.
 
-| What changed | How to apply |
-|---|---|
-| `[commands]` / `[commands_per_device]` | `systemctl --user reload kcd` |
-| `[notifications]` filters | `systemctl --user reload kcd` |
-| `log_level` | `systemctl --user reload kcd` |
-| Everything else — network timing, storage paths, plugin toggles, branding | `systemctl --user restart kcd` |
+| What changed | Linux service | macOS LaunchAgent / manual daemon |
+|---|---|---|
+| `[commands]` / `[commands_per_device]`, `[notifications]` filters, `log_level` | `systemctl --user reload kcd` | Send `SIGHUP` |
+| Everything else — network timing, storage paths, plugin toggles, branding | `systemctl --user restart kcd` | Restart the daemon |
 
 A reload re-reads the file and applies only those three; the rest of the
-configuration is captured at startup. Running the daemon directly, send
-`SIGHUP` (`kill -HUP <pid>`) instead. Notification *branding*
-(`[notifications].app_name`) is not reloaded — only the per-app filters are.
+configuration is captured at startup. On macOS, reload the LaunchAgent with
+`launchctl kill SIGHUP gui/$(id -u)/io.github.bethropolis.kcd`; for a manually
+started daemon use `kill -HUP <pid>`. Notification branding
+(`[notifications].app_name`) is not reloaded; only per-app filters are.
 
 | Section | Settings and defaults |
 |---|---|
@@ -116,7 +116,7 @@ The daemon:
 - Opens the IPC Unix socket for CLI clients
 - Sends SIGINT or SIGTERM to stop cleanly
 
-**Running as a systemd user service (recommended)**
+**Running as a systemd user service (Linux)**
 
 ```bash
 cp packaging/kcd-user.service ~/.config/systemd/user/kcd.service
@@ -136,6 +136,10 @@ systemctl --user status kcd
 journalctl --user -u kcd -f
 ```
 
+On macOS, `scripts/install.sh` installs and loads a per-user LaunchAgent.
+`scripts/uninstall.sh` removes it; pass `--no-service` to install only the
+binary. The Homebrew cask installs the CLI without a LaunchAgent.
+
 ---
 
 ## doctor
@@ -146,16 +150,11 @@ is not running (the daemon-running check will show as failed).
 
     kcd doctor
 
-Checks performed:
-- Daemon reachable via IPC socket
-- `notify-send` installed (desktop notifications)
-- `wl-copy` or `xclip` installed (clipboard sync)
-- `sshfs` installed (SFTP mount)
-- `ydotool` or `xdotool` installed (mousepad)
-- Port 1716/UDP available
-- Port 1716/TCP available
-- Config file readable
-- TLS cert file exists
+Checks include daemon reachability, discovery ports, config and certificate
+files, plus platform desktop tools. On macOS, `osascript`, `pbcopy`, `pbpaste`,
+and `afplay` are required; `sshfs` (SFTP) and `cliclick` (remote input) are
+optional. Linux checks include `notify-send`, clipboard tools, `sshfs`, and
+mouse input tools.
 
 ---
 

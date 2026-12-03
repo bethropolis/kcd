@@ -35,7 +35,7 @@
             homepage = "https://github.com/bethropolis/kcd";
             license = licenses.mit;
             maintainers = [ ];
-            platforms = platforms.linux;
+            platforms = platforms.linux ++ platforms.darwin;
           };
         };
 

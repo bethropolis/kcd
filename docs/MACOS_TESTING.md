@@ -16,10 +16,24 @@ against a KDE Connect phone.
     port must fail; the macOS result did not meet that assumption.
   - `TestAdvertiseOnlyJSONReportsBothTransitions` timed out waiting for
     `broadcast_start`.
-- Cross-platform vet, build, and lint results will be recorded after the
-  baseline rerun with the short-socket and OS-specific test fixes.
+- After the Darwin fixes:
+  - `gofmt -l .`: no files reported.
+  - `CGO_ENABLED=0 go test -p 1 ./...`: passed on macOS arm64.
+  - `CGO_ENABLED=0 go test -tags integration -p 1 -count=1 ./internal/integration/...`: passed on macOS arm64.
+  - `CGO_ENABLED=0 go vet ./...`: passed on macOS arm64 and cross-targeted Linux amd64.
+  - `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./...`: passed.
+  - `GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/kcd`: passed.
+  - `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./cmd/kcd`: passed.
+  - `GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build ./cmd/kcd`: passed; `file` reports a statically linked ELF executable.
+  - Installer shell syntax, plist lint, `git diff --check`: passed.
+  - `golangci-lint`, Nix, and GoReleaser are not installed in this environment; those checks were not run.
+
+The macOS host reports `osascript`, `pbcopy`, `pbpaste`, `afplay`, and `pmset`
+at their expected system paths. AppleScript argument passing with a leading
+hyphen, quotes, and emoji was checked without displaying a notification; volume
+and mute queries returned values on this Mac.
 
 ## Device verification
 
 Pending: pairing, reconnect, ping, file sharing, clipboard, notifications,
-volume, battery, and ring with a KDE Connect phone on macOS.
+volume changes, battery exchange, and ring with a KDE Connect phone on macOS.

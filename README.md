@@ -6,11 +6,11 @@
 [![Release](https://img.shields.io/github/v/release/bethropolis/kcd?style=for-the-badge&logo=github&color=181717&logoColor=white)](https://github.com/bethropolis/kcd/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/bethropolis/kcd/ci.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=build)](https://github.com/bethropolis/kcd/actions/workflows/ci.yml)
 [![GHCR](https://img.shields.io/badge/container-ghcr.io-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/bethropolis/kcd/pkgs/container/kcd)
-[![Platforms](https://img.shields.io/badge/Platform-Linux-6e40c9?style=for-the-badge&logoColor=white)](https://github.com/bethropolis/kcd)
+[![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-6e40c9?style=for-the-badge&logoColor=white)](https://github.com/bethropolis/kcd)
 
 `kcd` is a headless implementation of the [KDE Connect protocol v8](https://kdeconnect.kde.org/)
-written in Go. It runs on Linux servers, containers and minimal desktops
-without a GUI, a full KDE installation, or heavy D-Bus dependencies.
+written in Go. It runs on Linux servers, containers and minimal desktops,
+and has core desktop support on macOS without a GUI or full KDE installation.
 
 It has no UI of its own. You drive it from the `kcd` CLI or over a Unix socket,
 which is how the [projects in Community](#community) are built.
@@ -20,8 +20,8 @@ which is how the [projects in Community](#community) are built.
 | Plugin / Feature | What it does |
 |---|---|
 | **Battery** | Monitor remote device charge and charging state |
-| **Clipboard** | Bi-directional sync (Wayland via `wl-copy`, X11 via `xclip`) |
-| **Notifications** | Forward phone notifications to the desktop via `notify-send`<br>> Desktop notification icons require `libnotify ≥ 0.8.0` (Ubuntu 22.04+, Fedora 36+). Older versions receive text-only notifications. |
+| **Clipboard** | Bi-directional text sync (Wayland via `wl-copy`, X11 via `xclip`, macOS via `pbcopy` / `pbpaste`) |
+| **Notifications** | Forward phone notifications via `notify-send` on Linux or macOS notifications via `osascript`<br>> Desktop notification icons require `libnotify ≥ 0.8.0` (Ubuntu 22.04+, Fedora 36+). Older versions receive text-only notifications. |
 | **Share** | Receive files and URLs from the phone; send local files to it |
 | **RunCommand** | Execute pre-configured local shell commands triggered from your phone |
 | **MPRIS** | Control desktop media players via D-Bus **and** control phone music (play/pause/next/prev/volume/seek) from the desktop CLI |
@@ -44,6 +44,11 @@ which is how the [projects in Community](#community) are built.
 | **Auto-reconnect** | Paired devices reconnect automatically after dropping |
 
 Discovery is dual-mode: **UDP broadcast** (port 1716) and **mDNS/Zeroconf** (`_kdeconnect._udp`), so `kcd` works on both simple home networks and restricted environments (corporate Wi-Fi, Docker, university networks) where broadcast packets are dropped.
+
+macOS supports pairing, ping, file sharing, text clipboard sync, notifications,
+system volume, battery status, and ringing the Mac. Local MPRIS media control,
+digitizer input, remote mouse and keyboard input, locking, and mounted SFTP are
+not supported on macOS. macOS notifications cannot be closed or replaced.
 
 > [!NOTE]
 > Broadcast is off by default. It only runs during `kcd pair` (listen mode) and stops immediately after. The UDP/mDNS **listener** stays always-on, so paired devices reconnect automatically via remembered IPs at 0.0% idle CPU.
@@ -68,9 +73,26 @@ cd kcd
 ./scripts/install.sh
 ```
 
+On macOS, the source installer builds a static binary and loads a per-user
+LaunchAgent. It does not overwrite an existing `kcd.toml`. The daemon may ask
+macOS to allow local network access and notifications.
+
+### macOS with Homebrew
+
+```bash
+brew install bethropolis/tap/kcd
+kcd daemon
+```
+
+The Homebrew cask installs the CLI. Use the source installer above to install
+and load the LaunchAgent automatically.
+
 ### Binary releases
 
-Every [GitHub Release](https://github.com/bethropolis/kcd/releases) ships pre-built artifacts for Linux (amd64, arm64, armv7): `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL), `.tar.gz` archives, and a Homebrew cask — see the release notes for per-format install commands.
+Every [GitHub Release](https://github.com/bethropolis/kcd/releases) ships Linux
+artifacts (amd64, arm64, armv7) and macOS archives (Intel and Apple Silicon).
+Linux releases include `.deb` and `.rpm` packages; the macOS binary is also
+available through the Homebrew cask. See the release notes for install steps.
 
 
 ---
