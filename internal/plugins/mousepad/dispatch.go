@@ -60,7 +60,9 @@ func (p *MousepadPlugin) moveInterval() time.Duration {
 	if p.useCliclick {
 		// Cliclick exits after each command, so combine touchpad deltas into
 		// fewer invocations instead of launching a process for every packet.
-		return 33 * time.Millisecond
+		// A 16 ms window keeps the pointer near 60 updates per second without
+		// making the command-per-update process cost the packet rate.
+		return 16 * time.Millisecond
 	}
 	return minMoveInterval
 }

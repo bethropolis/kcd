@@ -25,7 +25,9 @@ var _ plugin.Plugin = (*PresenterPlugin)(nil)
 const (
 	presenterCommandTimeout = 2 * time.Second
 	maxScreenDimension      = 1 << 20
-	presenterMoveInterval   = 33 * time.Millisecond
+	// presenterMoveInterval caps cliclick launches near 60 per second while
+	// coalescing sensor updates that arrive during each process invocation.
+	presenterMoveInterval = 16 * time.Millisecond
 )
 
 type screenBounds struct {
