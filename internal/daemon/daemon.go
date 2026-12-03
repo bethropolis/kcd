@@ -30,15 +30,18 @@ var Version = "dev"
 const shutdownUnmountBudget = 5 * time.Second
 
 // syncReconnectBroadcast runs UDP broadcast while any paired device is offline.
+// Tests use it without a Bluetooth manager, so assume Bluetooth is available.
 func syncReconnectBroadcast(ctx context.Context, devices *device.Registry, bc *discovery.BroadcasterController) {
-	syncReconnectBroadcastUntil(ctx, devices, bc, 0)
+	syncReconnectBroadcastUntil(ctx, devices, bc, 0, true)
 }
 
-func syncReconnectBroadcastUntil(ctx context.Context, devices *device.Registry, bc *discovery.BroadcasterController, staleAfter time.Duration) time.Time {
+func syncReconnectBroadcastUntil(ctx context.Context, devices *device.Registry, bc *discovery.BroadcasterController, staleAfter time.Duration, bluetoothAvailable bool) time.Time {
 	var earliest time.Time
 	wanted := false
 	for _, dev := range devices.List() {
-		if dev.UsesBluetooth() {
+		// A working Bluetooth transport owns its reconnect. Without one,
+		// include the device so UDP can still find it over LAN.
+		if bluetoothAvailable && dev.UsesBluetooth() {
 			continue
 		}
 		if dev.State() == device.StatePaired && !dev.IsConnected() {
@@ -173,7 +176,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		var timer *time.Timer
 		var timerC <-chan time.Time
 		reset := func() {
-			expires := syncReconnectBroadcastUntil(ctx, devices, bc, config.Duration(cfg.Reconnect.StaleAfter))
+			expires := syncReconnectBroadcastUntil(ctx, devices, bc, config.Duration(cfg.Reconnect.StaleAfter), env.bluetooth != nil)
 			if expires.IsZero() {
 				if timer != nil {
 					timer.Stop()

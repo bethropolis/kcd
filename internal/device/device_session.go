@@ -18,7 +18,7 @@ const reconnectCooldown = 1 * time.Second
 
 // Connect establishes the device connection, replacing any existing one:
 // the old socket closes, its readLoop exits, and disconnectConn ignores it.
-func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch func(context.Context, *Device, *protocol.Packet) bool, onConnect func(*Device), onDisconnect func(*Device)) {
+func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch func(context.Context, *Device, *protocol.Packet) bool, onConnect func(*Device), onDisconnect func(*Device, uint64)) {
 	kind := conn.Kind()
 	bluetoothAddress := conn.BluetoothAddress()
 	var tcpIP net.IP
@@ -50,6 +50,7 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	}
 
 	d.conn = conn
+	d.sessionGen++
 
 	// Renew the send channel on (re)connect in case it was closed during disconnect.
 	d.sendChan = make(chan *protocol.Packet, 32)
@@ -152,6 +153,7 @@ func (d *Device) Disconnect() {
 
 	// Capture these to call outside the lock to prevent deadlocks!
 	onDisc := d.onDisconnect
+	gen := d.sessionGen
 	bus := d.bus
 
 	d.closeOnce.Do(func() {
@@ -167,7 +169,9 @@ func (d *Device) Disconnect() {
 	if bus != nil {
 		bus.Publish(events.TypeDeviceDisconnected, d.id, nil)
 	}
-	go d.runLifecycle(onDisc)
+	if onDisc != nil {
+		go d.runLifecycle(func(dev *Device) { onDisc(dev, gen) })
+	}
 }
 
 // IsConnected returns whether the device currently has an active connection.
@@ -198,6 +202,7 @@ func (d *Device) disconnectConn(conn *transport.Conn) {
 
 	// Capture callbacks to execute outside the lock
 	onDisc := d.onDisconnect
+	gen := d.sessionGen
 	bus := d.bus
 
 	d.closeOnce.Do(func() {
@@ -213,5 +218,7 @@ func (d *Device) disconnectConn(conn *transport.Conn) {
 	if bus != nil {
 		bus.Publish(events.TypeDeviceDisconnected, d.id, nil)
 	}
-	go d.runLifecycle(onDisc)
+	if onDisc != nil {
+		go d.runLifecycle(func(dev *Device) { onDisc(dev, gen) })
+	}
 }

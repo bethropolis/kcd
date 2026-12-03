@@ -166,7 +166,9 @@ Bluetooth is an experimental, opt-in second transport (`[bluetooth] enabled =
 true`) built on BlueZ's `org.bluez.Profile1` D-Bus API. It is not yet
 release-grade: some adapter/phone combinations drop RFCOMM links, and the
 reconnect path can race BlueZ's "already connected" profile state. Keep LAN
-enabled as the fallback. kcd registers the KDE Connect RFCOMM
+enabled as the fallback: when Bluetooth is disabled or unavailable, a device
+whose last transport was Bluetooth falls back to its last LAN address and to
+the UDP reconnect broadcast. kcd registers the KDE Connect RFCOMM
 service UUID (`185f3df4-3268-4e3f-9fca-d4d5059915bd`) for both incoming and
 outgoing connections. The phone must be paired at the OS level; `kcd bluetooth
 scan` and `kcd bluetooth pair` drive BlueZ discovery and bonding directly from

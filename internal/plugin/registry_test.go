@@ -134,7 +134,7 @@ func TestDispatch_UnregisteredType_ReturnsTrue(t *testing.T) {
 
 func TestEnqueueRunsSlowPluginOffReadLoop(t *testing.T) {
 	r := NewRegistry(log.NewDevelopment())
-	defer r.CloseDevice("dev")
+	defer r.CloseDevice("dev", 0)
 
 	slowStarted := make(chan struct{})
 	releaseSlow := make(chan struct{})
@@ -263,7 +263,7 @@ func TestPolicyPayloadPeerRejectsDisabledPlugin(t *testing.T) {
 
 func TestEnqueueAcceptsMPRISBurstBeyondLegacyLimit(t *testing.T) {
 	r := NewRegistry(log.NewDevelopment())
-	defer r.CloseDevice("burst")
+	defer r.CloseDevice("burst", 0)
 	started := make(chan struct{})
 	release := make(chan struct{})
 	var once sync.Once
@@ -305,7 +305,7 @@ func TestEnqueueAcceptsMPRISBurstBeyondLegacyLimit(t *testing.T) {
 func TestQueuedErrorLogKeepsPacketType(t *testing.T) {
 	logger, captured := log.Observe()
 	r := NewRegistry(logger)
-	defer r.CloseDevice("log-device")
+	defer r.CloseDevice("log-device", 0)
 	r.Register(&mockPlugin{
 		name:          "logger",
 		incomingTypes: []string{"test.log"},
@@ -357,5 +357,103 @@ func TestDispatch_OutboundPolicyBlocksPluginSender(t *testing.T) {
 	}
 	if sender.sent != 0 {
 		t.Fatalf("blocked plugin sent %d packets", sender.sent)
+	}
+}
+
+func TestEnqueueRejectsClosedDeviceAndReopensOnConnect(t *testing.T) {
+	r := NewRegistry(log.NewDevelopment())
+	defer r.CloseDevice("gate-dev", 0)
+
+	handled := make(chan struct{}, 2)
+	r.Register(&mockPlugin{
+		name:          "gate",
+		incomingTypes: []string{"test.gate"},
+		timeout:       time.Second,
+		handle: func(context.Context, device.Peer, *protocol.Packet) error {
+			handled <- struct{}{}
+			return nil
+		},
+	})
+	sender := &mockSender{id: "gate-dev"}
+
+	first := protocol.AcquirePacket()
+	first.Type = "test.gate"
+	if r.Enqueue(context.Background(), sender, first) {
+		t.Fatal("first packet was not accepted")
+	}
+	select {
+	case <-handled:
+	case <-time.After(time.Second):
+		t.Fatal("first packet was not handled")
+	}
+
+	r.CloseDevice("gate-dev", 0)
+	closedPkt := protocol.AcquirePacket()
+	closedPkt.Type = "test.gate"
+	if r.Enqueue(context.Background(), sender, closedPkt) {
+		t.Fatal("closed device packet was not taken by the drop path")
+	}
+	select {
+	case <-handled:
+		t.Fatal("closed device handled a packet")
+	case <-time.After(50 * time.Millisecond):
+	}
+
+	r.OpenDevice("gate-dev", 0)
+	reopened := protocol.AcquirePacket()
+	reopened.Type = "test.gate"
+	if r.Enqueue(context.Background(), sender, reopened) {
+		t.Fatal("reopened device packet was not accepted")
+	}
+	select {
+	case <-handled:
+	case <-time.After(time.Second):
+		t.Fatal("reopened device did not handle its packet")
+	}
+}
+
+func TestCloseDeviceIgnoresStaleGeneration(t *testing.T) {
+	r := NewRegistry(log.NewDevelopment())
+	defer r.CloseDevice("gen-dev", 2)
+
+	handled := make(chan struct{}, 2)
+	r.Register(&mockPlugin{
+		name:          "generation",
+		incomingTypes: []string{"test.generation"},
+		timeout:       time.Second,
+		handle: func(context.Context, device.Peer, *protocol.Packet) error {
+			handled <- struct{}{}
+			return nil
+		},
+	})
+	sender := &mockSender{id: "gen-dev"}
+	r.OpenDevice("gen-dev", 2)
+
+	if r.CloseDevice("gen-dev", 1) {
+		t.Fatal("stale generation must not close the dispatch gate")
+	}
+	pkt := protocol.AcquirePacket()
+	pkt.Type = "test.generation"
+	if r.Enqueue(context.Background(), sender, pkt) {
+		t.Fatal("packet for the current generation was rejected")
+	}
+	select {
+	case <-handled:
+	case <-time.After(time.Second):
+		t.Fatal("packet for the current generation was not handled")
+	}
+
+	if !r.CloseDevice("gen-dev", 2) {
+		t.Fatal("current generation must close the dispatch gate")
+	}
+	closedPkt := protocol.AcquirePacket()
+	closedPkt.Type = "test.generation"
+	if r.Enqueue(context.Background(), sender, closedPkt) {
+		t.Fatal("closed generation accepted a packet")
+	}
+	select {
+	case <-handled:
+		t.Fatal("closed generation handled a packet")
+	case <-time.After(50 * time.Millisecond):
 	}
 }

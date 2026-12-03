@@ -30,6 +30,13 @@ func (d *Device) SetCertFingerprint(fp string) {
 	d.mu.Unlock()
 }
 
+// SessionGeneration returns the generation of the installed connection.
+func (d *Device) SessionGeneration() uint64 {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.sessionGen
+}
+
 // Device represents an active KDE Connect remote device.
 type Device struct {
 	id   string
@@ -42,6 +49,9 @@ type Device struct {
 	state               PairingState
 	certFP              string
 	peerProtocolVersion int
+	// sessionGen identifies the installed connection. Lifecycle callbacks
+	// capture it so a late OnDisconnect cannot tear down a newer session.
+	sessionGen uint64
 
 	lastSeen         time.Time
 	lastIP           net.IP // cached from last successful connection; survives Disconnect
@@ -117,7 +127,7 @@ type Device struct {
 	// pluginDispatch routes incoming packets to registered plugins
 	pluginDispatch func(ctx context.Context, dev *Device, pkt *protocol.Packet) bool
 	onConnect      func(dev *Device)
-	onDisconnect   func(dev *Device)
+	onDisconnect   func(dev *Device, sessionGen uint64)
 
 	logger log.Logger
 	bus    *events.Bus

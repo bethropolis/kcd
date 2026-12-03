@@ -36,7 +36,7 @@ Never violate these. If a change would break one, stop and reconsider the approa
 10. **`Plugin.Handle()` returns immediately.** D-Bus calls, subprocesses, disk and network I/O run in a goroutine. **That goroutine must not use `Handle`'s `ctx`**: the dispatcher cancels it when `Handle` returns. Use the plugin's lifetime context, or `context.WithoutCancel(ctx)` plus its own timeout.
 11. **No deprecated or forbidden packages.** No `io/ioutil`, no stdlib `log`, no direct `go.uber.org/zap` (use `internal/log`; depguard enforces the zap rule), no `cobra` (use `urfave/cli/v3`).
 12. **The router never decodes bodies.** `Packet.Body` is `json.RawMessage`; each plugin decodes its own types.
-13. **One reader goroutine per connection; dispatch is sequential per device.** That's intentional and removes the need for per-plugin locks on the receive path. Don't parallelise dispatch.
+13. **One reader goroutine per connection; handlers run on bounded per-(device, plugin) workers.** Packets for the same plugin and device stay ordered, while a slow plugin cannot stall the read loop or a different plugin. The read loop only enqueues; a full queue drops the packet with a warning instead of blocking the transport.
 14. **TLS handshake order:**
     1. exchange the plaintext identity;
     2. upgrade to TLS with **inverted roles** (the TCP dialer is the TLS *server*, the acceptor is the TLS *client*);
@@ -55,7 +55,7 @@ Never violate these. If a change would break one, stop and reconsider the approa
 |---|---|
 | `internal/protocol` imports the stdlib only | Wire types are used everywhere; dependencies there create cycles |
 | `internal/config` imports only `github.com/BurntSushi/toml` and `internal/protocol` | Config must stay lean and cycle-free |
-| `internal/plugin` (interface and registry) imports only `internal/protocol` and `internal/device` | Plugins depend on the interface, not on each other |
+| `internal/plugin` (interface and registry) imports only `internal/protocol`, `internal/device`, `internal/log`, and the neutral payload descriptors in `internal/transport` | Plugins depend on the interface, not on each other or on daemon wiring |
 | **A plugin never imports another plugin.** Shared code goes in a neutral package (`internal/transport`, or a new `internal/<name>`) | Keeps plugins independently removable |
 | Plugins are registered in `internal/daemon/plugins.go` (`setupPlugins`), pair first, never in `init()` | Explicit, ordered, conditional on config |
 | `pkg/client` imports from `internal/` only `device`, `events`, and `ipc` | The public API must not drag in daemon internals. Shrink this list over time; never grow it |
@@ -70,7 +70,8 @@ Never violate these. If a change would break one, stop and reconsider the approa
 | `cmd/kcd/` | CLI entry point: `main.go` (app, global flags, `daemon`, `doctor`, `status`) and `cli_<area>.go` per command group; `format_event.go` renders `watch` output |
 | `internal/daemon/` | `daemon.Run` wiring, `plugins.go` (registration), `ipc_routes_<area>.go` (IPC handlers), `transport*.go` (listen, dial, handshake, reconnect) |
 | `internal/protocol/` | Packet framing, pool, identity, `FlexBool`, constants |
-| `internal/transport/` | TLS connection wrapper, side-channel dial, idle-timeout conn, plaintext identity |
+| `internal/transport/` | TLS connection wrapper, side-channel dial, idle-timeout conn, plaintext identity, transport-neutral payload link |
+| `internal/bluetooth/` | BlueZ Profile1 RFCOMM transport, multiplexer v1, scan/pair agents, mux payload channels |
 | `internal/discovery/` | UDP broadcast and listener, mDNS advertise and browse, broadcaster ownership controller |
 | `internal/device/` | `Device` (state, send channel, read and write loops), `Registry`, `devices.json` load and save |
 | `internal/cert/` | Cert generation and loading, TLS config, fingerprints, pairing verification key |
@@ -103,11 +104,11 @@ the order when modifying startup:
 4. Create the device registry (`device.NewRegistry`), load `devices.json` (with migrations), and prune stale unpaired devices.
 5. Create the plugin registry (`plugin.NewRegistry`).
 6. Register plugins (`setupPlugins`): **pair first**, then each one enabled in `cfg.Plugins`.
-7. Build the identity packet from `plugins.Capabilities()`.
+7. Build the identity packet from `plugins.Capabilities()`, then start the optional Bluetooth transport (BlueZ Profile1) with a certificate-bearing identity. A missing adapter or BlueZ is logged and LAN continues.
 8. Create the broadcaster controller. Start the mDNS advertisement (always on) and the reconnect-broadcast sync on connect/disconnect events.
 9. Create the IPC handler (`ipc.NewHandler`), register IPC routes (`registerIPCRoutes`), and set the pair-dial hook.
 10. Start the IPC server.
-11. Start the transport (`runTransport`): TCP listener, UDP listener, discovery.
+11. Start the transport (`runTransport`): TCP listener, UDP listener, discovery. Then start Bluetooth reconnects for paired devices left offline by a restart.
 12. Send `READY=1` to `$NOTIFY_SOCKET` if set (systemd `Type=notify`).
 13. Install the SIGHUP reload handler. Today it reloads commands, notification filters and the log level only.
 14. Block on `<-ctx.Done()`.
@@ -277,8 +278,9 @@ optimisation. Keep these invariants when changing packet or mux code:
   deadlines to improve a benchmark; a stuck peer must still time out.
 - Do not add an idle ticker, periodic Bluetooth scan, or keepalive without a
   captured HCI/Android trace and a recorded decision in `docs/PERFORMANCE.md`.
-- Bluetooth remains opt-in and experimental until the reliability gates in the
-  execution plan pass. Do not turn it on by default in a performance change.
+- Bluetooth remains opt-in and experimental until the reliability gates in
+  `docs/PERFORMANCE.md` pass. Do not turn it on by default in a performance
+  change.
 - Record before/after numbers, host, kernel, Go version and build provenance
   when changing a hot path. Keep raw captures outside the repository.
 
@@ -291,12 +293,12 @@ golangci-lint run                                       # govet, staticcheck, un
 CGO_ENABLED=1 go test -p 1 -race -count=1 ./...
 CGO_ENABLED=1 go test -tags integration -race -count=1 ./internal/integration/...
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/kcd ./cmd/kcd && file bin/kcd
-just bench && scripts/bench-check.sh
 go mod tidy && git diff --exit-code go.mod go.sum
 ```
 
-`just build`, `just test`, `just bench` and `just integration` wrap the common
-cases.
+`just build`, `just test` and `just integration` wrap the common cases.
+`just bench` and `scripts/bench-check.sh` run the P0 bluetooth/protocol
+benchmarks manually; they are not a CI gate.
 `hk check` runs the pre-commit set. If `go` is missing, `mise install`
 provides the pinned toolchain. Report failures with their output; never claim
 a check passed without running it.
@@ -321,6 +323,7 @@ a check passed without running it.
 | Area | Status |
 |---|---|
 | **Un-arming the phone** | Not possible. Android's `haveMessagesBeenRequested` is set by any `sms.request*` packet and nothing clears it, so the phone pushes every new message for the life of the connection. kcd's only lever is consent: unfiltered subscribers never receive the opt-in SMS types, so an incidental `kcd watch` doesn't arm the phone. Once armed, ending it requires disabling the plugin on the phone. |
+| **Bluetooth transport** | Opt-in and experimental (`[bluetooth] enabled = true`). It relies on the OS-level BlueZ bond, has no TLS, and SFTP is unsupported over RFCOMM. Keep LAN as the fallback. |
 
 ## Common Issues
 

@@ -426,7 +426,8 @@ kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 > backoff up to 5 minutes. A device whose last successful transport was
 > Bluetooth reconnects through BlueZ instead; the first attempt is immediate.
 > If BlueZ reports a stale already-connected profile, kcd resets it and retries
-> once. For unexplained drops, run `kcd --log-level debug daemon` and capture
+> once. When Bluetooth is disabled or unavailable, it falls back to the last
+> LAN address and the UDP reconnect broadcast. For unexplained drops, run `kcd --log-level debug daemon` and capture
 > `btmon`; link-close logs now include the multiplexer cause. To stop
 > reconnection, unpair the device.
 
