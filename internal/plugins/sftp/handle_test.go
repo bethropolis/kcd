@@ -12,7 +12,48 @@ import (
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/bethropolis/kcd/internal/testutil"
+	"github.com/bethropolis/kcd/internal/transport"
 )
+
+type bluetoothSender struct {
+	*testutil.FakeSender
+}
+
+func (b bluetoothSender) TransportKind() transport.Kind { return transport.KindBluetooth }
+func (b bluetoothSender) BluetoothAddress() string      { return "AA:BB:CC:DD:EE:FF" }
+
+func TestBluetoothSftpPacketIsIgnoredQuietly(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	p := NewSftpPlugin(config.SFTPConfig{}, bus, log.Nop())
+	dev := bluetoothSender{FakeSender: testutil.NewFakeSender("phone")}
+	valid := SftpBody{IP: "192.0.2.2", Port: "1739", User: "u0_a1", Password: "secret", Path: "/storage"}
+	pkt, _ := protocol.NewPacket("kdeconnect.sftp", valid)
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatalf("Bluetooth SFTP packet should be ignored, got %v", err)
+	}
+	p.mu.RLock()
+	_, stored := p.lastBody[dev.ID()]
+	p.mu.RUnlock()
+	if stored {
+		t.Fatal("Bluetooth SFTP credentials were stored")
+	}
+}
+
+func TestBluetoothSftpIgnoresUnrelatedPacket(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	p := NewSftpPlugin(config.SFTPConfig{}, bus, log.Nop())
+	dev := bluetoothSender{FakeSender: testutil.NewFakeSender("phone")}
+	pkt, _ := protocol.NewPacket("kdeconnect.ping", nil)
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatalf("unrelated packet over Bluetooth should be ignored, got %v", err)
+	}
+	p.mu.RLock()
+	notified := p.bluetoothNotified[dev.ID()]
+	p.mu.RUnlock()
+	if notified {
+		t.Fatal("unrelated packet must not set the SFTP Bluetooth notice")
+	}
+}
 
 func TestServerNotRunningDoesNotReplaceCredentials(t *testing.T) {
 	bus := events.NewBus(log.Nop())

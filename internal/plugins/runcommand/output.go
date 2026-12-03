@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
@@ -20,10 +19,6 @@ import (
 const PacketTypeOutput = "kdeconnect.runcommand.output"
 
 const (
-	// streamFlushInterval bounds how long a line waits: the only knob trading
-	// latency against packet count for chatty commands.
-	streamFlushInterval = 250 * time.Millisecond
-
 	// streamMaxLines caps a single execution's output. The phone keeps every
 	// line in an unbounded Compose list, so the bound has to live here.
 	streamMaxLines = 2000
@@ -280,11 +275,9 @@ func (p *RunCommandPlugin) streamOutput(
 		close(lines)
 	}()
 
-	ticker := time.NewTicker(streamFlushInterval)
-	defer ticker.Stop()
-
 	// Run until both pipes EOF rather than returning on ctx: scanners would
 	// otherwise block forever on a send nobody reads after cancellation.
+	ctxDone := ctx.Done()
 	for {
 		closed := drainLines(lines, stream)
 		stream.flush()
@@ -297,12 +290,12 @@ func (p *RunCommandPlugin) streamOutput(
 			if ok {
 				stream.add(l.isStderr, l.text)
 			}
-		case <-ticker.C:
-			stream.flush()
-		case <-ctx.Done():
+		case <-ctxDone:
 			// The process is being killed; keep draining until EOF so the
-			// last lines are not lost, then report failure.
+			// last lines are not lost, then report failure. Disable the
+			// channel so a busy select cannot spin while pipes close.
 			stream.stopped = true
+			ctxDone = nil
 		}
 	}
 

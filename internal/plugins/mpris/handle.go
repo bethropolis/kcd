@@ -33,8 +33,9 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 	case "kdeconnect.mpris":
 		// The phone responds to requestAlbumArt with a side-channel transfer.
 		if body.TransferringAlbumArt && pkt.PayloadSize > 0 && pkt.PayloadTransferInfo != nil {
+			info := *pkt.PayloadTransferInfo
 			go p.receiveAlbumArt(ctx, dev, body.Player, body.AlbumArtUrl,
-				pkt.PayloadSize, pkt.PayloadTransferInfo.Port)
+				pkt.PayloadSize, info)
 			return nil
 		}
 	default:
@@ -53,6 +54,7 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		p.logger.Debug("mpris: received player list from remote", log.Strings("players", body.PlayerList))
 		pruned := false
 		p.mu.Lock()
+		p.remoteLists[dev.ID()] = true
 		if prev := p.remoteStates[dev.ID()]; prev != nil {
 			inList := false
 			for _, name := range body.PlayerList {
@@ -62,6 +64,7 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 				}
 			}
 			if !inList {
+				p.clearStaleLocked(dev.ID())
 				delete(p.remoteStates, dev.ID())
 				delete(p.remoteStateTimes, dev.ID())
 				delete(p.positionTrackers, dev.ID())
@@ -127,11 +130,12 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 			CanPause:       body.CanPause,
 			CanPlay:        body.CanPlay,
 			CanSeek:        body.CanSeek,
-			PlaybackStatus: body.PlaybackStatus,
+			PlaybackStatus: normalizePlaybackStatus(body.PlaybackStatus, body.IsPlaying, hasMetadata(body)),
 			Shuffle:        body.Shuffle,
 			LoopStatus:     body.LoopStatus,
 		}
 		p.mu.Lock()
+		p.clearStaleLocked(dev.ID())
 		tracker, ok := p.positionTrackers[dev.ID()]
 		if !ok {
 			tracker = &remotePositionTracker{}
@@ -171,6 +175,27 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 	return nil
 }
 
+// Android's MprisReceiverPlugin sends isPlaying but not playbackStatus.
+// Synthesize the field so clients and the CLI do not report every paused
+// track as stopped. A packet with metadata but no playback flag is a paused
+// (or otherwise loaded) session; no metadata means nothing is playing.
+func normalizePlaybackStatus(status string, isPlaying bool, metadata bool) string {
+	if status != "" {
+		return status
+	}
+	if isPlaying {
+		return "Playing"
+	}
+	if metadata {
+		return "Paused"
+	}
+	return "Stopped"
+}
+
+func hasMetadata(body MPRISRequest) bool {
+	return body.Title != "" || body.Artist != "" || body.Album != ""
+}
+
 func shouldPublishRemoteState(last, current *NowPlaying) bool {
 	if last == nil {
 		return true
@@ -182,5 +207,6 @@ func shouldPublishRemoteState(last, current *NowPlaying) bool {
 		last.AlbumArtUrl != current.AlbumArtUrl ||
 		last.PlaybackStatus != current.PlaybackStatus ||
 		last.IsPlaying != current.IsPlaying ||
+		last.Stale != current.Stale ||
 		last.Volume != current.Volume
 }

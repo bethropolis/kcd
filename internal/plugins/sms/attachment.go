@@ -32,27 +32,39 @@ func (p *SMSPlugin) handleAttachmentFile(ctx context.Context, dev device.Peer, p
 		return nil
 	}
 
-	if pkt.PayloadTransferInfo == nil || pkt.PayloadTransferInfo.Port == 0 {
-		p.logger.Warn("sms: attachment file received without side-channel transfer info (inline payload not supported)")
+	if pkt.PayloadTransferInfo == nil ||
+		(pkt.PayloadTransferInfo.Port == 0 && pkt.PayloadTransferInfo.UUID == "") {
+		p.logger.Warn("sms: attachment file received without transfer info (inline payload not supported)")
 		return nil
 	}
 
 	cleanName := cleanFilename(body.Filename)
 	destPath := filepath.Join(p.cacheDir, cleanName)
 
+	payloadPeer, hasPayloadLink := device.AsPayloadPeer(dev)
 	remoteIP := dev.RemoteIP()
-	if remoteIP == nil {
+	if !hasPayloadLink && remoteIP == nil {
 		return fmt.Errorf("sms: failed to resolve remote peer IP")
 	}
 
-	port := pkt.PayloadTransferInfo.Port
+	transferInfo := *pkt.PayloadTransferInfo
 	payloadSize := pkt.PayloadSize
 	expectedFP := cert.PinnedFingerprint(dev.PeerCert())
 
 	go func() {
 		dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
-		if err := p.receiveAttachment(dlCtx, remoteIP, port, payloadSize, destPath, expectedFP); err != nil {
+		var err error
+		if hasPayloadLink {
+			if payloadSize <= 0 || payloadSize > maxSMSAttachmentBytes {
+				err = fmt.Errorf("sms: refusing attachment with invalid size %d (limit %d)", payloadSize, maxSMSAttachmentBytes)
+			} else {
+				_, err = payloadPeer.ReceivePayload(dlCtx, &transferInfo, payloadSize, destPath, transport.ReceiveOptions{MaxSize: maxSMSAttachmentBytes, Sidechannel: p.sidechannel})
+			}
+		} else {
+			err = p.receiveAttachment(dlCtx, remoteIP, transferInfo.Port, payloadSize, destPath, expectedFP)
+		}
+		if err != nil {
 			p.logger.Error("sms: attachment download failed", log.Error(err))
 			return
 		}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/protocol"
+	"github.com/bethropolis/kcd/internal/transport"
 	"github.com/urfave/cli/v3"
 )
 
@@ -29,6 +30,10 @@ var devicesCmd = &cli.Command{
 			Name:  "paired",
 			Usage: "Only show paired devices (including offline ones)",
 		},
+		&cli.BoolFlag{
+			Name:  "bluetooth",
+			Usage: "Only show devices whose last successful transport was Bluetooth",
+		},
 	},
 	Action: func(ctx context.Context, cmd *cli.Command) error {
 		cl, err := getClient(cmd)
@@ -36,13 +41,13 @@ var devicesCmd = &cli.Command{
 			return err
 		}
 		if cmd.Bool("watch") {
-			return watchDevices(ctx, cl)
+			return watchDevices(ctx, cl, cmd.Bool("paired"), cmd.Bool("connected"), cmd.Bool("bluetooth"))
 		}
 		devices, err := cl.Devices()
 		if err != nil {
 			return err
 		}
-		devices = filterDevices(devices, cmd.Bool("paired"), cmd.Bool("connected"))
+		devices = filterDevices(devices, cmd.Bool("paired"), cmd.Bool("connected"), cmd.Bool("bluetooth"))
 		if cmd.Bool("json") {
 			return printJSON(os.Stdout, devices)
 		}
@@ -51,16 +56,23 @@ var devicesCmd = &cli.Command{
 	},
 }
 
-// filterDevices applies --paired (all paired, offline included) and
-// --connected (paired plus live); strangers never pass either filter.
-func filterDevices(devices []device.DeviceInfo, pairedOnly, connectedOnly bool) []device.DeviceInfo {
-	if !pairedOnly && !connectedOnly {
+// filterDevices applies --paired, --connected, and --bluetooth. Paired and
+// connected filters intentionally hide unpaired strangers; the Bluetooth
+// filter keeps paired and unpaired devices because an in-flight pairing also
+// needs to be visible.
+func filterDevices(devices []device.DeviceInfo, pairedOnly, connectedOnly, bluetoothOnly bool) []device.DeviceInfo {
+	if !pairedOnly && !connectedOnly && !bluetoothOnly {
 		return devices
 	}
 	filtered := make([]device.DeviceInfo, 0, len(devices))
 	for _, d := range devices {
-		if d.State != device.StatePaired {
+		if bluetoothOnly && d.Transport != string(transport.KindBluetooth) {
 			continue
+		}
+		if pairedOnly || connectedOnly {
+			if d.State != device.StatePaired {
+				continue
+			}
 		}
 		if connectedOnly && !d.Connected {
 			continue
@@ -75,9 +87,29 @@ func printDeviceTable(devices []device.DeviceInfo) {
 		fmt.Println("No devices found.")
 		return
 	}
-	fmt.Printf("%-36s %-20s %-10s %-10s %s\n", "DEVICE ID", "NAME", "TYPE", "STATE", "CONNECTED")
-	fmt.Println("---------------------------------------------------------------------------------------------------")
+	fmt.Printf("%-36s %-20s %-8s %-10s %-10s %-10s %s\n", "DEVICE ID", "NAME", "TYPE", "STATE", "CONNECTED", "TRANSPORT", "ADDRESS")
+	fmt.Println("------------------------------------------------------------------------------------------------------------------------------")
 	for _, d := range devices {
-		fmt.Printf("%-36s %-20s %-10s %-10s %v\n", d.ID, protocol.DisplayName(d.Name), d.Type, d.State, d.Connected)
+		fmt.Printf("%-36s %-20s %-8s %-10s %-10v %-10s %s\n",
+			d.ID, protocol.DisplayName(d.Name), d.Type, d.State, d.Connected,
+			orDash(d.Transport), deviceAddress(d))
 	}
+}
+
+// deviceAddress returns the last known dial target: Bluetooth addresses use a
+// bt: prefix so they cannot be mistaken for an IPv6 literal.
+func deviceAddress(d device.DeviceInfo) string {
+	if d.Transport == string(transport.KindBluetooth) && d.BluetoothAddress != "" {
+		return "bt:" + d.BluetoothAddress
+	}
+	if d.LastIP == "" {
+		if d.BluetoothAddress != "" {
+			return "bt:" + d.BluetoothAddress
+		}
+		return "—"
+	}
+	if d.LastPort > 0 {
+		return fmt.Sprintf("%s:%d", d.LastIP, d.LastPort)
+	}
+	return d.LastIP
 }

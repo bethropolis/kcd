@@ -113,13 +113,14 @@ func (p *ClipboardPlugin) handleClipboardFile(ctx context.Context, dev device.Pe
 		return nil
 	}
 
+	payloadPeer, hasPayloadLink := device.AsPayloadPeer(dev)
 	remoteIP := dev.RemoteIP()
-	if remoteIP == nil {
+	if !hasPayloadLink && remoteIP == nil {
 		return nil
 	}
 
 	payloadSize := pkt.PayloadSize
-	payloadPort := pkt.PayloadTransferInfo.Port
+	transferInfo := *pkt.PayloadTransferInfo
 	filename := body.Filename
 	expectedFP := cert.PinnedFingerprint(dev.PeerCert())
 
@@ -136,7 +137,12 @@ func (p *ClipboardPlugin) handleClipboardFile(ctx context.Context, dev device.Pe
 
 		dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
-		if _, err := transport.ReceiveToFile(dlCtx, remoteIP, payloadPort, payloadSize, tmpPath, p.tlsConfig, expectedFP, p.logger, transport.ReceiveOptions{MaxSize: maxClipboardFileSize, Sidechannel: p.sidechannel}); err != nil {
+		if hasPayloadLink {
+			_, err = payloadPeer.ReceivePayload(dlCtx, &transferInfo, payloadSize, tmpPath, transport.ReceiveOptions{MaxSize: maxClipboardFileSize, Sidechannel: p.sidechannel})
+		} else {
+			_, err = transport.ReceiveToFile(dlCtx, remoteIP, transferInfo.Port, payloadSize, tmpPath, p.tlsConfig, expectedFP, p.logger, transport.ReceiveOptions{MaxSize: maxClipboardFileSize, Sidechannel: p.sidechannel})
+		}
+		if err != nil {
 			p.logger.Error("clipboard file: download failed", log.Error(err))
 			return
 		}

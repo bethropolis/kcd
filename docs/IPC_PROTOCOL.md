@@ -288,14 +288,27 @@ Send a ping packet to a device.
 
 #### `connect`
 
-Connect to a device by IP address. Used when LAN broadcast is unavailable or
-the device is on a different subnet.
+Connect to a device by IP address, or by Bluetooth address when the optional
+Bluetooth transport is enabled. Used when LAN broadcast is unavailable or the
+device is on a different subnet.
 
-**Request payload:**
+**Request payload (LAN):**
 
 ```json
-{"deviceId": "a1b2c3d4e5f6_...", "ip": "192.168.1.42"}
+{"ip": "192.168.1.42"}
 ```
+
+**Request payload (Bluetooth):**
+
+```json
+{"bluetooth": "AA:BB:CC:DD:EE:FF"}
+```
+
+Exactly one of `ip` and `bluetooth` must be present. The Bluetooth address must
+be a device already known to BlueZ (paired/bonded); kcd resolves it to the
+`org.bluez.Device1` object and calls `ConnectProfile`. The response only
+acknowledges the request; the connection and identity exchange happen
+asynchronously, so watch `device.connected` or poll `devices`.
 
 **Response data:** none
 
@@ -957,7 +970,14 @@ List remote MPRIS players (players on paired devices).
   "ok": true,
   "data": {
     "players": [
-      {"deviceId": "a1b2c3d4e5f6_...", "player": "spotify"}
+      {
+        "deviceId": "a1b2c3d4e5f6_...",
+        "player": "spotify",
+        "title": "Track",
+        "isPlaying": true,
+        "playbackStatus": "Playing",
+        "stale": false
+      }
     ]
   }
 }
@@ -1124,6 +1144,10 @@ ack and regardless of `events` filters. Covers **all known devices**
 ```json
 {"devices": [{...DeviceSummary (see `devices`)...}]}
 ```
+
+Media inside a snapshot preserves the MPRIS `stale` marker during the
+30-second reconnect grace, so a client that joins after a drop still sees the
+retained track until the empty stale state arrives.
 
 ### 5.2 Pairing Events
 
@@ -1620,6 +1644,12 @@ Now-playing state from a device's media player.
 > `pos + (nowMs - posAnchorMs)` while `isPlaying` (rate 1), frozen
 > otherwise — no local timers needed.
 
+> **Reconnect grace:** on disconnect the last cached state is kept for up to
+> 30 seconds and republished with `"stale": true`; a fresh state clears the
+> flag. After the grace period the daemon publishes an empty state and drops
+> the cache. Clients may keep showing the stale track but should not treat it
+> as live.
+
 > **Session teardown:** when the phone reports a `playerList` that no longer
 > contains the device's currently-tracked player (the media session was
 > destroyed, e.g. the app was swiped away), the daemon drops the cached
@@ -1654,6 +1684,12 @@ Now-playing state from a device's media player.
   "loopStatus": "None"
 }
 ```
+
+`stale` is omitted while the device is connected. During the 30-second
+reconnect grace it is `true` on both `mpris.update` and the `media` object in
+`state.snapshot`, so a client that joins mid-outage still sees the retained
+track. The empty state published at expiry also carries `"stale": true`; drop
+the track when `title`, `artist`, `player` and `album` are all empty.
 
 The extension is sniffed from the received bytes (JPEG/PNG/GIF/WebP),
 defaulting to `.jpg`. The cache directory holds at most 500 files and is
@@ -1763,7 +1799,7 @@ plugin processes it and a link to the body struct definition.
 
 ```bash
 $ echo '{"cmd":"devices"}' | nc -U /run/user/1000/kcd/kcd.sock
-{"ok":true,"data":[{"id":"a1b2c3d4e5f6_...","name":"Pixel 9","type":"phone","state":"PAIRED","cert_fp":"","last_seen":"0001-01-01T00:00:00Z","connected":true}]}
+{"ok":true,"data":[{"id":"a1b2c3d4e5f6_...","name":"Pixel 9","type":"phone","state":"PAIRED","cert_fp":"","last_seen":"0001-01-01T00:00:00Z","connected":true,"transport":"bluetooth","bluetooth_address":"AA:BB:CC:DD:EE:FF"}]}
 ```
 
 ### 8.2 Watch Events (socat)

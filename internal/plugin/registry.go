@@ -2,12 +2,14 @@ package plugin
 
 import (
 	"context"
+	"fmt"
 	"sync"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/protocol"
+	"github.com/bethropolis/kcd/internal/transport"
 )
 
 // defaultDispatchTimeout bounds Handle calls with no plugin Timeout; every
@@ -22,6 +24,13 @@ type Registry struct {
 	mu                  sync.RWMutex
 	logger              log.Logger
 	devicePluginEnabled func(deviceID, pluginName string) bool
+
+	// dispatch runs inbound handlers off the device read loop. One worker
+	// per (device, plugin) preserves packet order without letting one slow
+	// plugin stall unrelated traffic.
+	dispatchMu sync.Mutex
+	workers    map[dispatchKey]*dispatchWorker
+	closed     map[string]bool
 }
 
 type policySender struct {
@@ -57,6 +66,70 @@ func (s *policySender) GetBattery() (int, bool) {
 	return 0, false
 }
 
+// PayloadPeer exposes the underlying payload transport through the policy
+// wrapper. Optional capability helpers use this provider so a transport that
+// lacks payload channels still falls back instead of appearing capable.
+func (s *policySender) PayloadPeer() (device.PayloadPeer, bool) {
+	pp, ok := device.AsPayloadPeer(s.Peer)
+	if !ok {
+		return nil, false
+	}
+	return &policyPayloadPeer{
+		PayloadPeer: pp,
+		allowed:     s.allowed,
+		pluginName:  s.pluginName,
+		deviceID:    s.ID(),
+	}, true
+}
+
+// TransportKind forwards the concrete transport so Bluetooth-aware plugins
+// (including the SFTP guard) see the real link rather than an empty wrapper.
+func (s *policySender) TransportKind() transport.Kind {
+	if aware, ok := s.Peer.(device.TransportAware); ok {
+		return aware.TransportKind()
+	}
+	return ""
+}
+
+// BluetoothAddress forwards the peer address through the policy wrapper.
+func (s *policySender) BluetoothAddress() string {
+	if aware, ok := s.Peer.(device.TransportAware); ok {
+		return aware.BluetoothAddress()
+	}
+	return ""
+}
+
+// policyPayloadPeer applies outbound and inbound plugin policy to payload
+// channels, which are opened outside Packet.Send and would otherwise bypass
+// the per-device disable switch.
+type policyPayloadPeer struct {
+	device.PayloadPeer
+	allowed    func(string, string) bool
+	pluginName string
+	deviceID   string
+}
+
+func (p *policyPayloadPeer) check() error {
+	if p.allowed != nil && !p.allowed(p.deviceID, p.pluginName) {
+		return fmt.Errorf("plugin %s is disabled for device %s", p.pluginName, p.deviceID)
+	}
+	return nil
+}
+
+func (p *policyPayloadPeer) PreparePayloadSend(ctx context.Context, path string, size int64) (transport.PayloadSender, error) {
+	if err := p.check(); err != nil {
+		return nil, err
+	}
+	return p.PayloadPeer.PreparePayloadSend(ctx, path, size)
+}
+
+func (p *policyPayloadPeer) ReceivePayload(ctx context.Context, info *protocol.TransferInfo, size int64, dest string, opts transport.ReceiveOptions) (int64, error) {
+	if err := p.check(); err != nil {
+		return 0, err
+	}
+	return p.PayloadPeer.ReceivePayload(ctx, info, size, dest, opts)
+}
+
 // SetDevicePluginPolicy installs per-device inbound plugin gating.
 func (r *Registry) SetDevicePluginPolicy(policy func(string, string) bool) {
 	r.mu.Lock()
@@ -69,6 +142,8 @@ func NewRegistry(logger log.Logger) *Registry {
 	return &Registry{
 		plugins: make(map[string]Plugin),
 		byName:  make(map[string]Plugin),
+		workers: make(map[dispatchKey]*dispatchWorker),
+		closed:  make(map[string]bool),
 		logger:  logger.With(log.String("component", "plugin_registry")),
 	}
 }

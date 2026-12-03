@@ -3,6 +3,7 @@ package mpris
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -126,27 +127,61 @@ func (p *MPRISPlugin) sendAlbumArt(dev device.Peer, player, artUrl string) {
 	if portMax == 0 {
 		portMax = protocol.DefaultSidechannelPortMax
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	prepareCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	ln, port, err := transport.ListenSidechannel(ctx, portMin, portMax)
-	if err != nil {
-		return
-	}
 
-	go func() {
-		_ = transport.AcceptAndSend(ln, filePath, p.tlsConfig, dev.ID(), cert.PinnedFingerprint(dev.PeerCert()), 10*time.Second, nil, p.logger, portMin, portMax, p.sidechannel)
-	}()
+	var sender transport.PayloadSender
+	var legacyListener net.Listener
+	var legacyPort int
+	if peer, ok := device.AsPayloadPeer(dev); ok {
+		sender, err = peer.PreparePayloadSend(prepareCtx, filePath, stat.Size())
+		if err != nil {
+			p.logger.Debug("mpris: prepare album art transfer failed", log.Error(err))
+			return
+		}
+	} else {
+		legacyListener, legacyPort, err = transport.ListenSidechannel(prepareCtx, portMin, portMax)
+		if err != nil {
+			return
+		}
+	}
 
 	pkt, err := protocol.NewPacket("kdeconnect.mpris", map[string]interface{}{
 		"transferringAlbumArt": true,
 		"player":               player,
 		"albumArtUrl":          artUrl,
 	})
-	if err == nil {
-		pkt.PayloadSize = stat.Size()
-		pkt.PayloadTransferInfo = &protocol.TransferInfo{Port: port}
-		dev.Send(pkt)
+	if err != nil {
+		if sender != nil {
+			_ = sender.Close()
+		} else {
+			_ = legacyListener.Close()
+		}
+		return
 	}
+	pkt.PayloadSize = stat.Size()
+	if sender != nil {
+		pkt.PayloadTransferInfo = sender.TransferInfo()
+	} else {
+		pkt.PayloadTransferInfo = &protocol.TransferInfo{Port: legacyPort}
+	}
+	if err := dev.Send(pkt); err != nil {
+		if sender != nil {
+			_ = sender.Close()
+		} else {
+			_ = legacyListener.Close()
+		}
+		return
+	}
+
+	go func() {
+		if sender != nil {
+			_ = sender.Send(context.Background(), nil)
+			_ = sender.Close()
+			return
+		}
+		_ = transport.AcceptAndSend(legacyListener, filePath, p.tlsConfig, dev.ID(), cert.PinnedFingerprint(dev.PeerCert()), 10*time.Second, nil, p.logger, portMin, portMax, p.sidechannel)
+	}()
 }
 
 // requestAlbumArt asks the remote device to stream the album art bytes
@@ -179,9 +214,10 @@ func (p *MPRISPlugin) requestAlbumArt(dev device.Peer, player, artUrl string) {
 
 // receiveAlbumArt streams an inbound art payload into the cache and
 // re-publishes state with the resolved file:// URL for watchers.
-func (p *MPRISPlugin) receiveAlbumArt(_ context.Context, dev device.Peer, player, artUrl string, size int64, port int) {
+func (p *MPRISPlugin) receiveAlbumArt(_ context.Context, dev device.Peer, player, artUrl string, size int64, info protocol.TransferInfo) {
+	payloadPeer, hasPayloadLink := device.AsPayloadPeer(dev)
 	remoteIP := dev.RemoteIP()
-	if remoteIP == nil {
+	if !hasPayloadLink && remoteIP == nil {
 		return
 	}
 	if p.artCache == nil || size <= 0 || size > maxAlbumArtBytes {
@@ -206,7 +242,12 @@ func (p *MPRISPlugin) receiveAlbumArt(_ context.Context, dev device.Peer, player
 	// independent context so the side-channel dial isn't aborted.
 	dlCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if _, err := transport.ReceiveToFile(dlCtx, remoteIP, port, size, tmpPath, p.tlsConfig, cert.PinnedFingerprint(dev.PeerCert()), p.logger, transport.ReceiveOptions{MaxSize: maxAlbumArtBytes, Sidechannel: p.sidechannel}); err != nil {
+	if hasPayloadLink {
+		_, err = payloadPeer.ReceivePayload(dlCtx, &info, size, tmpPath, transport.ReceiveOptions{MaxSize: maxAlbumArtBytes, Sidechannel: p.sidechannel})
+	} else {
+		_, err = transport.ReceiveToFile(dlCtx, remoteIP, info.Port, size, tmpPath, p.tlsConfig, cert.PinnedFingerprint(dev.PeerCert()), p.logger, transport.ReceiveOptions{MaxSize: maxAlbumArtBytes, Sidechannel: p.sidechannel})
+	}
+	if err != nil {
 		p.logger.Warn("mpris: album art transfer failed", log.Error(err))
 		return
 	}

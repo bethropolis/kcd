@@ -16,6 +16,20 @@ import (
 var _ Sender = (*Device)(nil)
 var _ Peer = (*Device)(nil)
 
+// CertFingerprint returns the pinned peer certificate fingerprint.
+func (d *Device) CertFingerprint() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.certFP
+}
+
+// SetCertFingerprint records the pinned peer certificate fingerprint.
+func (d *Device) SetCertFingerprint(fp string) {
+	d.mu.Lock()
+	d.certFP = fp
+	d.mu.Unlock()
+}
+
 // Device represents an active KDE Connect remote device.
 type Device struct {
 	id   string
@@ -26,14 +40,14 @@ type Device struct {
 	OutgoingCaps []string
 
 	state               PairingState
-	CertFP              string
+	certFP              string
 	peerProtocolVersion int
 
-	lastSeen time.Time
-	lastIP   net.IP // cached from last successful connection; survives Disconnect
-	// lastPort pairs with lastIP as the dial target, from the authenticated
-	// exchange: unauthenticated packets can never redirect a paired auto-dial.
-	lastPort int
+	lastSeen         time.Time
+	lastIP           net.IP // cached from last successful connection; survives Disconnect
+	lastPort         int
+	transportKind    transport.Kind
+	bluetoothAddress string
 
 	// discoveryIP/discoveryPort is the last announcement source, kept without
 	// any connection so explicit pair requests can dial without auto-dial.
@@ -60,6 +74,11 @@ type Device struct {
 	sendChan  chan *protocol.Packet // buffered 32
 	done      chan struct{}
 	closeOnce sync.Once
+
+	// sendMu serializes enqueueing against session replacement/teardown.
+	// It is always taken before mu so Send cannot observe a closed done and
+	// then enqueue into the superseded channel.
+	sendMu sync.Mutex
 
 	// lastConnect marks the last completed handshake; handshakes inside
 	// reconnectCooldown are refused so duplicate bursts cannot starve a retry.

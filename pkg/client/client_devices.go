@@ -15,6 +15,20 @@ func (c *Client) Connect(ip string) error {
 	return err
 }
 
+// ConnectBluetooth requests the daemon to connect to a known BlueZ device.
+func (c *Client) ConnectBluetooth(address string) error {
+	connectClient := *c
+	if connectClient.BluetoothConnectTimeout <= 0 {
+		connectClient.BluetoothConnectTimeout = 20 * time.Second
+	}
+	_, err := connectClient.callWithTimeout(
+		ipc.CmdConnect,
+		ipc.ConnectPayload{Bluetooth: address},
+		connectClient.BluetoothConnectTimeout,
+	)
+	return err
+}
+
 // Devices queries the daemon for all known devices.
 func (c *Client) Devices() ([]device.DeviceInfo, error) {
 	res, err := c.Call(ipc.CmdDevices, nil)

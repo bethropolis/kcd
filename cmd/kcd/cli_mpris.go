@@ -120,6 +120,9 @@ var mprisCmd = &cli.Command{
 					} else if p.PlaybackStatus == "Paused" {
 						state = "paused"
 					}
+					if p.Stale {
+						state += ", stale"
+					}
 					fmt.Printf("%s (%s) - %s\n", p.Player, state, p.Title)
 				}
 				return nil
@@ -181,7 +184,11 @@ var mprisCmd = &cli.Command{
 					} else if p.PlaybackStatus == "Paused" {
 						icon = "⏸"
 					}
-					fmt.Printf("[%s] %s %s - %s\n", shortID(p.DeviceID), icon, p.Player, p.Title)
+					suffix := ""
+					if p.Stale {
+						suffix = " (stale)"
+					}
+					fmt.Printf("[%s] %s %s - %s%s\n", shortID(p.DeviceID), icon, p.Player, p.Title, suffix)
 					if p.Artist != "" || p.Album != "" {
 						fmt.Printf("  %s", p.Artist)
 						if p.Album != "" {

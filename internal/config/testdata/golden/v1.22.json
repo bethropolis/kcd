@@ -28,6 +28,12 @@
     "BroadcastInterval": "30s",
     "BroadcastIdleInterval": "60s"
   },
+  "Bluetooth": {
+    "Enabled": false,
+    "Adapter": "",
+    "SettleDelay": "500ms",
+    "ConnectTimeout": "15s"
+  },
   "Cache": {
     "SMSAttachmentsDir": "",
     "AlbumArtDir": "",

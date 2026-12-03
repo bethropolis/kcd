@@ -101,12 +101,12 @@ var watchCmd = &cli.Command{
 	},
 }
 
-func watchDevices(ctx context.Context, cl *client.Client) error {
+func watchDevices(ctx context.Context, cl *client.Client, pairedOnly, connectedOnly, bluetoothOnly bool) error {
 	devs, err := cl.Devices()
 	if err != nil {
 		return err
 	}
-	printDeviceTable(devs)
+	printDeviceTable(filterDevices(devs, pairedOnly, connectedOnly, bluetoothOnly))
 
 	watchCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -129,7 +129,7 @@ func watchDevices(ctx context.Context, cl *client.Client) error {
 				continue
 			}
 			fmt.Print("\033[2J\033[H") // clear screen
-			printDeviceTable(devs)
+			printDeviceTable(filterDevices(devs, pairedOnly, connectedOnly, bluetoothOnly))
 		}
 	}()
 

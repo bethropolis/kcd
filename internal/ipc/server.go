@@ -7,12 +7,10 @@ import (
 	"fmt"
 	"net"
 	"os"
-	"path/filepath"
 	"strconv"
 	"sync"
 	"time"
 
-	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/netutil"
@@ -24,6 +22,10 @@ type Server struct {
 	handler  *Handler
 	logger   log.Logger
 	readOnly bool
+
+	lockFile   *os.File
+	socketInfo os.FileInfo
+	done       chan error
 }
 
 // NewReadOnlyServer creates a socket that rejects state-changing commands.
@@ -59,9 +61,12 @@ func activatedListener() net.Listener {
 		return nil
 	}
 	f := os.NewFile(3, "kcd-socket-activated")
+	if f == nil {
+		return nil
+	}
 	l, err := net.FileListener(f)
+	_ = f.Close()
 	if err != nil {
-		_ = f.Close()
 		return nil
 	}
 	// Children (sshfs, notify-send, …) must not inherit the activation
@@ -71,46 +76,11 @@ func activatedListener() net.Listener {
 	return l
 }
 
-// Listen serves the Unix socket, adopting the systemd-passed listener when
-// socket-activated instead of binding cfg.SocketPath.
-func (s *Server) Listen(ctx context.Context) error {
-	if s.path == config.DefaultSocketPath() {
-		if l := activatedListener(); l != nil {
-			return s.serve(ctx, l, true)
-		}
-	}
-
-	dir := filepath.Dir(s.path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-
-	// Always attempt to remove the old socket if it exists
-	_ = os.Remove(s.path)
-
-	var lc net.ListenConfig
-	l, err := lc.Listen(ctx, "unix", s.path)
-	if err != nil {
-		return err
-	}
-
-	// Pin the socket to 0600: the process umask may be world-writable, and
-	// the CLI has no other authentication layer.
-	if err := os.Chmod(s.path, 0600); err != nil {
-		l.Close()
-		return fmt.Errorf("failed to chmod ipc socket: %w", err)
-	}
-
-	return s.serve(ctx, l, false)
-}
-
 func (s *Server) serve(ctx context.Context, l net.Listener, activated bool) error {
+	defer s.cleanupSocket(activated)
 	go func() {
 		<-ctx.Done()
 		l.Close()
-		if !activated {
-			os.Remove(s.path)
-		}
 	}()
 
 	s.logger.Info("ipc server started",

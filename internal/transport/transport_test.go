@@ -3,6 +3,7 @@ package transport
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"net"
 	"testing"
 	"time"
@@ -10,6 +11,40 @@ import (
 	"github.com/bethropolis/kcd/internal/cert"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
+
+func TestBluetoothConnUsesStoredCertificate(t *testing.T) {
+	left, right := net.Pipe()
+	peerCert := &x509.Certificate{}
+	client := NewBluetoothConn(left, "AA:BB:CC:DD:EE:FF", nil)
+	server := NewBluetoothConn(right, "11:22:33:44:55:66", peerCert)
+	defer client.Close()
+	defer server.Close()
+
+	if client.Kind() != KindBluetooth || client.BluetoothAddress() != "AA:BB:CC:DD:EE:FF" {
+		t.Fatalf("transport metadata = %q/%q", client.Kind(), client.BluetoothAddress())
+	}
+	if server.PeerCert() != peerCert {
+		t.Fatal("stored peer certificate was not returned")
+	}
+
+	pkt, err := protocol.NewIdentityPacket("id1", "name1", "desktop", 0, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		if err := client.WritePacket(pkt); err != nil {
+			t.Errorf("write packet: %v", err)
+		}
+	}()
+	got, err := server.ReadPacket()
+	if err != nil {
+		t.Fatalf("read packet: %v", err)
+	}
+	defer protocol.ReleasePacket(got)
+	if got.Type != pkt.Type {
+		t.Fatalf("type = %q, want %q", got.Type, pkt.Type)
+	}
+}
 
 func TestConn_WriteReadPacket(t *testing.T) {
 	// Create an in-memory TLS pair

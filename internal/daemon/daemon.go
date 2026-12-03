@@ -38,6 +38,9 @@ func syncReconnectBroadcastUntil(ctx context.Context, devices *device.Registry, 
 	var earliest time.Time
 	wanted := false
 	for _, dev := range devices.List() {
+		if dev.UsesBluetooth() {
+			continue
+		}
 		if dev.State() == device.StatePaired && !dev.IsConnected() {
 			lastSeen := dev.LastSeen()
 			if staleAfter > 0 && !lastSeen.IsZero() && time.Since(lastSeen) >= staleAfter {
@@ -139,6 +142,21 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		logger:   logger,
 	}
 
+	var localCertPEM string
+	if len(certPair.Certificate) > 0 {
+		localCertPEM = certificatePEM(certPair.Certificate[0])
+	}
+	if err := startBluetooth(ctx, env, localCertPEM); err != nil {
+		logger.Warn("bluetooth transport unavailable", log.Error(err))
+	}
+	if env.bluetooth != nil {
+		defer func() {
+			if err := env.bluetooth.Close(); err != nil {
+				logger.Warn("bluetooth shutdown", log.Error(err))
+			}
+		}()
+	}
+
 	bc := discovery.NewBroadcasterController(identity, protocol.DefaultDiscoveryPort, config.Duration(cfg.Discovery.BroadcastInterval), logger, devices.AllPairedDevicesConnected, config.Duration(cfg.Discovery.BroadcastIdleInterval))
 	go discovery.WatchNetworkChanges(ctx, bc.ResetBackoff)
 
@@ -207,23 +225,23 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	ipcServer := ipc.NewServer(cfg.SocketPath, handler, logger)
 
-	// Start IPC in background
-	go func() {
-		if err := ipcServer.Listen(ctx); err != nil {
-			logger.Error("ipc server error", log.Error(err))
-		}
-	}()
+	// Bind synchronously: a daemon without its control socket is unusable and
+	// must not report systemd readiness. Start owns the accept loop afterwards.
+	if err := ipcServer.Start(ctx); err != nil {
+		return fmt.Errorf("start ipc server: %w", err)
+	}
 	if cfg.IPC.ReadOnlySocket != "" && cfg.IPC.ReadOnlySocket != cfg.SocketPath {
 		readOnlyServer := ipc.NewReadOnlyServer(cfg.IPC.ReadOnlySocket, handler, logger)
-		go func() {
-			if err := readOnlyServer.Listen(ctx); err != nil {
-				logger.Error("read-only ipc server error", log.Error(err))
-			}
-		}()
+		if err := readOnlyServer.Start(ctx); err != nil {
+			logger.Warn("read-only ipc server unavailable", log.Error(err))
+		}
 	}
 
 	// 6. Transport Layer
 	go runTransport(ctx, env, bc, tcpListener)
+	// A restart leaves paired Bluetooth devices offline; redial them instead
+	// of waiting for the phone to find us.
+	env.StartBluetoothReconnects(ctx)
 
 	notifySystemdReady()
 
