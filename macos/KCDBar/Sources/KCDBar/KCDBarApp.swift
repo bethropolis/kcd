@@ -100,7 +100,7 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var panelHost: KCDPanelHostingController!
     private var settingsWindow: NSWindow?
     private var playbackAnimationTimer: Timer?
-    private var playbackAnimationPhase = 0
+    private var playbackAnimationPhase = 0.0
     private var screenIsSleeping = false
     private var workspaceObservers: [NSObjectProtocol] = []
     private var localClickMonitor: Any?
@@ -296,9 +296,16 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             accessibleStatus = presentation.batteryText.map { "KCDBar, \(presentation.symbolName == "iphone.slash" ? "phone offline" : "phone connected"), \($0)" }
                 ?? "KCDBar, \(presentation.symbolName == "iphone.slash" ? "phone offline" : "phone status")"
         }
-        let showPlaybackBars = presentation.isPlaying && model.preferences.showPlaybackAnimation
+        let connectedDevices = DeviceStoreReducer.orderedPairedDevices(in: Array(model.deviceStore.state.devices.values))
+            .filter(\.connected)
+        let availableMedia = connectedDevices.compactMap(\.media).filter { media in
+            !media.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                (media.isPlaying || media.playbackStatus.localizedCaseInsensitiveCompare("Paused") == .orderedSame)
+        }
+        let currentMedia = availableMedia.first(where: \.isPlaying) ?? availableMedia.first
+        let showPlaybackBars = currentMedia != nil && model.preferences.showPlaybackAnimation && !model.isDropTargeted
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let animatePlayback = showPlaybackBars && !screenIsSleeping && !reduceMotion
+        let animatePlayback = currentMedia?.isPlaying == true && showPlaybackBars && !screenIsSleeping && !reduceMotion
         let image: NSImage?
         if showPlaybackBars {
             image = playbackBars(phase: playbackAnimationPhase, animated: animatePlayback)
@@ -316,26 +323,35 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular),
             .foregroundColor: NSColor.labelColor,
         ])
+        statusItem.length = NSStatusItem.variableLength
         if button.contentTintColor != nil { button.contentTintColor = nil }
         updatePlaybackAnimationTimer(isAnimating: animatePlayback)
         if statusDropView?.frame != button.bounds { statusDropView?.frame = button.bounds }
     }
 
-    private func playbackBars(phase: Int, animated: Bool) -> NSImage {
-        let heights = animated
-            ? (0..<3).map { 5.0 + (Double((phase + $0 * 2) % 6) / 5.0) * 9.0 }
-            : [6.0, 11.0, 15.0]
-        let image = NSImage(size: NSSize(width: 18, height: 18), flipped: false) { rect in
-            NSColor.labelColor.setFill()
+    private func playbackBars(phase: Double, animated: Bool) -> NSImage {
+        let heights = (0..<10).map { index -> CGFloat in
+            guard animated else { return [4, 5, 3, 6, 4, 5, 3, 6, 4, 5][index] }
+            let bar = Double(index)
+            let primary = sin(phase * (1.8 + bar * 0.09) + bar * 1.17)
+            let secondary = sin(phase * 0.73 - bar * 0.61)
+            return CGFloat(3.5 + abs(primary * 0.72 + secondary * 0.28) * 11)
+        }
+        let image = NSImage(size: NSSize(width: 27, height: 18), flipped: false) { rect in
+            let glow = NSShadow()
+            glow.shadowColor = NSColor.systemPurple.withAlphaComponent(0.32)
+            glow.shadowBlurRadius = 2
+            glow.set()
+            NSColor(calibratedRed: 0.86, green: 0.79, blue: 1.0, alpha: 0.94).setFill()
             for (index, height) in heights.enumerated() {
-                let x = 2.0 + Double(index) * 5.0
-                let bar = NSBezierPath(roundedRect: NSRect(x: x, y: (rect.height - height) / 2, width: 2.5, height: height),
-                                       xRadius: 1.25, yRadius: 1.25)
+                let x = 1.0 + CGFloat(index) * 2.55
+                let bar = NSBezierPath(roundedRect: NSRect(x: x, y: (rect.height - height) / 2, width: 1.65, height: height),
+                                       xRadius: 0.825, yRadius: 0.825)
                 bar.fill()
             }
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = false
         image.accessibilityDescription = "Playing"
         return image
     }
@@ -358,11 +374,12 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             return
         }
         guard playbackAnimationTimer == nil else { return }
-        let timer = Timer(timeInterval: 1.0 / 6.0, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 1.0 / 20.0, repeats: true) { [weak self] _ in
             Task { @MainActor in
-                guard let self else { return }
-                self.playbackAnimationPhase = (self.playbackAnimationPhase + 1) % 6
-                self.updateStatusButton()
+                guard let self, self.playbackAnimationTimer != nil,
+                      let button = self.statusItem?.button else { return }
+                self.playbackAnimationPhase += 1.0 / 20.0
+                button.image = self.playbackBars(phase: self.playbackAnimationPhase, animated: true)
             }
         }
         RunLoop.main.add(timer, forMode: .common)

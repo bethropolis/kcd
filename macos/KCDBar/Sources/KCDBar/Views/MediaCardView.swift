@@ -36,7 +36,6 @@ struct MediaCardView: View {
 
     private var isCompact: Bool { layout == .compact }
     private var collapse: CGFloat { min(1, max(0, collapseProgress)) }
-    private var isVolumeScrollActive: Bool { !isCompact && collapse >= 0.8 }
 
     var body: some View {
         Group {
@@ -59,20 +58,17 @@ struct MediaCardView: View {
                   abs(value.translation.width) > abs(value.translation.height) else { return }
             onMediaPage(value.translation.width < 0 ? 1 : -1)
         })
-        .help(isCompact ? "Media controls for \(deviceName)" : "Media for \(deviceName). Scroll horizontally while hovered to switch devices.")
+        .help(isCompact ? "Media controls for \(deviceName)" : "Hover over the cover and scroll up or down to adjust volume. Swipe horizontally to switch devices.")
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Media player for \(deviceName)")
         .onAppear { volumePosition = Double(max(0, media.volume)) }
-        .onChange(of: media.volume) { _, value in volumePosition = Double(max(0, value)) }
+        .onChange(of: media.volume) { _, value in
+            if !isVolumeVisible { volumePosition = Double(min(100, max(0, value))) }
+        }
         .onChange(of: deviceID) { _, _ in
             volumeDebounceTask?.cancel()
             volumePosition = Double(max(0, media.volume))
             isVolumeVisible = false
-        }
-        .onChange(of: actions.isPerformingAction) { wasPerforming, isPerforming in
-            if wasPerforming && !isPerforming && isVolumeVisible {
-                withAnimation(.easeOut(duration: 0.18)) { isVolumeVisible = false }
-            }
         }
         .onDisappear { volumeDebounceTask?.cancel() }
         .animation(reduceMotion ? .easeInOut(duration: 0.12) : nil, value: collapse)
@@ -212,35 +208,35 @@ struct MediaCardView: View {
                 if isVolumeVisible, media.volume >= 0 {
                     VolumeLevelView(volume: Int(volumePosition))
                         .offset(x: -34)
-                        .opacity(max(0, 1 - collapse * 2))
                         .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
             }
             .overlay {
-                if isVolumeScrollActive, media.volume >= 0, controlsEnabled {
+                if !isCompact, controlsEnabled {
                     VolumeScrollCatcher { deltaX, deltaY in
-                        if abs(deltaX) > abs(deltaY), !isCompact, let onMediaPage {
-                            onMediaPage(deltaX < 0 ? 1 : -1)
+                        guard isHovered else { return false }
+                        if abs(deltaX) > abs(deltaY), deltaX != 0 {
+                            adjustVolume(by: deltaX, increases: deltaX > 0)
                             return true
                         }
-                        if isVolumeScrollActive {
-                            adjustVolume(by: deltaY)
+                        if media.volume >= 0, deltaY != 0 {
+                            adjustVolume(by: deltaY, increases: deltaY < 0)
                             return true
                         } else {
                             return false
                         }
                     }
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .accessibilityLabel("Scroll vertically to adjust volume")
+                        .accessibilityLabel("Hover and scroll horizontally to adjust volume")
                 }
             }
             .accessibilityHidden(true)
     }
 
-    private func adjustVolume(by deltaY: CGFloat) {
-        guard media.volume >= 0, controlsEnabled, deltaY != 0 else { return }
-        let step = max(1, Int((abs(deltaY) * 2).rounded()))
-        let nextVolume = min(100, max(0, Int(volumePosition.rounded()) + (deltaY > 0 ? step : -step)))
+    private func adjustVolume(by delta: CGFloat, increases: Bool) {
+        guard isHovered, media.volume >= 0, controlsEnabled, delta != 0 else { return }
+        let step = max(1, Int((abs(delta) * 2).rounded()))
+        let nextVolume = min(100, max(0, Int(volumePosition.rounded()) + (increases ? step : -step)))
         guard nextVolume != Int(volumePosition.rounded()) else { return }
         volumePosition = Double(nextVolume)
         withAnimation(.easeIn(duration: 0.14)) { isVolumeVisible = true }
@@ -249,6 +245,9 @@ struct MediaCardView: View {
             try? await Task.sleep(for: .milliseconds(240))
             guard !Task.isCancelled else { return }
             actions.setMediaVolume(deviceID: deviceID, player: media.player, volume: nextVolume)
+            try? await Task.sleep(for: .milliseconds(800))
+            guard !Task.isCancelled else { return }
+            withAnimation(.easeOut(duration: 0.2)) { isVolumeVisible = false }
         }
     }
 
@@ -381,13 +380,16 @@ private struct VolumeLevelView: View {
     let volume: Int
     var body: some View {
         VStack(spacing: 4) {
-            ForEach(0..<10) { index in
+            ForEach(0..<8) { index in
                 Capsule()
-                    .fill(volume >= (index + 1) * 10 ? Color.primary : Color.primary.opacity(0.22))
-                    .frame(width: CGFloat(8) + CGFloat(index) * 1.4, height: 1.5)
+                    .fill(volume >= (index + 1) * 12
+                          ? Color(red: 0.48, green: 0.78, blue: 1.0)
+                          : Color(red: 0.48, green: 0.78, blue: 1.0).opacity(0.22))
+                    .frame(width: CGFloat(10 + (index % 4) * 3), height: 2)
             }
         }
-        .frame(width: 24, height: 38)
+        .frame(width: 22, height: 44, alignment: .leading)
+        .animation(.easeOut(duration: 0.12), value: volume)
         .accessibilityElement()
         .accessibilityLabel("Volume \(volume) percent")
     }
