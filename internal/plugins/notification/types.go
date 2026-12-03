@@ -31,6 +31,7 @@ type NotificationPlugin struct {
 	newExec        func(ctx context.Context, name string, args ...string) *exec.Cmd
 	popups         config.PopupsConfig
 	backend        string
+	goos           string
 }
 
 // Close removes the icon temp directory. Call when the plugin is no longer needed.

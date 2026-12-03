@@ -5,10 +5,15 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/bethropolis/kcd/internal/desktop/notify"
 )
 
 // closeNotification closes a previously-shown desktop popup by id.
 func (p *NotificationPlugin) closeNotification(desktopID string) {
+	if p.goos == "darwin" {
+		return
+	}
 	go func() {
 		_ = p.newExec(context.Background(), "gdbus", "call", "--session",
 			"--dest", "org.freedesktop.Notifications",
@@ -23,7 +28,7 @@ func (p *NotificationPlugin) closeNotification(desktopID string) {
 func (p *NotificationPlugin) sendDesktopNotification(devID, appName, id, title, text, iconPath string) {
 	backend := p.backend
 	if backend == "" || backend == "auto" {
-		backend = "notify-send"
+		backend = notificationBackend(p.goos)
 	}
 	if backend == "none" {
 		return
@@ -51,6 +56,11 @@ func (p *NotificationPlugin) sendDesktopNotification(devID, appName, id, title, 
 		if iconArg == "" {
 			iconArg = "smartphone"
 		}
+	}
+	if backend == "osascript" {
+		command, args := notify.Command("darwin", notify.Message{Title: title, Body: text})
+		_, _ = p.newExec(context.Background(), command, args...).Output()
+		return
 	}
 	args = append(args, "-i", iconArg, "-h", groupHint)
 
@@ -88,4 +98,11 @@ func (p *NotificationPlugin) sendDesktopNotification(devID, appName, id, title, 
 			p.notifIDs.Store(p.notifKey(devID, id), desktopID)
 		}
 	}
+}
+
+func notificationBackend(goos string) string {
+	if goos == "darwin" {
+		return "osascript"
+	}
+	return "notify-send"
 }

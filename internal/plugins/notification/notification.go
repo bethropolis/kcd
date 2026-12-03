@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 
@@ -46,13 +47,15 @@ func newNotificationPlugin(cfg config.NotificationPluginConfig, bus *events.Bus,
 		newExec:     exec.CommandContext,
 		popups:      popups,
 		backend:     backend,
+		goos:        runtime.GOOS,
 	}
 
-	// Probe --print-id support by checking --help output.
-	probeCtx, probeCancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer probeCancel()
-	if out, err := sysexec.Run(probeCtx, "notify-send", "--help"); err == nil {
-		p.canCloseNotifs = strings.Contains(string(out), "--print-id")
+	if runtime.GOOS != "darwin" {
+		probeCtx, probeCancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer probeCancel()
+		if out, err := sysexec.Run(probeCtx, "notify-send", "--help"); err == nil {
+			p.canCloseNotifs = strings.Contains(string(out), "--print-id")
+		}
 	}
 
 	baseDir := cfg.IconCacheDir

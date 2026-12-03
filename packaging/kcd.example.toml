@@ -173,7 +173,7 @@ digitizer = true
 # Popup events still flow to IPC watchers when delivery is disabled.
 [popups]
 # enabled = true
-# backend = "auto"                 # auto | notify-send | dbus | none
+# backend = "auto"                 # auto | notify-send | dbus | osascript | none
 # app_name = "KDE Connect"
 # battery = true
 # ping = true
@@ -190,7 +190,7 @@ digitizer = true
 # clipboard_get = ["wl-paste", "--no-newline"]
 # clipboard_set = ["wl-copy"]
 # volume = "auto"                 # auto | pactl | wpctl | none
-# notify = "auto"                 # auto | notify-send | dbus | none
+# notify = "auto"                 # auto | notify-send | dbus | osascript | none
 # sound_command = ["pw-play", "{file}"]
 # sound_file = "/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga"
 

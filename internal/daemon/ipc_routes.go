@@ -270,7 +270,7 @@ func configAPISchema() []map[string]any {
 		{"key": "clipboard.receive", "type": "bool", "live": false},
 		{"key": "clipboard.send", "type": "bool", "live": false},
 		{"key": "popups.enabled", "type": "bool", "live": false},
-		{"key": "popups.backend", "type": "string", "enum": []string{"auto", "notify-send", "dbus", "none"}, "live": false},
+		{"key": "popups.backend", "type": "string", "enum": []string{"auto", "notify-send", "dbus", "osascript", "none"}, "live": false},
 		{"key": "ipc.readonly_socket", "type": "string", "live": false},
 	}
 }

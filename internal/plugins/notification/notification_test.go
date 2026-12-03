@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +32,8 @@ func newPlugin(t *testing.T) *NotificationPlugin {
 	cfg.Defaults()
 	// tlsConfig is nil — icon fetching is skipped in unit tests.
 	p := NewNotificationPlugin(cfg, bus, nil, logger)
+	p.goos = "linux"
+	p.backend = "notify-send"
 	t.Cleanup(p.Close)
 	// Never touch the real notification daemon from tests.
 	p.newExec = func(_ context.Context, name string, args ...string) *exec.Cmd {
@@ -294,6 +297,8 @@ func newFakePlugin(t *testing.T, replace bool) (*NotificationPlugin, *fakeNotifi
 	cfg.Defaults()
 	cfg.ReplaceNotifications = replace
 	p := NewNotificationPlugin(cfg, bus, nil, logger)
+	p.goos = "linux"
+	p.backend = "notify-send"
 	t.Cleanup(p.Close)
 	p.canCloseNotifs = true
 	f := &fakeNotifier{}
@@ -301,6 +306,35 @@ func newFakePlugin(t *testing.T, replace bool) (*NotificationPlugin, *fakeNotifi
 		return f.command(name, args...)
 	}
 	return p, f
+}
+
+func TestDarwinNotificationUsesOsascriptArguments(t *testing.T) {
+	p, f := newFakePlugin(t, true)
+	p.goos = "darwin"
+	p.backend = "osascript"
+	p.canCloseNotifs = false
+	p.sendDesktopNotification("dev1", "Phone", "id", "-title \"quoted\"", "body\n🙂", "icon.png")
+	call := f.lastCall()
+	if len(call) < 2 || call[0] != "osascript" {
+		t.Fatalf("command = %v, want osascript", call)
+	}
+	if got, want := call[len(call)-2:], []string{"-title \"quoted\"", "body\n🙂"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("notification arguments = %#v, want %#v", got, want)
+	}
+	if p.canCloseNotifs {
+		t.Fatal("Darwin notifications must not enable close/replace IDs")
+	}
+}
+
+func TestNotificationBackendByOS(t *testing.T) {
+	for _, tt := range []struct{ goos, want string }{
+		{goos: "darwin", want: "osascript"},
+		{goos: "linux", want: "notify-send"},
+	} {
+		if got := notificationBackend(tt.goos); got != tt.want {
+			t.Errorf("notificationBackend(%q) = %q, want %q", tt.goos, got, tt.want)
+		}
+	}
 }
 
 func TestNotificationPlugin_ReplaceByID(t *testing.T) {
