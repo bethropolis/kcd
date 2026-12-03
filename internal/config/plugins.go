@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/protocol"
@@ -357,7 +358,7 @@ func (c *ShareConfig) Defaults() {
 	c.PortMin = protocol.DefaultSidechannelPortMin
 	c.PortMax = protocol.DefaultSidechannelPortMax
 	c.AcceptTimeoutSecs = 120
-	c.OpenCommand = "xdg-open"
+	c.OpenCommand = defaultOpener()
 	c.Accept = "always"
 	c.TextAction = "clipboard"
 	c.URLAction = "open"
@@ -369,7 +370,16 @@ func (c *SFTPConfig) Defaults() {
 	c.KeepaliveIntervalSecs = 15
 	c.KeepaliveCount = 3
 	c.AutoOpen = true
-	c.OpenCommand = "xdg-open"
+	c.OpenCommand = defaultOpener()
+}
+
+func defaultOpener() string { return defaultOpenerFor(runtime.GOOS) }
+
+func defaultOpenerFor(goos string) string {
+	if goos == "darwin" {
+		return "open"
+	}
+	return "xdg-open"
 }
 
 func (c *PingConfig) Defaults() {

@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -216,13 +217,24 @@ func (p *SftpPlugin) autoOpen(browsePath string) {
 	}
 	cmd := p.cfg.OpenCommand
 	if cmd == "" {
-		cmd = "xdg-open"
+		cmd = defaultOpenCommand()
 	}
 	go func() {
 		if err := exec.CommandContext(context.Background(), cmd, browsePath).Start(); err != nil {
 			p.logger.Debug("auto-open failed", log.String("command", cmd), log.Error(err))
 		}
 	}()
+}
+
+func defaultOpenCommand() string {
+	return defaultOpenCommandFor(runtime.GOOS)
+}
+
+func defaultOpenCommandFor(goos string) string {
+	if goos == "darwin" {
+		return "open"
+	}
+	return "xdg-open"
 }
 
 func (p *SftpPlugin) mountIsReadOnly(deviceID string) bool {

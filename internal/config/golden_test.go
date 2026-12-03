@@ -31,6 +31,8 @@ func TestGoldenConfigs(t *testing.T) {
 			if cfg.DeviceName != "legacy-workstation" {
 				cfg.DeviceName = "5f0df2c93f64"
 			}
+			cfg.Share.OpenCommand = "xdg-open"
+			cfg.SFTP.OpenCommand = "xdg-open"
 			actual, err := json.MarshalIndent(cfg, "", "  ")
 			if err != nil {
 				t.Fatal(err)
