@@ -51,6 +51,19 @@ its `-m test` mode accepted the mapped commands without performing input. Live
 pointer/keyboard input is not verified because Accessibility permission is not
 enabled. The backend does not currently support middle-click or scrolling.
 
+Presenter support uses Finder desktop bounds from `osascript` and sends absolute
+positions to `cliclick`. The bounds query on this Mac returned `0, 0, 3390,
+1080`; `system_profiler` reports a Retina built-in display plus an external
+display. Finder bounds are passed through without a Retina multiplier, and the
+fake-runner tests cover parsing, negative display origins, cursor arguments,
+clamping, malformed input, and update coalescing. Real cursor movement was not
+performed, so coordinate alignment across Retina and multiple displays remains
+unverified. `CGO_ENABLED=0 go test -p 1 -count=1 ./...`, `go vet ./...`,
+`golangci-lint run`, and static Darwin arm64/amd64 plus Linux amd64 builds
+passed after this change. The integration suite was attempted separately but
+could not complete: a running kcd daemon already owns port 1716, and pairing
+tests failed with `device not found`. The active daemon was left running.
+
 ## Device verification
 
 Pending: pairing, reconnect, ping, file sharing, clipboard, notifications,

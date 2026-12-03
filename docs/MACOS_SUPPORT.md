@@ -60,7 +60,7 @@ If a Linux file loses its suffix-free name, rename its tests to match.
   SSHFS package, which are not installed here, so a real mount/browse/unmount
   test is still pending.
 - [x] **Mouse and keyboard code** (`internal/plugins/mousepad`): a `cliclick` backend handles movement, left/right clicks, dragging, typing, modifiers, and supported special keys. Middle-click and scrolling need another solution. Needs `cliclick` and Accessibility permission; live testing is pending.
-- [ ] **Presenter** (`internal/plugins/presenter`): new screen-size lookup; move the cursor with `cliclick`.
+- [x] **Presenter code** (`internal/plugins/presenter`): screen bounds come from Finder via `osascript`; absolute movement uses `cliclick`. Fake-runner tests cover parsing, multi-display origins, and argv, and the worker coalesces updates. Real pointer movement and Retina alignment still need testing with Accessibility permission enabled.
 - [ ] **Lock** (`internal/plugins/lockdevice`): replace `loginctl`. Test `pmset displaysleepnow` (locks only if a password is required immediately). Report unlock and lock state as unsupported.
 
 ## Not supported yet

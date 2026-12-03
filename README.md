@@ -50,8 +50,10 @@ system volume, battery status, and ringing the Mac. SFTP has macOS platform code
 and requires a compatible SSHFS package plus macFUSE; live mounting has not yet
 been verified. Remote mouse and keyboard input has a partial `cliclick` backend
 that requires Accessibility permission; middle-click, scrolling, and live
-testing remain open. Local MPRIS media control, digitizer input, and locking
-are not supported on macOS. macOS notifications cannot be closed or replaced.
+testing remain open. Presenter pointer control has macOS code, but needs live
+permission and Retina-coordinate verification. Local MPRIS media control,
+digitizer input, and locking are not supported on macOS. macOS notifications
+cannot be closed or replaced.
 
 > [!NOTE]
 > Broadcast is off by default. It only runs during `kcd pair` (listen mode) and stops immediately after. The UDP/mDNS **listener** stays always-on, so paired devices reconnect automatically via remembered IPs at 0.0% idle CPU.

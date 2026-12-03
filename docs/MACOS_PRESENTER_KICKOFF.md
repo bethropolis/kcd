@@ -1,68 +1,63 @@
-# Kickoff Prompt: macOS Presenter Support
+# Kickoff Prompt: macOS Lock Support
 
-Paste the prompt below into the next coding session.
+Paste this prompt into the next coding session.
 
 ---
 
-Continue macOS support work in the `kcd` repository. Implement **Presenter
-support on macOS only** as the next feature. Do not start the Lock feature or
-other macOS features in this task. When Presenter is complete, report what
-works and ask before starting the next feature.
+Continue macOS support in the `kcd` repository. **Implement the Lock feature
+for macOS only.** Presenter support is implemented in the current branch; do
+not redo it. Do not start another feature after Lock without asking the user.
 
 ## Start here
 
-1. Read `AGENTS.md` and follow its absolute rules and testing requirements.
-2. Read `docs/MACOS_SUPPORT.md`, `docs/MACOS_IMPLEMENTATION_REPORT.md`, and
-   `docs/MACOS_IMPLEMENTATION_PLAN.md` for project status and design notes.
-3. Inspect `internal/plugins/presenter/presenter.go` and
-   `internal/plugins/presenter/presenter_test.go`. The current code detects
-   display dimensions using Linux `xdpyinfo`/`wlr-randr` and moves the pointer
-   using `ydotool`/`xdotool`.
-4. Inspect `internal/plugins/mousepad/cliclick.go` for the completed macOS
-   input backend and `internal/sysexec` for injectable command execution.
+1. Read `AGENTS.md` and follow its protocol, security, test, and documentation
+   requirements.
+2. Read `docs/MACOS_SUPPORT.md`,
+   `docs/MACOS_IMPLEMENTATION_REPORT.md`, and this kickoff file.
+3. Inspect `internal/plugins/lockdevice/lockdevice.go` and its tests. The Linux
+   implementation uses `loginctl` to lock/unlock and query the session state.
+4. Inspect `internal/daemon/plugins.go` to confirm the plugin remains
+   registered on macOS, plus `internal/config/LockDeviceConfig` for the existing
+   remote-unlock setting.
 
 ## Implement
 
-- Add a macOS screen-size backend. The current plan suggests querying Finder's
-  desktop bounds with `osascript`; verify the output and units on this host
-  before relying on it. Account for Retina scaling so the pointer coordinates
-  match the coordinate system expected by `cliclick`.
-- On macOS, move the pointer with `cliclick m:x,y`. Keep the Linux
-  `xdpyinfo`/`wlr-randr` and `ydotool`/`xdotool` behavior unchanged.
-- Make screen lookup and cursor movement injectable so tests use a fake runner
-  and never control the real pointer. Avoid shell interpolation; pass values as
-  argv and bound subprocess timeouts.
-- Presenter input can arrive rapidly. Coalesce updates/rate-limit launches so
-  the implementation does not start a subprocess for every gyroscope packet.
-- Preserve the plugin contract: `Handle()` returns promptly, and worker
-  goroutines must not use its canceled context. Validate peer-controlled
-  numeric fields and retain the current normalized-position clamping.
-- Keep `CGO_ENABLED=0`; do not add a cgo screen API or a new dependency.
-
-## Environment and limits
-
-- `cliclick` 5.1 is installed via Homebrew.
-- macOS Accessibility permission is **not enabled**. Do not change privacy
-  settings or grant that permission. Tests must use a fake runner; real pointer
-  testing can only happen after the user handles the permission setting.
-- The current `cliclick` mousepad backend is partial: middle-click and scroll
-  are unsupported. Presenter only needs absolute pointer movement.
-- `codegrab-output.md` and `docs/MACOS_IMPLEMENTATION_PLAN.md` were pre-existing
-  untracked user files. Preserve them and stage only files belonging to this
-  task.
+- On Darwin, map a request to lock the Mac to `pmset displaysleepnow`.
+- On Darwin, remote unlock is unsupported: run no command and log a clear
+  warning. Preserve Linux unlock behavior and existing config compatibility.
+- macOS cannot reliably report this session's lock state through the current
+  backend. Respond with `isLocked: false` as the documented unknown/unlocked
+  fallback, and do not invoke `loginctl` on Darwin.
+- Keep command execution injectable through `internal/sysexec`. Use the
+  plugin-owned context and bounded timeouts; never use the context passed to
+  `Handle()` inside a goroutine.
+- Do not run `pmset displaysleepnow` during development or verification: it
+  changes the active display/session state. Use a fake runner to assert argv.
+- Keep `CGO_ENABLED=0`; add no new dependency.
 
 ## Verify and document
 
-- Add deterministic presenter unit tests for screen-size parsing, Retina or
-  scaling behavior, cursor arguments, bounds, malformed input, and coalescing.
+- Add fake-runner tests proving Darwin lock invokes `pmset displaysleepnow`,
+  Darwin unlock invokes no command, and Darwin state queries invoke no Linux
+  command. Preserve tests for Linux behavior.
 - Run formatting, relevant tests, `go vet`, lint, and Darwin/Linux static
-  builds. Report exact results; do not claim live device testing.
+  builds. State explicitly that live lock behavior was not exercised.
 - Update `docs/MACOS_SUPPORT.md`, `docs/MACOS_IMPLEMENTATION_REPORT.md`, and
-  `docs/MACOS_TESTING.md` with what is implemented, what passed, and what still
-  needs real macOS permission/device testing.
-- Commit only the Presenter work, then stop and ask approval before proceeding
-  to Lock support.
+  `docs/MACOS_TESTING.md` with the implementation and its limits. Mark the
+  Presenter code complete but retain its live pointer/Retina test gap.
+- Commit only Lock support and its documentation. Then stop and ask before
+  starting another feature.
 
-Recent relevant commits: `f72fdfc` (macOS SFTP platform code), `8040baf`
-(implementation report refresh), and `4266d9c` (partial `cliclick` mousepad
-backend).
+## Current environment notes
+
+- macOS arm64 host; Go 1.26.11 is available via
+  `/opt/homebrew/opt/go@1.26/bin/go`.
+- `cliclick` 5.1 is installed, but macOS Accessibility permission is not
+  enabled. Do not change privacy settings or perform real pointer actions.
+- SFTP code also awaits live macFUSE/SSHFS validation; those tools are not
+  installed.
+- Preserve the pre-existing untracked `codegrab-output.md` and
+  `docs/MACOS_IMPLEMENTATION_PLAN.md`. Stage only files belonging to this task.
+
+The Presenter implementation and its automated checks are already in the
+current branch; use the latest commit history for its exact commit ID.
