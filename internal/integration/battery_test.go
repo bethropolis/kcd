@@ -5,7 +5,6 @@ package integration
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"os"
 	"testing"
 	"time"
@@ -22,8 +21,11 @@ func TestBatteryUpdateFlowIntegration(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_CACHE_HOME", dir)
 
 	cfg := config.Defaults()
+	cfg.TCPPort = daemonstart.FreeTCPPort(t)
 	cfg.SocketPath = dir + "/kcd.sock"
 	cfg.CertFile = dir + "/cert.pem"
 	cfg.KeyFile = dir + "/key.pem"
@@ -72,7 +74,7 @@ func TestBatteryUpdateFlowIntegration(t *testing.T) {
 	peerTlsCfg := cert.TLSConfig(peerCertPair)
 
 	peer := testutil.NewMockPeer(t, peerTlsCfg)
-	conn := peer.Dial(net.JoinHostPort("127.0.0.1", "1716"))
+	conn := peer.Dial(daemonstart.TCPAddr(cfg))
 	defer conn.Close()
 
 	// Read the daemon's identity reply
