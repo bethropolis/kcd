@@ -234,17 +234,33 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 		return plugins.Enqueue(ctx, sender, pkt)
 	}
 
-	plugins.OpenDevice(peerBody.DeviceID)
-	onConnect := func(sender *device.Device) { notifyPluginsConnected(plugins, sender) }
+	onConnect := func(sender *device.Device) {
+		// Open the dispatch gate only after Connect has installed this
+		// session, and tie it to that session's generation. Opening it
+		// earlier leaves a window where the old session's asynchronous
+		// OnDisconnect closes the gate again, dropping every packet for the
+		// new session.
+		plugins.OpenDevice(sender.ID(), sender.SessionGeneration())
+		notifyPluginsConnected(plugins, sender)
+	}
 
-	onDisconnect := func(sender *device.Device) {
+	onDisconnect := func(sender *device.Device, generation uint64) {
 		// OnDisconnect runs asynchronously so slow plugin cleanup cannot
-		// delay reconnect. If a replacement session already won the race,
-		// tearing down its worker gate here would strand fresh packets.
-		if sender.IsConnected() {
+		// delay reconnect. Skip cleanup if a replacement session already
+		// won the race; the generation check makes a late callback unable
+		// to close the new session's gate.
+		if sender.IsConnected() || sender.SessionGeneration() != generation {
 			return
 		}
-		plugins.CloseDevice(sender.ID())
+		if !plugins.CloseDevice(sender.ID(), generation) {
+			return
+		}
+		// CloseDevice and the plugin callbacks are separate steps; re-check
+		// so a session that won in between does not receive OnDisconnect
+		// after its OnConnect.
+		if sender.IsConnected() || sender.SessionGeneration() != generation {
+			return
+		}
 		notifyPluginsDisconnected(plugins, sender)
 		if sender.State() != device.StatePaired {
 			return
@@ -257,10 +273,12 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 				log.String("device_id", sender.ID()))
 			return
 		}
-		if sender.TransportKind() == transport.KindBluetooth && sender.BluetoothAddress() != "" {
+		if sender.TransportKind() == transport.KindBluetooth && sender.BluetoothAddress() != "" && env.bluetooth != nil {
 			go env.ReconnectBluetoothWithBackoff(ctx, sender)
 			return
 		}
+		// Bluetooth is disabled or unavailable: fall back to the last LAN
+		// address instead of leaving a paired device permanently offline.
 		lastIP := sender.LastIP()
 		if lastIP == nil {
 			sender.ReconnectDone()

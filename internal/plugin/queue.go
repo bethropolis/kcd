@@ -75,7 +75,11 @@ func (r *Registry) Enqueue(ctx context.Context, dev device.Peer, pkt *protocol.P
 		return true
 	}
 
+	item := queuedPacket{ctx: ctx, dev: dev, pkt: pkt}
 	key := dispatchKey{deviceID: dev.ID(), plugin: p.Name()}
+	// Keep dispatchMu through the non-blocking send: CloseDevice takes the
+	// same lock to stop and drain a worker. Releasing it first lets a packet
+	// land in a channel nobody will read, leaking a pooled packet.
 	r.dispatchMu.Lock()
 	if r.closed[dev.ID()] {
 		r.dispatchMu.Unlock()
@@ -88,19 +92,20 @@ func (r *Registry) Enqueue(ctx context.Context, dev device.Peer, pkt *protocol.P
 		r.workers[key] = w
 		go r.runDispatchWorker(p, w)
 	}
-	r.dispatchMu.Unlock()
-
-	item := queuedPacket{ctx: ctx, dev: dev, pkt: pkt}
 	select {
 	case w.ch <- item:
+		r.dispatchMu.Unlock()
 		return false
 	case <-w.stop:
+		r.dispatchMu.Unlock()
 		protocol.ReleasePacket(pkt)
 		return false
 	case <-ctx.Done():
+		r.dispatchMu.Unlock()
 		protocol.ReleasePacket(pkt)
 		return false
 	default:
+		r.dispatchMu.Unlock()
 		r.logger.Warn("plugin dispatch queue full, dropping packet",
 			log.String("plugin", p.Name()),
 			log.String("device_id", dev.ID()),
@@ -110,17 +115,24 @@ func (r *Registry) Enqueue(ctx context.Context, dev device.Peer, pkt *protocol.P
 	}
 }
 
-// OpenDevice clears the disconnect gate when a device reconnects.
-func (r *Registry) OpenDevice(deviceID string) {
+// OpenDevice clears the disconnect gate and records the session generation
+// that now owns it.
+func (r *Registry) OpenDevice(deviceID string, generation uint64) {
 	r.dispatchMu.Lock()
 	delete(r.closed, deviceID)
+	r.generations[deviceID] = generation
 	r.dispatchMu.Unlock()
 }
 
 // CloseDevice stops workers for a disconnected device and releases anything
-// still queued. Running handlers finish under their own timeout.
-func (r *Registry) CloseDevice(deviceID string) {
+// still queued. It returns false without touching the gate when generation is
+// stale, so a late OnDisconnect cannot tear down a newer session.
+func (r *Registry) CloseDevice(deviceID string, generation uint64) bool {
 	r.dispatchMu.Lock()
+	if current, ok := r.generations[deviceID]; ok && current != generation {
+		r.dispatchMu.Unlock()
+		return false
+	}
 	r.closed[deviceID] = true
 	for key, w := range r.workers {
 		if key.deviceID != deviceID {
@@ -130,6 +142,7 @@ func (r *Registry) CloseDevice(deviceID string) {
 		w.close()
 	}
 	r.dispatchMu.Unlock()
+	return true
 }
 
 func (r *Registry) runDispatchWorker(p Plugin, w *dispatchWorker) {

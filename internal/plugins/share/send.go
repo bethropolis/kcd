@@ -122,7 +122,7 @@ func (p *SharePlugin) SendFile(ctx context.Context, dev device.Peer, filePath st
 
 	fields := []log.Field{
 		log.String("device_id", dev.ID()),
-		log.String("path", filePath),
+		log.String("file", filepath.Base(filePath)),
 		log.Int64("size", pkt.PayloadSize),
 	}
 	if pkt.PayloadTransferInfo.Port > 0 {

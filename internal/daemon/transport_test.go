@@ -392,3 +392,40 @@ func TestInboundTargetDeviceIDMismatchDropped(t *testing.T) {
 		t.Fatalf("expected connection to be closed, read %d bytes: %q", n, string(buf[:n]))
 	}
 }
+
+func TestSyncReconnectBroadcastFallsBackWhenBluetoothUnavailable(t *testing.T) {
+	logger := log.Nop()
+	ctx := context.Background()
+	identity, err := newTestIdentity()
+	if err != nil {
+		t.Fatalf("identity: %v", err)
+	}
+	bc := discovery.NewBroadcasterController(identity, protocol.DefaultDiscoveryPort, time.Hour, logger, nil)
+	defer func() {
+		bc.StopOwned(discovery.OwnerReconnect)
+		bc.Stop()
+	}()
+
+	reg := device.NewRegistry(nil)
+	dev := device.NewDevice("bt-fallback", "Phone", "phone", logger)
+	dev.SetState(device.StatePaired)
+
+	left, right := net.Pipe()
+	defer right.Close()
+	dev.Connect(ctx, transport.NewBluetoothConn(left, "AA:BB:CC:DD:EE:FF", nil), nil, nil, nil)
+	dev.Disconnect()
+	if !dev.UsesBluetooth() || dev.IsConnected() {
+		t.Fatalf("test device not in offline Bluetooth state: uses=%v connected=%v", dev.UsesBluetooth(), dev.IsConnected())
+	}
+	reg.Add(dev)
+
+	syncReconnectBroadcastUntil(ctx, reg, bc, 0, true)
+	if bc.IsRunning() {
+		t.Error("Bluetooth device must not start the LAN broadcaster while Bluetooth is available")
+	}
+
+	syncReconnectBroadcastUntil(ctx, reg, bc, 0, false)
+	if !bc.IsRunning() {
+		t.Error("Bluetooth device must fall back to the LAN broadcaster when Bluetooth is unavailable")
+	}
+}

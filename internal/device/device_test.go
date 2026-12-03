@@ -302,13 +302,13 @@ func TestDevice_ReplaceOnNewAuth(t *testing.T) {
 	a, rightA := pipeConn(t)
 	d.Connect(ctx, a, nil,
 		func(*Device) { connects.Add(1) },
-		func(*Device) { disconnects.Add(1) })
+		func(*Device, uint64) { disconnects.Add(1) })
 	// Second session while one is live: replaces the dead socket
 	// immediately (matching LanDeviceLink::reset).
 	b, rightB := pipeConn(t)
 	d.Connect(ctx, b, nil,
 		func(*Device) { connects.Add(1) },
-		func(*Device) { disconnects.Add(1) })
+		func(*Device, uint64) { disconnects.Add(1) })
 
 	if !d.IsConnected() {
 		t.Fatal("device must stay connected after replace")
@@ -352,9 +352,9 @@ func TestDevice_SupersededDisconnectSilent(t *testing.T) {
 	defer cancel()
 
 	a, rightA := pipeConn(t)
-	d.Connect(ctx, a, nil, nil, func(*Device) { disconnects.Add(1) })
+	d.Connect(ctx, a, nil, nil, func(*Device, uint64) { disconnects.Add(1) })
 	b, rightB := pipeConn(t)
-	d.Connect(ctx, b, nil, nil, func(*Device) { disconnects.Add(1) })
+	d.Connect(ctx, b, nil, nil, func(*Device, uint64) { disconnects.Add(1) })
 
 	// The first session was already superseded; its peer closing is silent.
 	_ = rightA.Close()
@@ -460,4 +460,30 @@ func TestDevice_NoteSightingRoamConfirm(t *testing.T) {
 	if d.NoteSighting(other) {
 		t.Fatal("wobble must not confirm a roam")
 	}
+}
+
+// The dispatch gate is opened from Connect's onConnect callback. It must see
+// the session already installed, or an older session's asynchronous
+// OnDisconnect can close the gate after the new connection starts.
+func TestConnectRunsOnConnectAfterSessionInstalled(t *testing.T) {
+	dev := NewDevice("connect-order", "Phone", "phone", log.Nop())
+	left, right := net.Pipe()
+	defer right.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	called := make(chan struct{})
+	dev.Connect(ctx, transport.NewBluetoothConn(left, "AA:BB:CC:DD:EE:FF", nil), nil, func(d *Device) {
+		if !d.IsConnected() {
+			t.Error("onConnect ran before the session was installed")
+		}
+		close(called)
+	}, nil)
+
+	select {
+	case <-called:
+	case <-time.After(time.Second):
+		t.Fatal("onConnect did not run")
+	}
+	dev.Disconnect()
 }

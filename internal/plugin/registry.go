@@ -28,9 +28,10 @@ type Registry struct {
 	// dispatch runs inbound handlers off the device read loop. One worker
 	// per (device, plugin) preserves packet order without letting one slow
 	// plugin stall unrelated traffic.
-	dispatchMu sync.Mutex
-	workers    map[dispatchKey]*dispatchWorker
-	closed     map[string]bool
+	dispatchMu  sync.Mutex
+	workers     map[dispatchKey]*dispatchWorker
+	closed      map[string]bool
+	generations map[string]uint64
 }
 
 type policySender struct {
@@ -140,11 +141,12 @@ func (r *Registry) SetDevicePluginPolicy(policy func(string, string) bool) {
 // NewRegistry creates a new plugin registry.
 func NewRegistry(logger log.Logger) *Registry {
 	return &Registry{
-		plugins: make(map[string]Plugin),
-		byName:  make(map[string]Plugin),
-		workers: make(map[dispatchKey]*dispatchWorker),
-		closed:  make(map[string]bool),
-		logger:  logger.With(log.String("component", "plugin_registry")),
+		plugins:     make(map[string]Plugin),
+		byName:      make(map[string]Plugin),
+		workers:     make(map[dispatchKey]*dispatchWorker),
+		closed:      make(map[string]bool),
+		generations: make(map[string]uint64),
+		logger:      logger.With(log.String("component", "plugin_registry")),
 	}
 }
 

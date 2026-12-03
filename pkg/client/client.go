@@ -27,8 +27,8 @@ type Client struct {
 	// Zero defaults to 60s.
 	SftpTimeout time.Duration
 	// BluetoothConnectTimeout covers a manual Bluetooth connect. It must
-	// exceed the daemon's bluetooth.connect_timeout (default 15s); zero
-	// defaults to 20s.
+	// exceed BlueZ connect (default 15s) plus the identity handshake
+	// (default 10s); zero defaults to 30s.
 	BluetoothConnectTimeout time.Duration
 }
 

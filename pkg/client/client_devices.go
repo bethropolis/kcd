@@ -19,7 +19,7 @@ func (c *Client) Connect(ip string) error {
 func (c *Client) ConnectBluetooth(address string) error {
 	connectClient := *c
 	if connectClient.BluetoothConnectTimeout <= 0 {
-		connectClient.BluetoothConnectTimeout = 20 * time.Second
+		connectClient.BluetoothConnectTimeout = 30 * time.Second
 	}
 	_, err := connectClient.callWithTimeout(
 		ipc.CmdConnect,
