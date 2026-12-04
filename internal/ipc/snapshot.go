@@ -140,7 +140,11 @@ func SummarizeDevice(dev *device.Device, plugins *plugin.Registry) DeviceSummary
 				}
 			}
 		}
-		if ms, ok := pl.(plugin.MountSupplier); ok {
+		if ms, ok := pl.(plugin.MountSupplier); ok && dev.IsConnected() {
+			// A mount outlives the socket only long enough for disconnect
+			// cleanup. Reporting it to a client while the device is offline
+			// would keep the bar's Unmount action alive for a session that no
+			// longer exists.
 			if mp := ms.MountedPath(dev.ID()); mp != "" {
 				sum.Sftp = &SftpMountState{Mounted: true, MountPoint: mp}
 			}

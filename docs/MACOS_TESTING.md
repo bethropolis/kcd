@@ -86,9 +86,10 @@ remain to be verified on a paired phone:
    status reports not mounted, and KCDBar changes from **Unmount** to **Mount**.
 3. Reconnect without mounting; the bar must still show **Mount**. Click Mount
    and confirm fresh credentials are requested, the volume appears, and the bar
-   changes to **Unmount** only after the mount succeeds. A code fix now clears
-   local SFTP state on disconnect and trusts the reconnect snapshot; confirm it
-   on the real app. See
+   changes to **Unmount** only after the mount succeeds. If a stale **Unmount**
+   is shown, clicking it must return promptly with a clear message and must not
+   freeze the panel. Disconnect cleanup now runs off the disconnect event path
+   and the IPC reply is bounded; confirm it on the real app. See
    [issue 006](features/issues/006-sftp-bar-stale-mounted-action-after-reconnect.md).
 4. Manually unmount and remount twice; confirm the volume disappears/reappears
    and action state follows each completed operation.
@@ -256,3 +257,14 @@ required):
    non-notification panel areas.
 
 See `docs/review/kcdbar-notification-center-redesign/IMPLEMENTATION.md`.
+
+## KCDBar connection icon (issue 007)
+
+On the rebuilt app, start with the phone disconnected/offline and confirm the
+menu-bar glyph, then connect the paired phone. The icon must change to the
+connected phone presentation (and battery text when enabled) without opening the
+panel first. Disconnect and reconnect again; repeat with a pending incoming or
+outgoing pair request present to confirm it no longer masks a connected paired
+device. Pair-wise status and the in-panel request controls must both remain
+accurate. See
+[issue 007](features/issues/007-kcdbar-connection-icon-stays-in-discovery-state.md).

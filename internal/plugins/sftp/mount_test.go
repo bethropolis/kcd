@@ -2,7 +2,9 @@ package sftp
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -11,8 +13,10 @@ import (
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
+	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/protocol"
 )
 
 func newTestPlugin(t *testing.T, mountDir string) *SftpPlugin {
@@ -71,7 +75,12 @@ func TestMountWithBody_IsIdempotent(t *testing.T) {
 }
 
 func TestUnmount_NotMountedIsDistinguishable(t *testing.T) {
+	bus := events.NewBus(log.NewTest(t))
+	sub := bus.Subscribe(0, events.TypeSftpUnmounted)
+	defer sub.Close()
+
 	p := newTestPlugin(t, t.TempDir())
+	p.bus = bus
 
 	err := p.Unmount("never-mounted")
 	if err == nil {
@@ -79,6 +88,77 @@ func TestUnmount_NotMountedIsDistinguishable(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "not mounted") {
 		t.Errorf("error should say 'not mounted' so clients can react to it, got: %v", err)
+	}
+	select {
+	case ev := <-sub.C:
+		if ev.Type != events.TypeSftpUnmounted {
+			t.Errorf("got event %s, want %s", ev.Type, events.TypeSftpUnmounted)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("an idempotent unmount must publish sftp.unmounted to clear stale clients")
+	}
+}
+
+// A caller must stop waiting when a release is wedged, but the shared call
+// stays registered so another caller cannot start a second umount.
+func TestUnmountContextTimesOutWhileReleaseIsInFlight(t *testing.T) {
+	p := newTestPlugin(t, t.TempDir())
+	call := &unmountCall{done: make(chan struct{})}
+	p.unmounts["dev1"] = call
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	err := p.UnmountContext(ctx, "dev1")
+	if err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("expected a release-in-progress timeout, got %v", err)
+	}
+	if p.unmounts["dev1"] != call {
+		t.Fatal("timed-out caller discarded the shared release")
+	}
+
+	close(call.done)
+	if err := p.UnmountContext(context.Background(), "dev1"); err != nil {
+		t.Fatalf("completed release should return its result, got %v", err)
+	}
+}
+
+func TestWaitForUnmountHonorsContext(t *testing.T) {
+	p := newTestPlugin(t, t.TempDir())
+	call := &unmountCall{done: make(chan struct{})}
+	p.unmounts["dev1"] = call
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	err := p.waitForUnmount(ctx, "dev1")
+	if err == nil || !strings.Contains(err.Error(), "still in progress") {
+		t.Fatalf("expected a previous-release error, got %v", err)
+	}
+
+	close(call.done)
+	if err := p.waitForUnmount(context.Background(), "dev1"); err != nil {
+		t.Fatalf("release completion should unblock a mount, got %v", err)
+	}
+}
+
+type sftpTestPeer struct{ id string }
+
+func (s sftpTestPeer) ID() string                    { return s.id }
+func (s sftpTestPeer) Name() string                  { return "Phone" }
+func (s sftpTestPeer) State() device.PairingState    { return device.StatePaired }
+func (s sftpTestPeer) Send(_ *protocol.Packet) error { return nil }
+func (s sftpTestPeer) IsConnected() bool             { return true }
+func (s sftpTestPeer) RemoteIP() net.IP              { return net.IPv4(127, 0, 0, 1) }
+func (s sftpTestPeer) PeerCert() *x509.Certificate   { return nil }
+func (s sftpTestPeer) HasCapability(string) bool     { return true }
+
+func TestOnDisconnectEvictsCredentialsImmediately(t *testing.T) {
+	p := newTestPlugin(t, t.TempDir())
+	p.lastBody["dev1"] = SftpBody{Password: "secret"}
+
+	p.OnDisconnect(sftpTestPeer{id: "dev1"})
+
+	if _, ok := p.lastBody["dev1"]; ok {
+		t.Fatal("disconnect must evict cached credentials synchronously")
 	}
 }
 

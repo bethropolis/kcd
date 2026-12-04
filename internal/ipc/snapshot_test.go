@@ -27,6 +27,48 @@ func (pairingInfoStub) OnConnect(device.Peer)                                   
 func (pairingInfoStub) OnDisconnect(device.Peer)                                    {}
 func (p pairingInfoStub) PairingVerificationKey(string) string                      { return p.key }
 
+type mountStub struct{ path string }
+
+func (m mountStub) Name() string                                                { return "mount-test" }
+func (m mountStub) IncomingTypes() []string                                     { return nil }
+func (m mountStub) OutgoingTypes() []string                                     { return nil }
+func (m mountStub) Timeout() time.Duration                                      { return 0 }
+func (m mountStub) Handle(context.Context, device.Peer, *protocol.Packet) error { return nil }
+func (m mountStub) OnConnect(device.Peer)                                       {}
+func (m mountStub) OnDisconnect(device.Peer)                                    {}
+func (m mountStub) MountedPath(string) string                                   { return m.path }
+
+func TestBuildSnapshotOmitsSftpForDisconnectedDevice(t *testing.T) {
+	logger := log.NewTest(t)
+	devices := device.NewRegistry(nil)
+	dev := device.NewDevice("dev-sftp", "Phone", "phone", logger)
+	dev.SetState(device.StatePaired)
+	devices.Add(dev)
+
+	plugins := plugin.NewRegistry(logger)
+	plugins.Register(mountStub{path: "/Volumes/phone-kcd-0123456789abcdef.localhost"})
+
+	snapshot := ipc.BuildSnapshot(devices, plugins)
+	if len(snapshot.Devices) != 1 || snapshot.Devices[0].Sftp != nil {
+		t.Fatalf("disconnected device must not report a live SFTP mount: %+v", snapshot.Devices)
+	}
+
+	local, remote := net.Pipe()
+	defer remote.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dev.Connect(ctx, transport.NewConn(tls.Client(local, &tls.Config{InsecureSkipVerify: true})), nil, nil, nil)
+	defer dev.Disconnect()
+
+	snapshot = ipc.BuildSnapshot(devices, plugins)
+	if len(snapshot.Devices) != 1 || snapshot.Devices[0].Sftp == nil {
+		t.Fatalf("connected device must report its mount: %+v", snapshot.Devices)
+	}
+	if got := snapshot.Devices[0].Sftp.MountPoint; got != "/Volumes/phone-kcd-0123456789abcdef.localhost" {
+		t.Fatalf("mount point = %q", got)
+	}
+}
+
 func TestBuildSnapshotIncludesConnectedSince(t *testing.T) {
 	local, remote := net.Pipe()
 	defer remote.Close()

@@ -279,15 +279,19 @@ public enum DeviceStoreReducer {
             let order = $0.name.localizedCaseInsensitiveCompare($1.name)
             return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
         }
+        // A phone can re-send a pair request while reconnecting, and a pending
+        // request from another device must not hide the fact that a paired
+        // phone is already connected. Surface discovery only when no paired
+        // device is live; the panel still shows the pending request.
+        if let paired = firstConnectedDevice(in: Array(state.devices.values)) {
+            let batteryText = paired.battery.map { String(format: "%3d%%", $0.charge) }
+            let isPlaying = topMedia(in: Array(state.devices.values))?.media.isPlaying == true
+            return KCDMenuBarPresentation(symbolName: "iphone", batteryText: batteryText, isPlaying: isPlaying)
+        }
         if devices.contains(where: { $0.state == "PAIR_REQUESTED" || $0.state == "PAIR_REQUESTED_BY_PEER" }) {
             return KCDMenuBarPresentation(symbolName: "iphone.radiowaves.left.and.right")
         }
-        guard let paired = firstConnectedDevice(in: Array(state.devices.values)) else {
-            return KCDMenuBarPresentation(symbolName: "iphone.slash")
-        }
-        let batteryText = paired.battery.map { String(format: "%3d%%", $0.charge) }
-        let isPlaying = topMedia(in: Array(state.devices.values))?.media.isPlaying == true
-        return KCDMenuBarPresentation(symbolName: "iphone", batteryText: batteryText, isPlaying: isPlaying)
+        return KCDMenuBarPresentation(symbolName: "iphone.slash")
     }
 
     public static func pairingStarted(_ state: DeviceStoreState, deviceID: String, verificationKey: String?) -> DeviceStoreState {
@@ -395,6 +399,11 @@ public final class DeviceStore {
     public private(set) var mediaWatchActive = false
     var onShareEvent: ((KCDIPCEvent) -> Void)?
     var onNotificationEvent: ((KCDIPCEvent) -> Void)?
+    /// Called on the main actor after every state commit. Views that derive
+    /// from the store (the menu-bar status item) install this instead of
+    /// relying on a one-shot Observation tracking pass, which can miss or
+    /// re-arm late during reconnect bursts.
+    public var onStateChange: (() -> Void)?
 
     public init() {}
 
@@ -403,7 +412,7 @@ public final class DeviceStore {
     }
 
     public func apply(_ item: KCDWatchItem) {
-        state = DeviceStoreReducer.reduce(state, item: item)
+        setState(DeviceStoreReducer.reduce(state, item: item))
         if case .event(let event) = item,
            event.knownType == .shareProgress || event.knownType == .shareComplete {
             onShareEvent?(event)
@@ -415,11 +424,11 @@ public final class DeviceStore {
     }
 
     public func transferStarted(_ transfer: KCDFileTransfer) {
-        state = DeviceStoreReducer.transferStarted(state, transfer: transfer)
+        setState(DeviceStoreReducer.transferStarted(state, transfer: transfer))
     }
 
     public func transferFailed(id: String, error: String) {
-        state = DeviceStoreReducer.transferFailed(state, transferID: id, error: error)
+        setState(DeviceStoreReducer.transferFailed(state, transferID: id, error: error))
     }
 
     public func setShareEventHandler(_ handler: @escaping (KCDIPCEvent) -> Void) {
@@ -431,15 +440,15 @@ public final class DeviceStore {
     }
 
     public func pairingStarted(deviceID: String, verificationKey: String?) {
-        state = DeviceStoreReducer.pairingStarted(state, deviceID: deviceID, verificationKey: verificationKey)
+        setState(DeviceStoreReducer.pairingStarted(state, deviceID: deviceID, verificationKey: verificationKey))
     }
 
     public func pairingAccepted(deviceID: String) {
-        state = DeviceStoreReducer.pairingAccepted(state, deviceID: deviceID)
+        setState(DeviceStoreReducer.pairingAccepted(state, deviceID: deviceID))
     }
 
     public func pairingRefused(deviceID: String) {
-        state = DeviceStoreReducer.pairingRefused(state, deviceID: deviceID)
+        setState(DeviceStoreReducer.pairingRefused(state, deviceID: deviceID))
     }
 
     public func start(client: IPCClient, includeMediaEvents: Bool = false) {
@@ -461,9 +470,14 @@ public final class DeviceStore {
         stopMediaWatch()
     }
 
+    private func setState(_ newState: DeviceStoreState) {
+        state = newState
+        onStateChange?()
+    }
+
     public func restart(client: IPCClient, includeMediaEvents: Bool = false) {
         stop()
-        state = DeviceStoreState()
+        setState(DeviceStoreState())
         start(client: client, includeMediaEvents: includeMediaEvents)
     }
 
@@ -482,7 +496,7 @@ public final class DeviceStore {
             for await item in stream {
                 guard !Task.isCancelled else { break }
                 guard let self else { break }
-                self.state = DeviceStoreReducer.reduceMediaWatch(self.state, item: item)
+                self.setState(DeviceStoreReducer.reduceMediaWatch(self.state, item: item))
             }
         }
     }

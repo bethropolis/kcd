@@ -2,8 +2,9 @@
 
 ## Status and sequence
 
-Implement this focused feature after the current SFTP reconnect/action and
-menu-bar state issues have been retested and recorded. Read `AGENTS.md`,
+Implement this focused feature after SFTP issue 006 (reconnect/action) and
+issue 007 (menu-bar connection icon) have been investigated, fixed where needed,
+and recorded for native retest. Read `AGENTS.md`,
 `handoff.md`, and `bridge.md` first, then inspect current open reports in
 `docs/features/issues/` and the KCDBar implementation reports. The current
 in-panel pairing controls must remain available.

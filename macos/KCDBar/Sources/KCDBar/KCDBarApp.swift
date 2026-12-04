@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import Observation
 import SwiftUI
 import KCDKit
 
@@ -49,6 +48,10 @@ final class KCDBarModel: ObservableObject {
         }
         store.setShareEventHandler { event in actions.handleShareEvent(event) }
         store.setNotificationEventHandler { event in notifications.handle(event) }
+        // The status item and SwiftUI panel both derive from store state.
+        // An explicit commit callback keeps them in sync through reconnect
+        // bursts instead of depending on a single Observation re-arm.
+        store.onStateChange = { [weak self] in self?.objectWillChange.send() }
         store.start(client: client, includeMediaEvents: preferences.showPlaybackAnimation)
     }
 
@@ -155,7 +158,6 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                 self?.statusItem.isVisible = self?.model.preferences.showInMenuBar ?? true
             }
         }
-        observeDevicePresentation()
 
         panel = KCDPanelWindow(contentRect: NSRect(x: 0, y: 0, width: 326, height: 300),
                                styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
@@ -438,19 +440,6 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
         RunLoop.main.add(timer, forMode: .common)
         playbackAnimationTimer = timer
-    }
-
-    private func observeDevicePresentation() {
-        guard let model else { return }
-        withObservationTracking {
-            _ = model.deviceStore.presentation
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                self?.updateStatusButton()
-                self?.model.objectWillChange.send()
-                self?.observeDevicePresentation()
-            }
-        }
     }
 
     private func removeClickMonitors() {

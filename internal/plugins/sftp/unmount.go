@@ -15,7 +15,73 @@ import (
 	"github.com/bethropolis/kcd/internal/sysexec"
 )
 
+// unmountCall is one in-flight release shared by every caller for a device.
+type unmountCall struct {
+	done chan struct{}
+	err  error
+}
+
+// Unmount releases a device mount and waits for completion.
 func (p *SftpPlugin) Unmount(deviceID string) error {
+	return p.UnmountContext(context.Background(), deviceID)
+}
+
+// UnmountContext releases a device mount, or returns when ctx expires while a
+// wedged filesystem still holds the release. The release itself keeps running
+// so a successful umount is never abandoned mid-flight.
+func (p *SftpPlugin) UnmountContext(ctx context.Context, deviceID string) error {
+	call := p.beginUnmount(deviceID)
+	select {
+	case <-call.done:
+		return call.err
+	case <-ctx.Done():
+		return fmt.Errorf("sftp: unmount for device %s is still running: %w", deviceID, ctx.Err())
+	}
+}
+
+// beginUnmount starts one release per device, or returns the one already in
+// flight. Concurrent disconnect cleanup and a user retry must not race two
+// umount processes against the same mount.
+func (p *SftpPlugin) beginUnmount(deviceID string) *unmountCall {
+	p.mu.Lock()
+	if call := p.unmounts[deviceID]; call != nil {
+		p.mu.Unlock()
+		return call
+	}
+	call := &unmountCall{done: make(chan struct{})}
+	p.unmounts[deviceID] = call
+	p.mu.Unlock()
+
+	go func() {
+		call.err = p.unmountNow(deviceID)
+		close(call.done)
+		p.mu.Lock()
+		if p.unmounts[deviceID] == call {
+			delete(p.unmounts, deviceID)
+		}
+		p.mu.Unlock()
+	}()
+	return call
+}
+
+// waitForUnmount keeps a reconnect from mounting into a path that an earlier
+// release still owns.
+func (p *SftpPlugin) waitForUnmount(ctx context.Context, deviceID string) error {
+	p.mu.RLock()
+	call := p.unmounts[deviceID]
+	p.mu.RUnlock()
+	if call == nil {
+		return nil
+	}
+	select {
+	case <-call.done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("sftp: previous mount release for device %s is still in progress: %w", deviceID, ctx.Err())
+	}
+}
+
+func (p *SftpPlugin) unmountNow(deviceID string) error {
 	p.mu.RLock()
 	_, hadCached := p.mountPoints[deviceID]
 	p.mu.RUnlock()
@@ -39,12 +105,17 @@ func (p *SftpPlugin) Unmount(deviceID string) error {
 		}
 		// Nothing mounted, but a released mount may leave its directory: clear
 		// it and report the asked-for state, not an error.
-		if leftover := p.mountPointFor(deviceID); p.removeLeftoverDir(deviceID, leftover) {
+		leftover := p.mountPointFor(deviceID)
+		if p.removeLeftoverDir(deviceID, leftover) {
 			p.logger.Info("removed leftover SFTP mount directory",
 				log.String("device_id", deviceID),
 				log.String("mount_point", leftover),
 			)
 		}
+		// A client can still hold a mounted flag from before a reconnect. The
+		// asked-for end state is already true, so publish it even though the
+		// CLI still gets the distinguishing error below.
+		p.publishUnmounted(deviceID, leftover)
 		return fmt.Errorf("not mounted: no SFTP mount for device %s", deviceID)
 	}
 
@@ -161,7 +232,9 @@ func (p *SftpPlugin) UnmountIfMounted(deviceID string) error {
 	if p.MountedPath(deviceID) == "" && p.nativeMountCandidate(deviceID) == "" {
 		return nil
 	}
-	return p.Unmount(deviceID)
+	ctx, cancel := context.WithTimeout(context.Background(), disconnectCleanupBudget)
+	defer cancel()
+	return p.UnmountContext(ctx, deviceID)
 }
 
 // ForgetDevice drops local metadata associated with an unpaired phone. It

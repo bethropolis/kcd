@@ -223,6 +223,63 @@ struct DeviceStoreTests {
         #expect(DeviceStoreReducer.presentation(for: state).symbolName == "iphone.radiowaves.left.and.right")
     }
 
+    @Test func connectionPresentationTogglesFromDiscoveryToConnected() throws {
+        var state = DeviceStoreState()
+        state = DeviceStoreReducer.reduce(state, item: .connection(.connected))
+        let snapshot = try decodeEvent(#"{"type":"state.snapshot","payload":{"devices":[{"id":"phone","name":"Phone","type":"phone","state":"PAIRED","connected":false}]}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(snapshot))
+        #expect(DeviceStoreReducer.presentation(for: state).symbolName == "iphone.slash")
+
+        let connected = try decodeEvent(#"{"type":"device.connected","deviceId":"phone","payload":{"connectedSince":123456789}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(connected))
+        #expect(DeviceStoreReducer.presentation(for: state).symbolName == "iphone")
+
+        let disconnected = try decodeEvent(#"{"type":"device.disconnected","deviceId":"phone"}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(disconnected))
+        #expect(DeviceStoreReducer.presentation(for: state).symbolName == "iphone.slash")
+    }
+
+    @Test func connectedPairedDeviceIsNotMaskedByPairRequest() throws {
+        var state = DeviceStoreState()
+        state = DeviceStoreReducer.reduce(state, item: .connection(.connected))
+        let snapshot = try decodeEvent(#"{"type":"state.snapshot","payload":{"devices":[{"id":"phone","name":"Phone","type":"phone","state":"PAIRED","connected":true,"battery":{"charge":64,"charging":false,"batteryAgeMs":1000}}]}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(snapshot))
+
+        let incoming = try decodeEvent(#"{"type":"pair.requested","deviceId":"tablet","payload":{"name":"Tablet","type":"tablet","verificationKey":"111 222"}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(incoming))
+        #expect(state.devices["tablet"]?.state == "PAIR_REQUESTED_BY_PEER")
+        #expect(DeviceStoreReducer.presentation(for: state).symbolName == "iphone")
+        #expect(DeviceStoreReducer.presentation(for: state).batteryText == " 64%")
+
+        var outgoingState = state
+        outgoingState.devices["laptop"] = KCDDeviceSummary(
+            id: "laptop", name: "Laptop", type: "desktop", state: "UNPAIRED", connected: false
+        )
+        outgoingState = DeviceStoreReducer.pairingStarted(state: outgoingState, deviceID: "laptop", verificationKey: nil)
+        #expect(DeviceStoreReducer.presentation(for: outgoingState).symbolName == "iphone")
+    }
+
+    @Test func discoverySymbolStillShowsWhenNoPairedDeviceIsConnected() throws {
+        var state = DeviceStoreState()
+        state = DeviceStoreReducer.reduce(state, item: .connection(.connected))
+        let incoming = try decodeEvent(#"{"type":"pair.requested","deviceId":"tablet","payload":{"name":"Tablet","type":"tablet","verificationKey":"111 222"}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(incoming))
+        #expect(DeviceStoreReducer.presentation(for: state).symbolName == "iphone.radiowaves.left.and.right")
+    }
+
+    @Test @MainActor func deviceStoreNotifiesOnEveryStateCommit() throws {
+        let store = DeviceStore()
+        var changes = 0
+        store.onStateChange = { changes += 1 }
+
+        store.apply(.connection(.connected))
+        #expect(changes == 1)
+
+        let disconnected = try decodeEvent(#"{"type":"device.disconnected","deviceId":"phone"}"#)
+        store.apply(.event(disconnected))
+        #expect(changes == 2)
+    }
+
     @Test func outgoingPairRequestAndExplicitDecisionsUpdateDeviceState() throws {
         var state = DeviceStoreState()
         state.devices["phone"] = KCDDeviceSummary(id: "phone", name: "Phone", type: "phone", state: "UNPAIRED", connected: false)

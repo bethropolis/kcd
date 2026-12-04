@@ -331,3 +331,74 @@ finding, while preserving the media fixes.
 - Swift/KCDBar could not be compiled or tested here; macOS/phone checks and the
   media/SFTP retest lists remain for the user. Issues 004, 005, and 006 stay open
   until those native checks pass.
+
+## Latest user SFTP retest and new pairing feature — 2026-12-05
+
+The user's manual results are recorded in issue 006 and `handoff.md`:
+
+- Mount and Finder read: passed.
+- Disconnect/reconnect: failed. After reconnection the bar still showed
+  Unmount; clicking it froze the bar, and the action only reset to Mount after
+  restarting KCDBar.
+- Manual unmount/remount twice: passed.
+- Daemon restart while mounted: volume disappeared and action changed to Mount
+  (passed).
+- Two-device SFTP test: blocked because the UI exposed only Unmount.
+- Separately, the menu-bar icon remained visually in discovery state after the
+  phone connected. Investigate under issue 007; do not assume SFTP caused it.
+
+OpenCode must revisit issue 006 rather than treating the disconnect reducer
+change as verified. First establish which build the user tested; then trace
+disconnect cleanup, IPC watch/state snapshots, SFTP click request completion
+or timeout, and main-actor UI updates. Diagnose the freeze and stale action at
+their source. Test per-device Mount/Unmount isolation after fixing this path.
+Investigate issue 007 independently through connection event → store → derived
+presentation → status-item render, with mixed and multi-device state coverage.
+Keep both issues open until the user verifies on macOS.
+
+The new requested feature is scoped in
+[`docs/feature/kcdbar-pairing-request-notifications.md`](docs/feature/kcdbar-pairing-request-notifications.md): show incoming pairing requests as macOS notifications with the real
+verification code and native Accept/Deny actions routed through the existing
+pairing controller. Preserve the in-panel controls and reject stale actions.
+It is queued until the SFTP reconnect/action and connection-icon retests are
+addressed. When starting it, inspect all open issues and implementation
+reports, implement only the brief, and write the result to
+`docs/review/kcdbar-pairing-request-notifications/IMPLEMENTATION.md`.
+
+Remaining manual SFTP checks are listed in `handoff.md` and
+`docs/MACOS_TESTING.md`; the user asked to be reminded. No timed reminder was
+scheduled because no reminder date/time was provided. At the next relevant
+Mac-testing conversation, bring forward the failed reconnect case first, then
+the remaining pending checks, especially failed mount, host-key continuity,
+unpair/re-pair, transfer robustness, and two-device isolation.
+
+## OpenCode update — 2026-12-05 (issues 006/007 investigation)
+
+Revisited the failed SFTP retest instead of treating the earlier reducer change
+as sufficient, and investigated the connection icon independently.
+
+- Issue 006 root cause: `Device.Disconnect` runs plugin `OnDisconnect` before
+  publishing `device.disconnected`, and SFTP `Unmount` could block there on a
+  wedged NetFS `umount`. The bar therefore kept a stale mounted state. SFTP
+  cleanup now evicts credentials and starts one coalesced background release;
+  the disconnect event is not delayed.
+- `sftp_unmount` now waits on a 15 s budget, returns a clear error instead of
+  hanging, and joins the disconnect release instead of starting a second
+  `umount`. A reconnect mount waits for an in-flight release. Snapshots omit
+  `sftp` for disconnected devices. An idempotent unmount publishes
+  `sftp.unmounted` so a stale client card can clear.
+- KCDBar's IPC client now has command timeouts (30 s default, 60 s mount, 20 s
+  unmount), so a wedged daemon handler cannot leave quick actions disabled.
+- Issue 007: `DeviceStore.onStateChange` now drives `objectWillChange`, making
+  the status item refresh from every committed state instead of a one-shot
+  Observation pass. Presentation prefers a connected paired device over any
+  pending pair request, so reconnect pair requests no longer leave the
+  discovery glyph showing.
+- Added regression tests for shared-release timeout/wait, synchronous
+  credential eviction, snapshot omission, presentation precedence, and the
+  state callback.
+- Linux checks pass: `gofmt`, `go vet`, `go build`, focused package tests, full
+  `CGO_ENABLED=0 go test ./...`, Darwin arm64 cross-build/test compilation.
+  `-race` was unavailable because the container has no C compiler. Swift/KCDBar
+  was not compiled here; issues 006 and 007 stay open for the user's Mac/phone
+  retest.

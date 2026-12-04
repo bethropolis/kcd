@@ -67,6 +67,37 @@ mounted state from a kernel entry that has no live native session.
 Reducer/event-order behavior can be covered by unit tests. NetFS cleanup and the
 bar's live state across phone reconnect require macOS and a paired phone.
 
+## User retest — 2026-12-05
+
+The user tested the latest available bar build and reported:
+
+- **Mount and browse: passed.** The volume appeared in Finder and files were
+  readable; the bar changed to Unmount after mounting.
+- **Disconnect/reconnect: failed.** After disconnecting and reconnecting, the
+  action remained Unmount. Clicking it froze the bar, and the action did not
+  return to Mount until the bar was restarted. The user also observed that the
+  menu-bar icon showed its discovery state while disconnected/discovering but
+  did not visibly change after connection.
+- **Manual unmount/remount twice: passed.** The volume and action followed the
+  manually initiated operations.
+- **Daemon restart while mounted: passed.** The volume disappeared and the
+  action changed to Mount.
+- **Two devices: blocked.** The user could not start a second mount because
+  the bar exposed only Unmount for the available device/action.
+
+These results do not verify the reducer fix above; establish that the user was
+running the rebuilt app and daemon before interpreting the result. Reproduce the
+disconnect/reconnect path while observing the IPC watch, mount status, request
+completion/timeout, and main-actor event processing. Determine whether the
+stale Unmount click hangs in the app request path or whether the displayed
+state/action is stale. Check the connection icon independently against the
+device connection events and rendered presentation state. Do not couple the
+icon symptom to SFTP without evidence.
+
+Keep this issue open until a rebuilt KCDBar passes the disconnect/reconnect
+case, the connected icon updates, and the two-device action isolation case is
+possible and verified.
+
 ## Resolution (code change, native verification pending)
 
 The stale label source was local reducer state surviving a disconnect. The daemon
@@ -98,3 +129,59 @@ Checks run:
 
 Real Mac/NetFS/phone disconnect and reconnect remain for the user's checklist;
 the issue stays open until the bar shows Mount and a fresh mount succeeds.
+
+## Second investigation — stale action and freeze root cause
+
+The retest showed the first reducer fix was not sufficient on the tested build:
+after reconnect the action stayed **Unmount**, and clicking it froze the bar
+until relaunch. Tracing the real path found two independent sources:
+
+1. **Disconnect cleanup blocked the disconnect event.** `Device.Disconnect`
+   calls every plugin's `OnDisconnect` synchronously before publishing
+   `device.disconnected`. `SftpPlugin.OnDisconnect` called `Unmount`, whose
+   `umount` can block indefinitely on a wedged NetFS/WebDAV mount. While it
+   blocked, the bar never learned the device was disconnected, so its local
+   SFTP state stayed mounted.
+2. **A stale click could wait forever.** `sftp_unmount` ran `Unmount` directly
+   on the IPC worker. If the mount was already gone or the filesystem wedged,
+   no response was sent; KCDBar keeps `isPerformingAction` true until the
+   request resolves, disabling every quick action. That is the observed
+   freeze; relaunching discarded the local busy/state.
+
+### Code changes
+
+- `SftpPlugin.OnDisconnect` now evicts credentials synchronously and starts a
+  single background release with a 15 s observation budget. The disconnect
+  event is no longer delayed by a blocked `umount`.
+- Releases are coalesced per device (`unmounts` singleflight). A user retry and
+  the disconnect cleanup share one `umount` instead of racing two processes.
+- `UnmountContext` bounds how long a caller waits; the release itself continues.
+  `sftp_unmount` uses a 15 s IPC budget and now returns a clear error instead of
+  hanging. A reconnect mount waits for an in-flight release before mounting.
+- `SummarizeDevice` omits `sftp` for a disconnected device, so a snapshot can
+  never resurrect a mount whose session is gone.
+- An idempotent unmount of an already-unmounted device publishes
+  `sftp.unmounted` (while the CLI still gets its distinguishing error), allowing
+  a stale client card to clear.
+- KCDBar `IPCClient` now has a bounded command timeout (30 s default, 60 s for
+  mount, 20 s for unmount and a `timeout` error), so one wedged daemon handler
+  cannot leave the panel's action state stuck forever.
+- `DeviceStore` exposes `onStateChange`; the status item and panel now refresh
+  from an explicit state-commit callback instead of relying on one-shot
+  Observation tracking (which is also the suspected status-item path in issue
+  007).
+
+### Checks run
+
+- `gofmt -l ./cmd ./internal ./pkg` — no output.
+- `go vet ./...`, `go build ./...` — pass.
+- `go test -count=1 ./internal/plugins/sftp ./internal/ipc ./internal/daemon` — pass.
+- `CGO_ENABLED=0 go test -count=1 ./...` — pass.
+- Darwin arm64 cross-build plus SFTP and IPC test compilation — pass.
+- `git diff --check` — pass.
+- `CGO_ENABLED=1 go test -race` was not runnable: the container has no C
+  compiler (`gcc`), so the race detector could not build.
+- KCDBar Swift build/tests and the live NetFS/phone sequence remain unavailable
+  in this Linux container. The issue stays open until the user confirms:
+  disconnect -> **Mount**, reconnect without mounting -> **Mount**, fresh mount
+  -> **Unmount**, and clicking a stale Unmount no longer freezes the panel.
