@@ -135,7 +135,9 @@ func (h *pairHandler) handleUnpair(payload []byte) ipc.Response {
 		if err := sftpPlugin.UnmountIfMounted(p.DeviceID); err != nil {
 			return ipc.Response{OK: false, Error: "failed to release SFTP mount: " + err.Error()}
 		}
-		sftpPlugin.ForgetDevice(p.DeviceID)
+		if err := sftpPlugin.ForgetDevice(p.DeviceID); err != nil {
+			return ipc.Response{OK: false, Error: "failed to reset SFTP host-key trust: " + err.Error()}
+		}
 	}
 
 	if pairPl, ok := plugin.Lookup[*pair.PairPlugin](h.plugins); ok && pairPl != nil {

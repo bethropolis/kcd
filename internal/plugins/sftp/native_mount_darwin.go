@@ -5,7 +5,6 @@ package sftp
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
 	"errors"
@@ -13,9 +12,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"path"
-	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
@@ -24,6 +20,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/bethropolis/kcd/internal/sysexec"
@@ -51,12 +48,9 @@ type netFSAPI struct {
 }
 
 var (
-	netFSOnce              sync.Once
-	netFS                  *netFSAPI
-	netFSErr               error
-	volumeNamePattern      = regexp.MustCompile(`[^A-Za-z0-9._ -]+`)
-	volumeHostPattern      = regexp.MustCompile(`[^a-z0-9]+`)
-	nativeMountNamePattern = regexp.MustCompile(`^[A-Za-z0-9-]+-kcd-[a-f0-9]{16}\.localhost$`)
+	netFSOnce sync.Once
+	netFS     *netFSAPI
+	netFSErr  error
 )
 
 func loadNetFS() (*netFSAPI, error) {
@@ -222,7 +216,16 @@ func mountNetFS(serverURL, mountPath, user, password string) (string, error) {
 	return strings.TrimRight(string(buffer), "\x00"), nil
 }
 
-func (p *SftpPlugin) mountNativeDarwin(ctx context.Context, deviceID, deviceName string, body SftpBody, volumePath string, readOnly bool) (string, error) {
+func (p *SftpPlugin) mountNativeDarwin(ctx context.Context, dev device.Peer, body SftpBody, volumePath string, readOnly bool) (string, error) {
+	if dev == nil {
+		return "", errors.New("sftp: missing device")
+	}
+	// Credentials reach the plugin only from a paired device, but a mount is
+	// expensive and trust-bearing, so refuse to proceed without that fact.
+	if dev.State() != device.StatePaired {
+		return "", errors.New("sftp: refusing native mount for an unpaired device")
+	}
+	deviceID, deviceName := dev.ID(), dev.Name()
 	if !protocol.ValidDeviceID(deviceID) {
 		return "", errors.New("sftp: refusing invalid device ID")
 	}
@@ -237,11 +240,9 @@ func (p *SftpPlugin) mountNativeDarwin(ctx context.Context, deviceID, deviceName
 	if remotePath == "" {
 		return "", errors.New("sftp: phone did not provide a browsable storage volume")
 	}
-	_, err := validateSFTPCredentials(body)
-	if err != nil {
+	if _, err := validateSFTPCredentials(body); err != nil {
 		return "", err
 	}
-	mountPath := ""
 	keepalive := time.Duration(p.cfg.KeepaliveIntervalSecs) * time.Second
 	if keepalive <= 0 {
 		keepalive = 20 * time.Second
@@ -250,19 +251,21 @@ func (p *SftpPlugin) mountNativeDarwin(ctx context.Context, deviceID, deviceName
 	if missed <= 0 {
 		missed = 3
 	}
-	var keyMu sync.Mutex
-	var firstKey []byte
+
+	// The first key is enrolled only after this paired-device mount has been
+	// authorised; later dials, including session reconnects and later mounts,
+	// must match the saved pin. Persistence errors abort the handshake.
+	store := p.hostKeyPins()
 	verify := func(_ string, _ net.Addr, key ssh.PublicKey) error {
-		encoded := key.Marshal()
-		keyMu.Lock()
-		defer keyMu.Unlock()
-		if firstKey == nil {
-			firstKey = append([]byte(nil), encoded...)
-			p.logger.Info("sftp: pinned SSH host key for this mount", log.String("device_id", deviceID), log.String("host_key_fp", ssh.FingerprintSHA256(key)))
-			return nil
+		enrolled, err := store.verify(deviceID, key)
+		if err != nil {
+			return err
 		}
-		if subtle.ConstantTimeCompare(firstKey, encoded) != 1 {
-			return errors.New("sftp: SSH host key changed during mount")
+		if enrolled {
+			p.logger.Info("sftp: pinned SSH host key for device",
+				log.String("device_id", deviceID),
+				log.String("host_key_fp", ssh.FingerprintSHA256(key)),
+			)
 		}
 		return nil
 	}
@@ -283,7 +286,6 @@ func (p *SftpPlugin) mountNativeDarwin(ctx context.Context, deviceID, deviceName
 	listener, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		_ = session.Close()
-		_ = os.Remove(mountPath)
 		return "", fmt.Errorf("sftp: listen for WebDAV: %w", err)
 	}
 	addr := listener.Addr().(*net.TCPAddr)
@@ -295,68 +297,40 @@ func (p *SftpPlugin) mountNativeDarwin(ctx context.Context, deviceID, deviceName
 	native := &nativeMount{session: session, server: server, listener: listener}
 	p.mu.Lock()
 	p.nativeMounts[deviceID] = native
-	p.deviceNames[deviceID] = deviceName
 	p.mu.Unlock()
 	go func() {
 		if serveErr := server.Serve(listener); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			p.logger.Error("sftp: WebDAV server stopped unexpectedly", log.String("device_id", deviceID), log.Error(serveErr))
 		}
 	}()
-	actual, err := mountNetFS(serverURL, "", user, password)
-	if err != nil {
-		_ = server.Close()
-		_ = session.Close()
-		p.mu.Lock()
-		delete(p.nativeMounts, deviceID)
-		p.mu.Unlock()
+
+	// A native mount is backed by this daemon's WebDAV server, so a mount
+	// left by a previous session is inaccessible even if the kernel still
+	// reports it. Release every match for this device, including one left
+	// under an older display name, before NetFS mounts again.
+	if err := p.releaseStaleNativeMounts(deviceID); err != nil {
+		p.stopNativeMount(deviceID)
 		return "", err
 	}
-	if actual != mountPath {
-		mountPath = actual
+
+	actual, err := mountNetFS(serverURL, "", user, password)
+	if err != nil {
+		p.stopNativeMount(deviceID)
+		return "", err
 	}
-	if err := waitForNativeMount(ctx, mountPath); err != nil {
-		_, _ = runUnmountCommand(mountPath, true)
-		_ = server.Close()
-		_ = session.Close()
-		p.mu.Lock()
-		delete(p.nativeMounts, deviceID)
-		p.mu.Unlock()
+	if err := waitForNativeMount(ctx, actual); err != nil {
+		_, _ = runUnmountCommand(actual, true)
+		p.stopNativeMount(deviceID)
 		return "", err
 	}
 	p.mu.Lock()
-	p.mountPoints[deviceID] = mountPath
+	p.mountPoints[deviceID] = actual
 	p.mountReadOnly[deviceID] = readOnly
 	p.mu.Unlock()
-	p.logger.Info("SFTP WebDAV mount ready", log.String("device_id", deviceID), log.String("mount_point", mountPath))
-	p.publishMounted(deviceID, mountPath, remotePath)
-	p.autoOpen(mountPath)
-	return mountPath, nil
-}
-
-func selectedVolumePath(body SftpBody, requested string) string {
-	value := requested
-	if value == "" && len(body.MultiPaths) > 0 {
-		value = body.MultiPaths[0]
-	}
-	if value == "" && body.Path != "/" {
-		value = body.Path
-	}
-	if value == "" || !path.IsAbs(value) || hasDotDotComponent(value) {
-		return ""
-	}
-	return path.Clean(value)
-}
-
-func safeVolumeName(name string) string {
-	name = strings.TrimSpace(volumeNamePattern.ReplaceAllString(name, ""))
-	name = strings.Trim(name, " .-")
-	if len(name) > 80 {
-		name = name[:80]
-	}
-	if name == "" {
-		return "Phone"
-	}
-	return name
+	p.logger.Info("SFTP WebDAV mount ready", log.String("device_id", deviceID), log.String("mount_point", actual))
+	p.publishMounted(deviceID, actual, remotePath)
+	p.autoOpen(actual)
+	return actual, nil
 }
 
 func randomMountCredentials() (string, string, error) {
@@ -365,19 +339,6 @@ func randomMountCredentials() (string, string, error) {
 		return "", "", fmt.Errorf("sftp: generate WebDAV credentials: %w", err)
 	}
 	return base64.RawURLEncoding.EncodeToString(bytes[:16]), base64.RawURLEncoding.EncodeToString(bytes[16:]), nil
-}
-
-func nativeVolumeHost(deviceName, deviceID string) string {
-	name := strings.ToLower(safeVolumeName(deviceName))
-	name = strings.Trim(volumeHostPattern.ReplaceAllString(name, "-"), "-")
-	if name == "" {
-		name = "phone"
-	}
-	if len(name) > 48 {
-		name = strings.TrimRight(name[:48], "-")
-	}
-	id := sha256.Sum256([]byte(deviceID))
-	return fmt.Sprintf("%s-kcd-%x.localhost", name, id[:8])
 }
 
 func nativeWebDAVHandler(user, password, expectedHost string, next http.Handler) http.Handler {
@@ -446,29 +407,64 @@ func (p *SftpPlugin) stopNativeMount(deviceID string) {
 	}
 }
 
-func (p *SftpPlugin) CleanupStaleNativeMounts(ctx context.Context) {
+// CleanupStaleNativeMounts releases kcd-owned WebDAV mounts left by an earlier
+// daemon session. It reports each outcome so startup can distinguish a
+// released mount from one that survived both normal and forced unmounts.
+func (p *SftpPlugin) CleanupStaleNativeMounts(ctx context.Context) NativeMountCleanup {
+	if err := ctx.Err(); err != nil {
+		return NativeMountCleanup{Failed: []NativeMountFailure{{Err: err}}}
+	}
 	mounts, err := systemMounts()
 	if err != nil {
 		p.logger.Warn("sftp: inspect mount table at startup", log.Error(err))
-		return
+		return NativeMountCleanup{Failed: []NativeMountFailure{{Err: err}}}
 	}
-	for _, mount := range mounts {
-		if mount.fsType != "webdav" {
-			continue
-		}
-		clean := filepath.Clean(mount.mountPoint)
-		if filepath.Dir(clean) != "/Volumes" || !nativeMountNamePattern.MatchString(filepath.Base(clean)) {
-			continue
-		}
-		out, e := runUnmountCommand(clean, false)
-		if e != nil {
-			out, e = runUnmountCommand(clean, true)
-		}
-		if e != nil {
-			p.logger.Warn("sftp: stale native mount cleanup failed", log.String("mount_point", clean), log.Error(e), log.String("output", strings.TrimSpace(string(out))))
-			continue
-		}
-		_ = os.Remove(clean)
-		p.logger.Info("sftp: stale native mount released", log.String("mount_point", clean))
+
+	result := cleanupKcdNativeMounts(mounts, runUnmountCommand, mountExists)
+	for _, mountPoint := range result.Released {
+		_ = os.Remove(mountPoint)
+		p.logger.Info("sftp: stale native mount released", log.String("mount_point", mountPoint))
 	}
+	for _, failure := range result.Failed {
+		p.logger.Warn("sftp: stale native mount cleanup failed",
+			log.String("mount_point", failure.MountPoint),
+			log.Error(failure.Err),
+			log.String("output", failure.Output),
+		)
+	}
+	return result
+}
+
+// releaseStaleNativeMounts removes every kcd-owned mount for a device before
+// NetFS mounts again. Matching by the stable suffix also releases a mount left
+// under an old display name; unrelated WebDAV mounts are never touched.
+func (p *SftpPlugin) releaseStaleNativeMounts(deviceID string) error {
+	mounts, err := systemMounts()
+	if err != nil {
+		return fmt.Errorf("sftp: inspect mounts before native mount: %w", err)
+	}
+	result := cleanupKcdNativeMountsForDevice(mounts, deviceID, runUnmountCommand, mountExists)
+	if len(result.Failed) > 0 {
+		failure := result.Failed[0]
+		return fmt.Errorf("sftp: release stale native mount %s: %w", failure.MountPoint, failure.Err)
+	}
+	for _, released := range result.Released {
+		_ = os.Remove(released)
+		p.logger.Info("sftp: released stale native mount before remount", log.String("mount_point", released))
+	}
+	return nil
+}
+
+// nativeMountCandidate returns a kcd-owned /Volumes path for a device when the
+// kernel still reports one. It matches only the stable device-ID suffix, so a
+// mount left under an old display name is still found.
+func (p *SftpPlugin) nativeMountCandidate(deviceID string) string {
+	mounts, err := systemMounts()
+	if err != nil {
+		return ""
+	}
+	if paths := kcdNativeMountsForDevice(mounts, deviceID); len(paths) > 0 {
+		return paths[0]
+	}
+	return ""
 }

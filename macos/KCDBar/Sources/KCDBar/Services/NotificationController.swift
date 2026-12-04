@@ -47,11 +47,19 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
         switch event.knownType {
         case .notification:
             guard let payload = try? event.decodePayload(KCDNotificationPayload.self), !payload.id.isEmpty else { return }
+            // The daemon follows a notification with an icon-only event. The
+            // store already replaced the card; do not re-alert Notification
+            // Center for the same message.
+            if payload.iconUpdate { return }
             let item = KCDRemoteNotification(
                 deviceID: deviceID, notificationID: payload.id, appName: payload.appName,
                 title: payload.title, text: payload.text, ticker: payload.ticker,
                 groupName: payload.groupName, actions: payload.actions,
-                conversation: payload.conversation, silent: payload.silent, requestReplyId: payload.requestReplyId
+                conversation: payload.conversation, silent: payload.silent,
+                requestReplyId: payload.requestReplyId,
+                receivedAt: KCDEventTimestamp.date(from: event.timestamp),
+                payloadHash: payload.payloadHash,
+                appIconPath: payload.iconPath
             )
             guard !item.silent else { return }
             Task { await post(item) }
@@ -63,22 +71,23 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
         }
     }
 
-    func dismiss(_ notification: KCDRemoteNotification) {
-        Task {
-            do {
-                error = nil
-                try await client.notificationDismiss(deviceID: notification.deviceID, notificationID: notification.notificationID)
-                configuredCenter()?.removeDeliveredNotifications(withIdentifiers: [identifier(deviceID: notification.deviceID, notificationID: notification.notificationID)])
-            } catch let failure { error = failure.localizedDescription }
+    func dismiss(_ notification: KCDRemoteNotification) async throws {
+        do {
+            error = nil
+            try await client.notificationDismiss(deviceID: notification.deviceID, notificationID: notification.notificationID)
+            configuredCenter()?.removeDeliveredNotifications(withIdentifiers: [identifier(deviceID: notification.deviceID, notificationID: notification.notificationID)])
+        } catch let failure {
+            error = failure.localizedDescription
+            throw failure
         }
     }
 
-    func reply(_ notification: KCDRemoteNotification, message: String) {
-        guard let replyID = notification.requestReplyId else { return }
-        Task {
-            do { error = nil; try await client.notificationReply(deviceID: notification.deviceID, replyID: replyID, message: message) }
-            catch let failure { error = failure.localizedDescription }
+    func reply(_ notification: KCDRemoteNotification, message: String) async throws {
+        guard let replyID = notification.requestReplyId else {
+            throw NotificationReplyError.unsupported
         }
+        error = nil
+        try await client.notificationReply(deviceID: notification.deviceID, replyID: replyID, message: message)
     }
 
     func perform(_ notification: KCDRemoteNotification, action: String) {
@@ -156,4 +165,12 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
 
 private struct NotificationCanceledPayload: Decodable {
     let id: String
+}
+
+private enum NotificationReplyError: LocalizedError {
+    case unsupported
+
+    var errorDescription: String? {
+        "This notification does not support replies."
+    }
 }

@@ -107,71 +107,109 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		return nil
 	}
 
-	// Incoming NowPlaying state update from a remote device
-	if body.Title != "" || body.Artist != "" || body.Album != "" || body.IsPlaying || body.PlaybackStatus != "" {
-		artURL := body.AlbumArtUrl
-		if !strings.HasPrefix(artURL, "kdeconnect:/") {
-			artURL = ""
-		}
-		state := &NowPlaying{
-			Player:         body.Player,
-			Title:          body.Title,
-			Artist:         body.Artist,
-			Album:          body.Album,
-			AlbumArtUrl:    artURL,
-			Url:            body.Url,
-			Length:         body.Length,
-			Pos:            body.Pos,
-			IsPlaying:      body.IsPlaying,
-			Volume:         body.Volume,
-			CanControl:     body.CanControl,
-			CanGoNext:      body.CanGoNext,
-			CanGoPrevious:  body.CanGoPrevious,
-			CanPause:       body.CanPause,
-			CanPlay:        body.CanPlay,
-			CanSeek:        body.CanSeek,
-			PlaybackStatus: body.PlaybackStatus,
-			Shuffle:        body.Shuffle,
-			LoopStatus:     body.LoopStatus,
-		}
-		p.mu.Lock()
-		tracker, ok := p.positionTrackers[dev.ID()]
-		if !ok {
-			tracker = &remotePositionTracker{}
-			p.positionTrackers[dev.ID()] = tracker
-		}
-		tracker.lastPosition = body.Pos
-		tracker.lastPositionAt = time.Now()
-		tracker.playing = body.IsPlaying
-		state.PosAnchorMs = tracker.lastPositionAt.UnixMilli()
-		shouldPublish := shouldPublishRemoteState(time.Now().UnixMilli(), p.remoteStates[dev.ID()], state)
-		p.remoteStates[dev.ID()] = state
-		p.remoteStateTimes[dev.ID()] = time.Now()
-		p.mu.Unlock()
-
-		// Request art bytes for uncached kdeconnect:// URIs, resolving cached
-		// art before publishing so watch clients get a loadable URL.
-		if p.artCache != nil && p.artCache.Resolve(state.AlbumArtUrl) == "" {
-			go p.requestAlbumArt(dev, state.Player, state.AlbumArtUrl)
-		}
-		if shouldPublish && p.bus != nil {
-			pub := state.DeepCopy()
-			if p.artCache != nil {
-				if resolved := p.artCache.Resolve(pub.AlbumArtUrl); resolved != "" {
-					pub.AlbumArtUrl = resolved
-				} else if pub.AlbumArtUrl != "" && strings.HasPrefix(pub.AlbumArtUrl, "kdeconnect:") {
-					// Art still downloading: publish empty URL with the pending
-					// flag; the arrival re-publish carries file://.
-					pub.AlbumArtUrl = ""
-					pub.ArtPending = true
-				}
-			}
-			p.bus.Publish(events.TypeMprisUpdate, dev.ID(), pub)
-		}
-		return nil
+	// Incoming NowPlaying state update from a remote device. The phone may send
+	// a sparse pause packet with only isPlaying=false; merge it with the cached
+	// metadata instead of treating missing fields as a closed session.
+	artURL := body.AlbumArtUrl
+	if !strings.HasPrefix(artURL, "kdeconnect:/") {
+		artURL = ""
 	}
+	state := &NowPlaying{
+		Player:         body.Player,
+		Title:          body.Title,
+		Artist:         body.Artist,
+		Album:          body.Album,
+		AlbumArtUrl:    artURL,
+		Url:            body.Url,
+		Length:         body.Length,
+		Pos:            body.Pos,
+		IsPlaying:      body.IsPlaying,
+		Volume:         body.Volume,
+		CanControl:     body.CanControl,
+		CanGoNext:      body.CanGoNext,
+		CanGoPrevious:  body.CanGoPrevious,
+		CanPause:       body.CanPause,
+		CanPlay:        body.CanPlay,
+		CanSeek:        body.CanSeek,
+		PlaybackStatus: body.PlaybackStatus,
+		Shuffle:        body.Shuffle,
+		LoopStatus:     body.LoopStatus,
+	}
+	p.mu.Lock()
+	tracker, ok := p.positionTrackers[dev.ID()]
+	if !ok {
+		tracker = &remotePositionTracker{}
+		p.positionTrackers[dev.ID()] = tracker
+	}
+	tracker.lastPosition = body.Pos
+	tracker.lastPositionAt = time.Now()
+	tracker.playing = body.IsPlaying
+	state.PosAnchorMs = tracker.lastPositionAt.UnixMilli()
+	previous := p.remoteStates[dev.ID()]
+	mergeMissingRemoteMetadata(state, previous)
+	shouldPublish := shouldPublishRemoteState(time.Now().UnixMilli(), previous, state)
+	p.remoteStates[dev.ID()] = state
+	p.remoteStateTimes[dev.ID()] = time.Now()
+	p.mu.Unlock()
 
+	// Request art bytes for uncached kdeconnect:// URIs, resolving cached
+	// art before publishing so watch clients get a loadable URL.
+	if p.artCache != nil && p.artCache.Resolve(state.AlbumArtUrl) == "" {
+		go p.requestAlbumArt(dev, state.Player, state.AlbumArtUrl)
+	}
+	if shouldPublish && p.bus != nil {
+		pub := state.DeepCopy()
+		if p.artCache != nil {
+			if resolved := p.artCache.Resolve(pub.AlbumArtUrl); resolved != "" {
+				pub.AlbumArtUrl = resolved
+			} else if pub.AlbumArtUrl != "" && strings.HasPrefix(pub.AlbumArtUrl, "kdeconnect:") {
+				// Art still downloading: publish empty URL with the pending
+				// flag; the arrival re-publish carries file://.
+				pub.AlbumArtUrl = ""
+				pub.ArtPending = true
+			}
+		}
+		p.bus.Publish(events.TypeMprisUpdate, dev.ID(), pub)
+	}
 	return nil
+}
+
+// mergeMissingRemoteMetadata carries the last known track metadata into a
+// status-only update. Phones send pause/seek updates that omit title and art;
+// replacing the cached state with those blanks makes clients drop the session.
+// A real session close arrives as a player-list prune, which publishes an empty
+// state explicitly.
+func mergeMissingRemoteMetadata(state, previous *NowPlaying) {
+	// A title means this is a real now-playing payload, not a status-only
+	// update; do not fill fields the phone deliberately cleared.
+	if previous == nil || state.Player != previous.Player || state.Title != "" {
+		return
+	}
+	state.Title = previous.Title
+	state.Artist = previous.Artist
+	state.Album = previous.Album
+	state.AlbumArtUrl = previous.AlbumArtUrl
+	state.Url = previous.Url
+	state.Length = previous.Length
+	state.Volume = previous.Volume
+	state.CanControl = previous.CanControl
+	state.CanGoNext = previous.CanGoNext
+	state.CanGoPrevious = previous.CanGoPrevious
+	state.CanPause = previous.CanPause
+	state.CanPlay = previous.CanPlay
+	state.CanSeek = previous.CanSeek
+	if previous.Shuffle != nil {
+		shuffle := *previous.Shuffle
+		state.Shuffle = &shuffle
+	}
+	state.LoopStatus = previous.LoopStatus
+	if state.PlaybackStatus == "" {
+		if state.IsPlaying {
+			state.PlaybackStatus = "Playing"
+		} else {
+			state.PlaybackStatus = "Paused"
+		}
+	}
 }
 
 func shouldPublishRemoteState(nowMs int64, last, current *NowPlaying) bool {

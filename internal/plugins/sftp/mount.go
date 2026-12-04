@@ -2,6 +2,7 @@ package sftp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 )
@@ -108,15 +110,21 @@ func sshfsHintForOS(goos, msg string) string {
 	}
 }
 
-func (p *SftpPlugin) mountWithBodyNamed(ctx context.Context, deviceID, deviceName string, body SftpBody, volumePath string, readOnly bool) (string, error) {
+func (p *SftpPlugin) mountWithBodyNamed(ctx context.Context, dev device.Peer, body SftpBody, volumePath string, readOnly bool) (string, error) {
+	if dev == nil {
+		return "", errors.New("sftp: missing device")
+	}
+	if dev.State() != device.StatePaired {
+		return "", errors.New("sftp: refusing to mount for an unpaired device")
+	}
 	backend, err := sftpBackendForOS(p.cfg.Backend, runtime.GOOS)
 	if err != nil {
 		return "", err
 	}
 	if backend == "native" {
-		return p.mountNativeDarwin(ctx, deviceID, deviceName, body, volumePath, readOnly)
+		return p.mountNativeDarwin(ctx, dev, body, volumePath, readOnly)
 	}
-	return p.mountWithSSHFS(ctx, deviceID, body, volumePath, readOnly)
+	return p.mountWithSSHFS(ctx, dev.ID(), body, volumePath, readOnly)
 }
 
 func sftpBackendForOS(configured, goos string) (string, error) {

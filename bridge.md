@@ -1,0 +1,333 @@
+# OpenCode Conversation Bridge
+
+Updated: 2026-12-05
+
+Read this file at the start of each OpenCode task, after `AGENTS.md` and
+`handoff.md`. It carries the latest user direction and implementation details
+that must not be lost between Codex and OpenCode. Preserve older entries and
+append a dated update when new conversation context arrives.
+
+## Standing direction from the user
+
+- Codex must not make code changes unless the user explicitly asks for code
+  implementation. For implementation requests, Codex prepares/updates a brief
+  under `docs/feature/` and writes the handoff here for OpenCode to implement.
+- After implementing, OpenCode must write what it changed and its actual checks
+  under `docs/review/<feature>/IMPLEMENTATION.md` for Codex/user review.
+- Before implementation and during review, keep checking `docs/review/` and
+  `docs/features/issues/` for findings that need fixes. Resolve applicable
+  issue reports and update them with actual results; do not silently discard
+  issue history.
+- Assume OpenCode works in an isolated Linux container. Run every relevant test
+  that runs there. Clearly list only macOS/physical-phone checks Linux cannot
+  perform for Codex/user to run; do not claim those checks passed.
+
+## Current implementation handoff — KCDBar media follow-up
+
+Update the existing brief
+[`docs/feature/kcdbar-premium-media-notifications-volume.md`](docs/feature/kcdbar-premium-media-notifications-volume.md)
+and implement these follow-up requirements as part of that feature:
+
+1. **Volume feedback:** restore the compact horizontal level lines beside the
+   album artwork. Keep the existing volume scroll behavior and selected-device
+   routing. Do not replace the lines with a volume pill, percentage, or speaker
+   icon.
+2. **Paused player persistence:** pausing must not make the media player vanish.
+   Keep a connected, paired device's actual paused controllable session visible
+   and selectable. Remove it only on an actual session close/reset, disconnect,
+   unpair, or verified loss of eligibility. Inspect how the real phone/protocol
+   signals session closure; do not infer closure just from `playing == false`.
+3. **Seek timeline synchronization:** seeking through the bar currently updates
+   the phone but leaves the bar/widget timeline at its prior position. Trace
+   seek routing, incoming media status, event/IPC delivery, `DeviceStore`, and
+   progress rendering. Fix the root cause so forward/backward seeks update the
+   selected player's displayed timeline, including phone-originated seeks, and
+   never alter another device's position. Ensure local progress ticking cannot
+   overwrite a newer authoritative position.
+4. Add deterministic state/regression tests where possible; add remaining
+   physical-phone verification to `docs/MACOS_TESTING.md` and the implementation
+   report. Keep all other areas of scope constrained by the existing feature
+   brief.
+
+Before coding, inspect the current source and the open items in
+`docs/features/issues/` and `docs/review/`. The previous implementation/review
+may already contain related behavior; verify rather than duplicate it. Preserve
+unrelated worktree changes. After implementation, update the review report and
+handoff with what was actually changed, tests actually run, and remaining
+native Mac/phone checks.
+
+## OpenCode update — 2026-12-05 (KCDBar follow-up)
+
+Implemented the three follow-up items:
+
+- Volume feedback is back to the compact horizontal level lines. The pill,
+  percentage, and speaker icon were removed; scroll routing and selected-device
+  volume coalescing remain.
+- Paused sessions remain eligible from KCDBar, and the daemon merges missing
+  track metadata into sparse pause/seek updates. A player-list prune still
+  publishes an empty state, so actual session closure removes the card.
+- Seek now keeps a pending target (`KCDPendingSeek`) at the requested position,
+  advances it while playing, and clears it when a newer authoritative sample
+  shows a real seek. Routine progress does not clear it. Phone-originated seeks
+  update the same state; the pending target is scoped by device and track.
+- Added `MediaTimelineTests`, a paused-metadata MPRIS regression test, and
+  updated media eligibility tests.
+
+Checks actually run: `gofmt`, `go vet ./...`, `go build ./...`,
+`go test ./internal/plugins/mpris ./internal/plugins/sftp`, full
+`CGO_ENABLED=0 go test ./...`, Darwin arm64 cross-build, and Darwin test
+compilation for mpris/sftp. Swift is unavailable in this container, so
+`swift build`/`swift test` and the native UI checks remain for the user.
+
+The implementation report is updated at
+`docs/review/kcdbar-premium-media-notifications-volume/IMPLEMENTATION.md`.
+
+## Latest user test report — 2026-12-05
+
+The user tested the updated KCDBar and observed two regressions. Review and fix
+both before asking the user to retest. Detailed plans and acceptance checks are
+in:
+
+- [`docs/features/issues/003-kcdbar-seek-timeline-reverts.md`](docs/features/issues/003-kcdbar-seek-timeline-reverts.md)
+- [`docs/features/issues/004-kcdbar-media-carousel-does-not-switch.md`](docs/features/issues/004-kcdbar-media-carousel-does-not-switch.md)
+- Parent scope/context:
+  [`docs/feature/kcdbar-premium-media-notifications-volume.md`](docs/feature/kcdbar-premium-media-notifications-volume.md).
+
+Reported symptoms:
+
+1. Forward/backward seek updates the phone and initially updates the bar, then
+   briefly flickers back to the pre-seek position. Issue 003 identifies the
+   likely premature clearing of `KCDPendingSeek` on a post-request but stale
+   position sample. Trace actual sample/event order before implementing the
+   fix; do not assume this hypothesis is proven.
+2. With media playing on a second device, scrolling while hovering the album
+   did not switch to that device. The gesture direction and arrow behavior were
+   not specified. Issue 004 asks to first verify the second session reaches
+   `mediaChoices`, then inspect NSEvent routing and visible arrows. The current
+   contract reserves vertical scroll for volume and horizontal scroll for
+   paging; preserve volume behavior and clarify/implement any vertical-wheel
+   mapping without ambiguity.
+
+OpenCode: inspect both issue reports and the implementation report, reproduce
+where possible, implement only the scoped fixes, add deterministic coverage,
+update each issue with evidence/resolution/check results, and update the
+implementation report plus `handoff.md`. Run all Linux-capable checks. List
+native Mac/phone gesture and seek verification for the user if Linux cannot run
+it. Do not delete these issue records.
+
+## OpenCode update — 2026-12-05 (issues 003 and 004)
+
+- Issue 003: `KCDPendingSeek` now distinguishes target-confirmed, stale-baseline,
+  and authoritatively different samples. Stale baseline samples no longer clear
+  the optimistic target, so the bar should not flicker back while waiting. A 4 s
+  timeout falls back to authoritative state; phone-originated seeks and repeated
+  seeks are covered by deterministic tests.
+- Issue 004: carousel arrows are visible whenever multiple sessions exist, and
+  Shift+vertical scroll now pages without touching plain vertical volume.
+  Selection rules moved into `KCDMediaSelection` with ordering/wrap/fallback
+  tests.
+- Added `MediaTimelineTests` and `MediaSelectionTests`; updated MPRIS pause
+  metadata coverage earlier.
+- Linux checks pass (`gofmt`, `go vet`, `go build`, mpris/sftp tests, full
+  `CGO_ENABLED=0 go test ./...`, Darwin arm64 cross-build/test compile). Swift
+  build/test and native gesture/seek checks remain for the user's Mac.
+
+## Active OpenCode feature — KCDBar notification redesign
+
+The user's new notification-only design request is now the active
+implementation task. Read and implement
+[`docs/feature/kcdbar-notification-center-redesign.md`](docs/feature/kcdbar-notification-center-redesign.md).
+The brief covers the card breakdown, icon sourcing, real action/read capability
+limits, state/animation/accessibility, strict scope, tests, and Mac/phone checks.
+
+Before coding, read the existing KCDBar implementation report and all issue
+reports. Issues 003 and 004 have code resolutions but still have native
+Mac/device verification pending; preserve their fixes and audit records. The
+notification event currently has `appName`, `payloadHash`, and a notification
+icon side-channel payload at the daemon, but no stable bundle/package identity
+or KCDBar-ready icon reference. Reuse actual icon bytes/cache safely or use a
+genuinely resolved identity; never guess from card position or scrape icons.
+Current IPC supports Reply, Dismiss, and exact source-provided actions; it has
+no generic Mark-as-Read API. Only expose a read action if the source actually
+supplied it.
+
+After implementation, create
+`docs/review/kcdbar-notification-center-redesign/IMPLEMENTATION.md`, run all
+Linux-capable checks, and list native checks for the user. Keep code changes
+confined to notifications and minimum real icon/action support.
+
+## Latest user retest — media pause and horizontal carousel still missing
+
+The user reports that two behaviors are still unavailable on the tested bar:
+paused media disappears, and horizontal scrolling does not switch between two
+devices playing media. Prior code and unit tests did not prove these behaviors
+on the running Mac app. Prioritize this regression investigation/fix before the
+notification redesign; the notification brief remains queued in its own file.
+
+Read these plans before editing:
+
+- [`docs/features/issues/005-kcdbar-paused-session-disappears.md`](docs/features/issues/005-kcdbar-paused-session-disappears.md)
+- [`docs/features/issues/004-kcdbar-media-carousel-does-not-switch.md`](docs/features/issues/004-kcdbar-media-carousel-does-not-switch.md) (reopened)
+- Parent requirements:
+  [`docs/feature/kcdbar-premium-media-notifications-volume.md`](docs/feature/kcdbar-premium-media-notifications-volume.md).
+
+Investigation evidence from current source:
+
+- `DeviceStoreReducer.isEligibleMedia`, `topMedia`, and the status-button media
+  filter require `isPlaying` or the exact string `playbackStatus == "Paused"`.
+  Unit tests synthesize that `playbackStatus` field for paused cases.
+- The KDE Connect MPRIS schema defines `isPlaying`, `playerList`, and
+  capabilities such as `canPlay`/`canPause`; it does not define `playbackStatus`.
+  See the [KDE Connect MPRIS schema](https://github.com/KDE/kdeconnect-meta/blob/work/protocol-schemas/protocol.md).
+- The daemon's explicit player-list prune publishes an empty `mpris.update`,
+  and the Swift reducer clears `device.media` for that empty update. This is a
+  better session-close signal than treating `isPlaying == false` as closed.
+  The exact phone pause packet still needs confirmation. Do not claim the
+  diagnosis fully proven until its real fields/event sequence are checked.
+- The current carousel code already has horizontal NSEvent paging, visible
+  arrows, and Shift+vertical paging; the latter preserves plain vertical volume.
+  Therefore investigate whether the installed app is current and whether two
+  eligible players exist before changing gesture code. If `1 / 2` is absent,
+  debug state/session population. If arrows switch but horizontal scroll does
+  not, isolate native event routing, monitor bounds/lifecycle, delta/phase
+  handling, and gesture competition. The user explicitly says horizontal
+  switching is still missing; do not treat the old issue 004 implementation as
+  verified fixed.
+
+OpenCode task: follow both issue plans, verify the app build under test, capture
+protocol-safe pause status fields (no private content), add protocol-shaped
+pause tests with no `playbackStatus`, and test the horizontal event path on Mac
+when available. Preserve volume behavior and selected-device isolation. Update
+issue 004 to resolved only after the user-observed horizontal behavior is
+verified; update issue 005 and the implementation report with actual checks.
+Run all Linux-capable suites and list the real-phone/macOS retest explicitly.
+
+### iOS media-session limitation to account for
+
+The user also asked why media playing on iOS does not appear in KCDBar. KCD's
+bar does not filter devices by Android/iOS: it can only show state delivered by
+an incoming `kdeconnect.mpris` packet. Current evidence points to the official
+KDE Connect iOS app not implementing the media-session-to-desktop feature that
+Android provides; a [KDE Discuss response](https://discuss.kde.org/t/kde-connect-multimedia-control/17975)
+says the iPhone app lacks its multimedia-control feature, and the [official iOS
+README](https://github.com/KDE/kdeconnect-ios) documents omitted functionality
+and foreground limitations. Do not label this a KCDBar carousel defect or
+invent an iOS media session. If the user tests iOS, first check whether the
+paired iPhone advertises MPRIS and sends a real player-list / `mpris` status
+packet. If it sends none, record the upstream app limitation. If it does send
+packets but no `mpris.update` reaches the bar, then investigate KCD. Background
+suspension can also interrupt updates, so test with KDE Connect iOS foregrounded
+before drawing conclusions.
+
+## Latest user SFTP report — stale Unmount action after reconnect
+
+The user observed that after disconnecting and reconnecting, the bar still
+shows **Unmount**. After disconnect cleanup releases the mount, it should show
+**Mount**. This is a new user-reported regression; Codex has not reproduced it.
+Read the investigation plan in
+[`docs/features/issues/006-sftp-bar-stale-mounted-action-after-reconnect.md`](docs/features/issues/006-sftp-bar-stale-mounted-action-after-reconnect.md)
+before changing code.
+
+Trace the live state from daemon disconnect/unmount cleanup and its
+`sftp.unmounted` event through IPC watch/reconnect snapshot and
+`DeviceStoreReducer` to the `PanelView` label and click route. Confirm both the
+daemon and app under test were rebuilt from current source. Fix the stale state
+source rather than only changing the label; preserve truthful mounted state and
+per-device isolation. Add reducer/event-order tests, run Linux-capable checks,
+and update the SFTP implementation report/issue. The user asked for the manual
+Mac/phone checks below and will verify them; do not claim native verification.
+
+### User's SFTP manual verification checklist
+
+Use the latest daemon and KCDBar build, one paired phone on the same LAN, and
+default read-only mode unless the writable step is being tested. No extra Mac
+permission is expected for SFTP. For writes, set `[sftp] read_only = false`.
+
+1. **Mount and browse:** click Mount Files (or `kcd sftp mount <device-id>`).
+   Expect successful fresh credentials, a `/Volumes/<name>-kcd-<16hex>.localhost`
+   mount, **Unmount** in the bar, and Finder directory/file reads.
+2. **Disconnect and reconnect action:** disconnect the phone while mounted.
+   Expect the volume to disappear, SFTP status to show not mounted, and the bar
+   action to change to **Mount**. Reconnect without mounting: it must remain
+   **Mount**. Click it; expect fresh credentials, a working mount, then
+   **Unmount**. This is the user's reported failing case and should be tested
+   first after the fix.
+3. **Manual unmount/remount:** click Unmount. Expect the mount gone and action
+   back to Mount. Mount again; expect success and Unmount. Repeat once to check
+   idempotency and stale-volume cleanup.
+4. **Daemon restart recovery:** leave mounted, restart kcd. Expect startup to
+   release the old mount (or report explicitly if NetFS left it present), never
+   report the dead process-local session as live, and show Mount after reconnect.
+   Mount again to request fresh credentials and expect Unmount only after
+   success.
+5. **Failed mount:** make the phone unavailable or SFTP credentials unavailable,
+   then attempt Mount. Expect a clear error, no false Unmount state, and no
+   leaked volume. Restore connectivity and retry successfully.
+6. **Host-key continuity:** mount, reconnect/remount with the same phone key;
+   expect success. On a spare/test phone or controlled test server, change the
+   SSH host key; expect rejection showing the mismatch and preservation of the
+   original pin. Restore the original key and confirm it works. Do not rotate a
+   primary phone key without a recovery plan.
+7. **Unpair/re-pair:** unpair while mounted. Expect mount cleanup and removal of
+   the device's pin only after explicit unpair. Pair again and mount; expect the
+   new key to enroll. An ordinary disconnect must never reset the pin.
+8. **Transfer robustness:** in read-only mode, browse nested directories and
+   read representative small and large files (100 MB and 3 GB if practical).
+   Confirm contents/size and no stalls. In opt-in writable mode, create,
+   overwrite, rename, and delete a test file. Interrupt an upload and confirm an
+   existing destination remains intact.
+9. **Device isolation:** with two paired phones, mount one and verify only its
+   row shows Unmount. Mount/unmount the other; confirm actions and paths remain
+   independent.
+
+For each check, report the Mac/phone model and OS/app versions, exact action,
+whether the volume existed in Finder and `kcd sftp status`, the bar label, and
+any relevant sanitized error/log output. Never include SFTP passwords.
+
+## OpenCode update — 2026-12-05 (media retest fixes)
+
+Re-prioritized per the latest retest instructions. Notification redesign work was
+not continued; the working tree is back to the prior notification implementation
+so this change stays scoped to media.
+
+- Issue 005: `isEligibleMedia`, `topMedia`, and `updateStatusButton` now share
+  protocol-backed rules: playing, or non-playing with `canPlay`/`canControl`.
+  `playbackStatus` is no longer required. The daemon accepts sparse
+  `kdeconnect.mpris` pause packets (`isPlaying:false`, no status) and merges
+  metadata, volume, and resume capabilities from the previous state.
+- Issue 004: the media scroll monitor now installs from both `viewDidMoveToSuperview`
+  and `viewDidMoveToWindow`, and no longer rejects horizontal events based on
+  the background representable's bounds. Horizontal precedence, one-page-per-
+  gesture, Shift+vertical paging, and plain vertical volume are unchanged.
+  Selection/fallback remains covered by `KCDMediaSelection` tests.
+- Added protocol-shaped paused-session tests without `playbackStatus` and a
+  sparse-pause MPRIS regression.
+
+Linux checks pass: `gofmt`, `go vet ./...`, `go build ./...`, mpris/notification/
+sftp tests, full `CGO_ENABLED=0 go test ./...`, Darwin arm64 cross-build and
+mpris test compilation. Issue 004 and 005 remain open until the user retests the
+built app's horizontal gesture and paused Play/resume behavior on macOS.
+
+## OpenCode update — 2026-12-05 (notification redesign + SFTP bar state)
+
+Completed the queued notification-center redesign and the latest SFTP bar-state
+finding, while preserving the media fixes.
+
+- Notification redesign: additive `iconPath`/`iconUpdate` daemon events feed a
+  bounded KCDBar icon cache; the card now has real/fallback icons, a
+  sender/title/body hierarchy with More/Less, Reply, two inline actions plus an
+  overflow menu, and an in-flight dismiss state. Native Notification Center
+  ignores icon-only follow-ups so banners are not duplicated. No read state is
+  invented; source actions pass through exactly.
+- Issue 006: `DeviceStoreReducer` clears `device.sftp` on
+  `device.disconnected`. Reconnect snapshots remain authoritative, so the bar
+  shows Mount immediately after disconnect and Unmount only when the daemon
+  reports a live mount.
+- Review record:
+  `docs/review/kcdbar-notification-center-redesign/IMPLEMENTATION.md`.
+- Linux checks pass: `gofmt`, `go vet ./...`, `go build ./...`, notification/
+  mpris/sftp tests, full `CGO_ENABLED=0 go test ./...`, Darwin arm64 cross-build
+  and notification test compilation.
+- Swift/KCDBar could not be compiled or tested here; macOS/phone checks and the
+  media/SFTP retest lists remain for the user. Issues 004, 005, and 006 stay open
+  until those native checks pass.

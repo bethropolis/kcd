@@ -350,6 +350,11 @@ suspend = "systemctl suspend"
 
 [sftp]
 # backend = "auto"             # native WebDAV on macOS, sshfs elsewhere; native | sshfs
+# The native macOS backend pins the phone's SSH host key per paired device in
+# $XDG_STATE_HOME/kcd/sftp_host_keys.json. Unpair and pair again to reset trust
+# after a phone reinstall or key rotation; a failed mount never resets it.
+# Native WebDAV mounts do not resume after a daemon restart; startup cleanup
+# releases kcd-owned stale mounts and a fresh credential request is needed.
 # Parent directory for mounts. Default: $XDG_RUNTIME_DIR/kcd/mnt
 #   (/run/user/1000/kcd/mnt), or $XDG_STATE_HOME/kcd/mnt with no user session.
 #   A mount exposes the phone's storage through the filesystem, so keep it out

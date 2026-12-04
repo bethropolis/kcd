@@ -1,4 +1,5 @@
 import AppKit
+import Foundation
 import SwiftUI
 import KCDKit
 import UniformTypeIdentifiers
@@ -25,9 +26,13 @@ struct PanelView: View {
     @State private var confirmation: Confirmation?
     @State private var isFileImporterPresented = false
     @State private var hoveredDeviceID: String?
-    @State private var replyDrafts: [String: String] = [:]
+    @State private var replies = KCDNotificationReplyModel()
+    @State private var expandedNotificationID: String?
+    @State private var hoveredNotificationID: String?
+    @State private var dismissingNotificationIDs = Set<String>()
     @State private var selectedMediaDeviceID: String?
-    @State private var isPagingMedia = false
+    @State private var mediaPageDirection = 1
+    @State private var lastMediaPageAt: Date?
 
     private enum Confirmation: Identifiable {
         case unpair(String), accept(String), refuse(String)
@@ -54,16 +59,22 @@ struct PanelView: View {
     }
 
     private var mediaChoices: [(device: KCDDeviceSummary, media: KCDMediaState)] {
-        DeviceStoreReducer.orderedPairedDevices(in: devices).compactMap { device in
-            guard device.connected, let media = device.media, hasTrack(media) else { return nil }
-            return (device, media)
-        }
+        DeviceStoreReducer.mediaChoices(in: devices)
     }
 
     private var selectedMedia: (device: KCDDeviceSummary, media: KCDMediaState)? {
         let choices = mediaChoices
-        if let selectedMediaDeviceID, let selected = choices.first(where: { $0.device.id == selectedMediaDeviceID }) { return selected }
-        return choices.first
+        let selectedID = KCDMediaSelection.resolvedDeviceID(
+            selectedID: selectedMediaDeviceID,
+            choices: choices.map { $0.device.id }
+        )
+        return choices.first { $0.device.id == selectedID }
+    }
+
+    private var selectedMediaIndex: Int {
+        guard let selected = selectedMedia,
+              let index = mediaChoices.firstIndex(where: { $0.device.id == selected.device.id }) else { return 0 }
+        return index
     }
 
     private var selectedDeviceNotifications: [KCDRemoteNotification] {
@@ -72,15 +83,18 @@ struct PanelView: View {
     }
 
     private func pageMedia(_ direction: Int) {
-        let choices = mediaChoices
-        guard !isPagingMedia, choices.count > 1, let current = selectedMedia,
-              let index = choices.firstIndex(where: { $0.device.id == current.device.id }) else { return }
-        selectedMediaDeviceID = choices[(index + direction + choices.count) % choices.count].device.id
-        isPagingMedia = true
-        Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(700))
-            isPagingMedia = false
-        }
+        let ids = mediaChoices.map { $0.device.id }
+        let now = Date()
+        if let lastMediaPageAt, now.timeIntervalSince(lastMediaPageAt) < 0.25 { return }
+        guard direction != 0, ids.count > 1,
+              let next = KCDMediaSelection.nextDeviceID(
+                selectedID: selectedMedia?.device.id,
+                choices: ids,
+                direction: direction
+              ) else { return }
+        mediaPageDirection = direction
+        selectedMediaDeviceID = next
+        lastMediaPageAt = now
     }
 
     private var daemonStopped: Bool {
@@ -103,15 +117,25 @@ struct PanelView: View {
                                            hasPlayer: selectedMedia != nil,
                                            isPanelOpen: isPanelOpen,
                                            reduceTransparency: reduceTransparency) { progress in
-                if let media = selectedMedia {
-                    MediaCardView(media: media.media, deviceID: media.device.id,
-                                  connected: true, pluginEnabled: capabilities?.plugins["MPRIS"] != false,
-                                  isPanelOpen: isPanelOpen, actions: quickActions, layout: .featured,
-                                  collapseProgress: Double(progress), deviceName: media.device.name,
-                                  onMediaPage: pageMedia)
-                } else {
-                    EmptyView()
+                ZStack {
+                    if let media = selectedMedia {
+                        MediaCardView(media: media.media, deviceID: media.device.id,
+                                      connected: true, pluginEnabled: capabilities?.plugins["MPRIS"] != false,
+                                      isPanelOpen: isPanelOpen, actions: quickActions, layout: .featured,
+                                      collapseProgress: Double(progress), deviceName: media.device.name,
+                                      pageIndex: selectedMediaIndex, pageCount: mediaChoices.count,
+                                      onMediaPage: pageMedia)
+                            .id(media.device.id)
+                            .transition(.asymmetric(
+                                insertion: .move(edge: mediaPageDirection >= 0 ? .trailing : .leading)
+                                    .combined(with: .opacity),
+                                removal: .move(edge: mediaPageDirection >= 0 ? .leading : .trailing)
+                                    .combined(with: .opacity)
+                            ))
+                    }
                 }
+                .frame(maxWidth: .infinity, alignment: .top)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: selectedMedia?.device.id)
             } content: {
                 VStack(alignment: .leading, spacing: 0) {
                     deviceList
@@ -138,6 +162,11 @@ struct PanelView: View {
             }
         }
         .task(id: daemonStopped) { await daemonControl.refreshServiceStatus() }
+        .onChange(of: mediaChoices.map { $0.device.id }) { _, ids in
+            if let selected = selectedMediaDeviceID, !ids.contains(selected) {
+                selectedMediaDeviceID = ids.first
+            }
+        }
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: expandedDeviceID)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: otherDevicesExpanded)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: moreActionsExpanded)
@@ -452,52 +481,78 @@ struct PanelView: View {
     }
 
     private var notificationSection: some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             divider
             sectionHeading("Notifications")
             ForEach(selectedDeviceNotifications.suffix(3).reversed()) { item in
-                HStack(alignment: .top, spacing: 8) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.appName.isEmpty ? item.title : item.appName)
-                            .font(.system(size: 12, weight: .semibold)).lineLimit(1)
-                        Text(item.text.isEmpty ? item.ticker ?? "" : item.text)
-                            .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(2).textSelection(.enabled)
-                        if item.requestReplyId != nil {
-                            HStack(spacing: 5) {
-                                TextField("Reply", text: Binding(
-                                    get: { replyDrafts[item.id, default: ""] },
-                                    set: { replyDrafts[item.id] = $0 }
-                                ))
-                                .textFieldStyle(.roundedBorder).font(.system(size: 12))
-                                Button("Send") {
-                                    let text = replyDrafts[item.id, default: ""]
-                                    guard !text.isEmpty else { return }
-                                    notificationController.reply(item, message: text)
-                                    replyDrafts[item.id] = ""
-                                }
-                                .disabled(replyDrafts[item.id, default: ""].isEmpty)
-                            }
-                        }
-                    }
-                    Spacer(minLength: 0)
-                    Button {
-                        notificationController.dismiss(item)
-                    } label: {
-                        Image(systemName: "xmark")
-                    }
-                    .buttonStyle(.plain)
-                    .frame(width: 30, height: 30)
-                    .accessibilityLabel("Dismiss \(item.appName) notification")
-                }
-                .frame(minHeight: 36)
-                if !item.actions.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(Array(item.actions.prefix(3)), id: \.self) { action in
-                            Button(action) { notificationController.perform(item, action: action) }
-                                .font(.system(size: 11)).buttonStyle(.borderless)
-                        }
-                    }
-                }
+                NotificationCardView(
+                    item: item,
+                    draft: Binding(
+                        get: { replies.draft(for: item.id) },
+                        set: { replies.setDraft($0, for: item.id) }
+                    ),
+                    phase: replies.phase(for: item.id),
+                    isExpanded: expandedNotificationID == item.id,
+                    isHovered: hoveredNotificationID == item.id,
+                    isDismissing: dismissingNotificationIDs.contains(item.id),
+                    canSend: replies.canSend(for: item.id, requestReplyID: item.requestReplyId),
+                    onToggleReply: { toggleReply(for: item) },
+                    onSend: { sendReply(item) },
+                    onDismiss: { dismissNotification(item) },
+                    onAction: { notificationController.perform(item, action: $0) }
+                )
+                .onHover { hoveredNotificationID = $0 ? item.id : nil }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+            }
+            if let error = notificationController.error {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedDeviceNotifications.map(\.id))
+        .onChange(of: selectedDeviceNotifications.map(\.id)) { _, ids in
+            replies.prune(keeping: Set(ids))
+            dismissingNotificationIDs.formIntersection(Set(ids))
+            if let expanded = expandedNotificationID, !ids.contains(expanded) {
+                expandedNotificationID = nil
+            }
+            if let hovered = hoveredNotificationID, !ids.contains(hovered) {
+                hoveredNotificationID = nil
+            }
+        }
+    }
+
+    private func toggleReply(for item: KCDRemoteNotification) {
+        guard item.requestReplyId != nil else { return }
+        expandedNotificationID = expandedNotificationID == item.id ? nil : item.id
+    }
+
+    private func sendReply(_ item: KCDRemoteNotification) {
+        guard let text = replies.beginSend(for: item.id, requestReplyID: item.requestReplyId) else { return }
+        Task { @MainActor in
+            do {
+                try await notificationController.reply(item, message: text)
+                replies.succeed(for: item.id)
+            } catch {
+                replies.fail(for: item.id, error: error.localizedDescription)
+            }
+        }
+    }
+
+    private func dismissNotification(_ item: KCDRemoteNotification) {
+        guard !dismissingNotificationIDs.contains(item.id) else { return }
+        dismissingNotificationIDs.insert(item.id)
+        if expandedNotificationID == item.id { expandedNotificationID = nil }
+        Task { @MainActor in
+            do {
+                try await notificationController.dismiss(item)
+                // Wait for the phone's cancellation event before removing the
+                // card; IPC acceptance alone is not a delivery acknowledgement.
+                dismissingNotificationIDs.remove(item.id)
+            } catch {
+                dismissingNotificationIDs.remove(item.id)
             }
         }
     }
@@ -554,11 +609,6 @@ struct PanelView: View {
             .font(.system(size: 13, weight: .semibold))
             .foregroundStyle(.secondary)
             .frame(minHeight: 24, alignment: .leading)
-    }
-
-    private func hasTrack(_ media: KCDMediaState) -> Bool {
-        !media.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-            (media.isPlaying || media.playbackStatus.localizedCaseInsensitiveCompare("Paused") == .orderedSame)
     }
 
     private func networkDescription(_ device: KCDDeviceSummary) -> String? {

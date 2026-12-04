@@ -24,6 +24,15 @@ func (p *SftpPlugin) Unmount(deviceID string) error {
 	// cache but live, and "not mounted" would strand its sshfs process.
 	mountPoint := p.MountedPath(deviceID)
 	if mountPoint == "" {
+		// A native mount can survive a daemon restart while its WebDAV
+		// session cannot. Release it by path when the device name is known.
+		if candidate := p.nativeMountCandidate(deviceID); candidate != "" {
+			p.logger.Info("releasing stale native SFTP mount without a live session",
+				log.String("device_id", deviceID),
+				log.String("mount_point", candidate),
+			)
+			return p.unmountDarwin(deviceID, candidate)
+		}
 		if hadCached {
 			// A stale cached mount was detected and cleared by MountedPath.
 			return nil
@@ -149,18 +158,26 @@ func (p *SftpPlugin) Unmount(deviceID string) error {
 
 // UnmountIfMounted releases a device mount while treating an absent mount as success.
 func (p *SftpPlugin) UnmountIfMounted(deviceID string) error {
-	if p.MountedPath(deviceID) == "" {
+	if p.MountedPath(deviceID) == "" && p.nativeMountCandidate(deviceID) == "" {
 		return nil
 	}
 	return p.Unmount(deviceID)
 }
 
-// ForgetDevice drops local metadata associated with an unpaired phone.
-func (p *SftpPlugin) ForgetDevice(deviceID string) {
+// ForgetDevice drops local metadata associated with an unpaired phone. It
+// also forgets the SSH host-key pin: an explicit unpair is the documented
+// trust-reset path, and a failed mount must never reset it. A reset failure is
+// returned so the unpair can report that trust was not actually revoked.
+func (p *SftpPlugin) ForgetDevice(deviceID string) error {
 	p.mu.Lock()
 	delete(p.deviceNames, deviceID)
 	delete(p.lastBody, deviceID)
 	p.mu.Unlock()
+
+	if err := p.hostKeyPins().reset(deviceID); err != nil {
+		return fmt.Errorf("sftp: reset SSH host-key pin: %w", err)
+	}
+	return nil
 }
 
 // finishUnmount clears tracked state and removes the mount directory. Called

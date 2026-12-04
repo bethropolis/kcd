@@ -17,6 +17,13 @@ func (p *SftpPlugin) Handle(_ context.Context, dev device.Peer, pkt *protocol.Pa
 	if err := json.Unmarshal(pkt.Body, &body); err != nil {
 		return err
 	}
+	// The transport already drops non-pair packets from unpaired devices;
+	// this is the plugin's own guarantee that credentials are never cached
+	// for a device whose pairing was revoked.
+	if dev.State() != device.StatePaired {
+		p.logger.Debug("sftp: ignoring SFTP packet from unpaired device", log.String("device_id", dev.ID()))
+		return nil
+	}
 
 	if body.ErrorMessage != "" {
 		p.mu.Lock()

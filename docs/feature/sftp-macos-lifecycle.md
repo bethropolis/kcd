@@ -86,7 +86,15 @@ Add deterministic package tests for:
 - startup cleanup matching only kcd-owned native mount names and locations;
 - no change to Linux SSHFS backend selection and behavior.
 
-On macOS with a paired phone, verify:
+Codex should run all relevant Go tests and checks that execute in Linux,
+including the SFTP package tests, plus Darwin cross-build/static checks available
+in the container. Do not skip runnable tests because device checks remain.
+Record exact commands/results and distinguish real failures from checks that
+cannot run without native macOS frameworks or a phone. Only native mount
+behavior and phone interoperability belong on the user's checklist; do not
+claim those checks passed from Linux.
+
+On macOS with a paired phone, the user should verify:
 
 1. Mount read-only, browse directories, and read files, including a large file.
 2. Disconnect the phone; confirm the mount and owned resources are released.

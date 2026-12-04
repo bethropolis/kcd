@@ -33,6 +33,37 @@ func (p *NotificationPlugin) notifKey(devID, id string) string {
 	return devID + "|" + id
 }
 
+// iconCachePath returns the validated cache path for a notification icon.
+// The path is derived only from sanitized notification fields, never used
+// directly from the phone.
+func (p *NotificationPlugin) iconCachePath(appName, notifID, payloadHash string) (string, bool) {
+	if p.iconDir == "" {
+		return "", false
+	}
+
+	// Use the notification ID as the filename, restricted to safe chars:
+	// ../ in a phone-supplied ID would otherwise escape the icon dir.
+	safeName := nonAlphaNumeric.ReplaceAllString(appName, "_")
+	safeID := sanitizeNotifID(notifID)
+	cacheName := fmt.Sprintf("%s-%s", safeName, safeID)
+	if payloadHash != "" {
+		if !payloadHashPattern.MatchString(payloadHash) {
+			return "", false
+		}
+		cacheName = strings.ToLower(payloadHash)
+	}
+	iconPath := filepath.Join(p.iconDir, cacheName+".png")
+
+	// Belt and braces: confine the result to the icon dir even if the
+	// sanitizer above ever regresses.
+	if rel, err := filepath.Rel(p.iconDir, iconPath); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+		p.logger.Warn("notification: icon path escapes cache dir, refusing",
+			log.String("id", notifID))
+		return "", false
+	}
+	return iconPath, true
+}
+
 // fetchIcon downloads the notification icon payload and returns the path to the
 // saved file, or an empty string if unavailable.
 func (p *NotificationPlugin) fetchIcon(
@@ -50,24 +81,12 @@ func (p *NotificationPlugin) fetchIcon(
 		return ""
 	}
 
-	// Use the notification ID as the filename, restricted to safe chars:
-	// ../ in a phone-supplied ID would otherwise escape the icon dir.
-	safeName := nonAlphaNumeric.ReplaceAllString(appName, "_")
-	safeID := sanitizeNotifID(notifID)
-	cacheName := fmt.Sprintf("%s-%s", safeName, safeID)
-	if len(payloadHash) > 0 && payloadHash[0] != "" {
-		if !payloadHashPattern.MatchString(payloadHash[0]) {
-			return ""
-		}
-		cacheName = strings.ToLower(payloadHash[0])
+	hash := ""
+	if len(payloadHash) > 0 {
+		hash = payloadHash[0]
 	}
-	iconPath := filepath.Join(p.iconDir, cacheName+".png")
-
-	// Belt and braces: confine the result to the icon dir even if the
-	// sanitizer above ever regresses.
-	if rel, err := filepath.Rel(p.iconDir, iconPath); err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-		p.logger.Warn("notification: icon path escapes cache dir, refusing",
-			log.String("id", notifID))
+	iconPath, ok := p.iconCachePath(appName, notifID, hash)
+	if !ok {
 		return ""
 	}
 

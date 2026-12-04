@@ -42,10 +42,30 @@ public enum DeviceStoreReducer {
         orderedPairedDevices(in: devices).first(where: \.connected)
     }
 
+    /// A session is worth showing when it has real track metadata and is
+    /// playing, or is a non-playing session the peer can resume. The KDE
+    /// Connect schema does not define `playbackStatus`, so pause detection must
+    /// not depend on that extension. An explicit empty update or player-list
+    /// prune remains the session-close signal.
+    public static func isEligibleMedia(_ media: KCDMediaState) -> Bool {
+        guard !media.player.isEmpty,
+              !media.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            return false
+        }
+        if media.isPlaying { return true }
+        return media.canPlay || media.canControl
+    }
+
+    public static func mediaChoices(in devices: [KCDDeviceSummary]) -> [(device: KCDDeviceSummary, media: KCDMediaState)] {
+        orderedPairedDevices(in: devices).compactMap { device in
+            guard device.connected, let media = device.media, isEligibleMedia(media) else { return nil }
+            return (device: device, media: media)
+        }
+    }
+
     public static func topMedia(in devices: [KCDDeviceSummary]) -> (device: KCDDeviceSummary, media: KCDMediaState)? {
         guard let device = firstConnectedDevice(in: devices), let media = device.media,
-              !media.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              media.isPlaying || media.playbackStatus.localizedCaseInsensitiveCompare("Paused") == .orderedSame else {
+              isEligibleMedia(media) else {
             return nil
         }
         return (device, media)
@@ -56,7 +76,20 @@ public enum DeviceStoreReducer {
     }
 
     public static func reduceMediaWatch(_ state: DeviceStoreState, item: KCDWatchItem) -> DeviceStoreState {
-        guard case .event = item else { return state }
+        guard case .event(let event) = item else { return state }
+        if event.knownType == .stateSnapshot,
+           let snapshot = try? event.decodePayload(KCDSnapshot.self) {
+            var state = state
+            for summary in snapshot.devices {
+                if var device = state.devices[summary.id] {
+                    device.media = summary.media
+                    state.devices[summary.id] = device
+                } else {
+                    state.devices[summary.id] = summary
+                }
+            }
+            return state
+        }
         return reduce(state, item: item)
     }
 
@@ -97,6 +130,10 @@ public enum DeviceStoreReducer {
             updateDevice(event, in: &state) {
                 $0.connected = false
                 $0.connectedSince = nil
+                // A disconnected device has no live daemon SFTP session. Do not
+                // keep showing Unmount until an unmounted event or reconnect
+                // snapshot proves the current state.
+                $0.sftp = nil
             }
         case .batteryUpdate:
             guard let id = event.deviceId,
@@ -141,8 +178,32 @@ public enum DeviceStoreReducer {
                 deviceID: id, notificationID: payload.id, appName: payload.appName, title: payload.title,
                 text: payload.text, ticker: payload.ticker, groupName: payload.groupName,
                 actions: payload.actions, conversation: payload.conversation, silent: payload.silent,
-                requestReplyId: payload.requestReplyId
+                requestReplyId: payload.requestReplyId,
+                receivedAt: KCDEventTimestamp.date(from: event.timestamp),
+                payloadHash: payload.payloadHash,
+                appIconPath: payload.iconPath
             )
+            if payload.iconUpdate {
+                // Icon follow-ups update the visual asset only. Ignore them for
+                // a notification that was already canceled.
+                guard let index = state.notifications.firstIndex(where: { $0.id == notification.id }) else {
+                    return
+                }
+                // Keep the original receive time and list position so a late
+                // icon does not reorder the card or reset its age.
+                let existing = state.notifications[index]
+                state.notifications[index] = KCDRemoteNotification(
+                    deviceID: existing.deviceID, notificationID: existing.notificationID,
+                    appName: existing.appName, title: existing.title, text: existing.text,
+                    ticker: existing.ticker, groupName: existing.groupName,
+                    actions: existing.actions, conversation: existing.conversation,
+                    silent: existing.silent, requestReplyId: existing.requestReplyId,
+                    receivedAt: existing.receivedAt,
+                    payloadHash: payload.payloadHash ?? existing.payloadHash,
+                    appIconPath: payload.iconPath ?? existing.appIconPath
+                )
+                return
+            }
             state.notifications.removeAll { $0.id == notification.id }
             state.notifications.append(notification)
         case .notificationCanceled:

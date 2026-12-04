@@ -47,7 +47,27 @@ func setupPlugins(cfg *config.Config, bus *events.Bus, tlsCfg *tls.Config, logge
 	pairPlugin := pair.NewPairPlugin(devices, localCert, cfg.Pairing, saveDevices, bus, logger)
 	plugins.Register(pairPlugin)
 	plugins.SetDevicePluginPolicy(cfg.PluginEnabledForDevice)
-	pairPlugin.SetLifecycleCallbacks(plugins.OnConnect, plugins.OnDisconnect)
+	// Unpairing revokes SFTP host-key trust even when the phone initiates it;
+	// an ordinary disconnect keeps the pin. The unpair callback also fires
+	// when a paired phone merely re-requests pairing (Paired ->
+	// PairRequestedByPeer), so require the terminal Unpaired state before
+	// treating it as an explicit trust reset.
+	pairPlugin.SetLifecycleCallbacks(plugins.OnConnect, func(dev device.Peer) {
+		plugins.OnDisconnect(dev)
+		if dev.State() != device.StateUnpaired {
+			return
+		}
+		if pl, ok := plugins.GetByName("SFTP"); ok {
+			if sftpPlugin, ok := pl.(*sftp.SftpPlugin); ok {
+				if err := sftpPlugin.ForgetDevice(dev.ID()); err != nil {
+					logger.Warn("sftp: failed to reset SSH host-key trust on unpair",
+						log.String("device_id", dev.ID()),
+						log.Error(err),
+					)
+				}
+			}
+		}
+	})
 	if cfg.Plugins.Battery {
 		plugins.Register(battery.NewBatteryPlugin(cfg.Battery, bus, logger, cfg.Notifications))
 	}

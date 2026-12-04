@@ -63,9 +63,13 @@ If a Linux file loses its suffix-free name, rename its tests to match.
   failed transfer preserves the original. macFUSE and SSHFS are not required.
   A real read-only mount and browse succeeded on an iTel RS4. Writable phone
   operations still need manual device testing before changing the default.
-  The phone SFTP host-key fingerprint is logged and checked for reconnects
-  during one mount; stability across phone restarts is unknown, so there is no
-  persistent per-device host-key pin yet.
+  The phone SSH host key is pinned per paired device in
+  `$XDG_STATE_HOME/kcd/sftp_host_keys.json`; later mounts and reconnects reject
+  a different key, and an explicit unpair removes the pin. Native mounts do not
+  resume after a daemon restart: startup cleanup releases kcd-owned WebDAV
+  mounts and reports any that remain. Disconnect and unpair release the mount
+  and its WebDAV/SSH resources. Large transfers, restart recovery, disconnect
+  cleanup, and writable mode still need live device verification.
 - [x] **Mouse and keyboard code** (`internal/plugins/mousepad`): the native Core Graphics backend handles movement, clicks, scrolling, dragging, typing, modifiers, and supported special keys without an installed input tool. The user confirmed pointer movement, clicks, and Presenter movement; scroll, keyboard, and Retina alignment still need live checks.
 - Later idea: map three- and four-finger horizontal swipes to Space switching. KDE Connect's Android client currently reports multi-finger movement as scrolling without finger count, so this would require an Android app change and custom build; keep the current touch behavior simple for users.
 - [x] **Presenter code** (`internal/plugins/presenter`): screen bounds come from Finder via `osascript`; absolute movement uses native Core Graphics events. The user confirmed pointer movement; Retina alignment still needs live verification.

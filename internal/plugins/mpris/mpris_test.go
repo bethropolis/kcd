@@ -89,6 +89,70 @@ func TestHandleDeduplicatesRemoteMPRISUpdates(t *testing.T) {
 	expectEvent(t, sub)
 }
 
+func TestHandlePauseUpdateKeepsTrackMetadata(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	sub := bus.Subscribe(4, events.TypeMprisUpdate)
+	defer sub.Close()
+
+	plugin := NewMPRISPlugin(nil, bus, false, config.MPRISConfig{}, log.Nop())
+	if plugin.watchCancel != nil {
+		defer plugin.watchCancel()
+	}
+	dev := testSender{id: "device-pause"}
+	playing := MPRISRequest{
+		Player:         "Metrolist",
+		Title:          "Sour Grapes",
+		Artist:         "LE SSERAFIM",
+		Album:          "FEARLESS",
+		Length:         180_000,
+		Pos:            5_000,
+		IsPlaying:      true,
+		CanControl:     true,
+		CanPlay:        true,
+		CanPause:       true,
+		CanSeek:        true,
+		PlaybackStatus: "Playing",
+	}
+	if err := plugin.Handle(context.Background(), dev, newMPRISPacket(t, playing)); err != nil {
+		t.Fatal(err)
+	}
+	expectEvent(t, sub)
+
+	// A pause update can omit the track metadata. It must keep the cached
+	// session visible instead of replacing it with an empty one.
+	// Protocol-shaped pause: no playbackStatus and no metadata.
+	paused := MPRISRequest{
+		Player:    "Metrolist",
+		Pos:       8_000,
+		IsPlaying: false,
+	}
+	if err := plugin.Handle(context.Background(), dev, newMPRISPacket(t, paused)); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case ev := <-sub.C:
+		np, ok := ev.Payload.(*NowPlaying)
+		if !ok {
+			t.Fatalf("expected *NowPlaying payload, got %T", ev.Payload)
+		}
+		if np.Title != playing.Title || np.Artist != playing.Artist || np.Album != playing.Album || np.Length != playing.Length {
+			t.Fatalf("pause update lost metadata: %#v", np)
+		}
+		if np.IsPlaying || np.PlaybackStatus != "Paused" || np.Pos != paused.Pos {
+			t.Fatalf("pause state not applied: %#v", np)
+		}
+		if !np.CanControl || !np.CanPlay || !np.CanPause || !np.CanSeek {
+			t.Fatalf("sparse pause update lost resume capabilities: %#v", np)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("expected mpris update for paused state")
+	}
+
+	if got := plugin.RemoteState(dev.ID()); got == nil || got.Title != playing.Title {
+		t.Fatalf("paused remote state lost the track: %#v", got)
+	}
+}
+
 func TestHandleDropsPeerFileAlbumArtURL(t *testing.T) {
 	cases := []struct {
 		name   string
