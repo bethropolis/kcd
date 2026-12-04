@@ -280,6 +280,28 @@ go mod tidy && git diff --exit-code go.mod go.sum
 provides the pinned toolchain. Report failures with their output; never claim
 a check passed without running it.
 
+## OpenCode feature workflow
+
+For a task prepared for OpenCode, read `AGENTS.md`, then `handoff.md`, then the
+matching brief under `docs/feature/<feature>.md`. The feature brief is the task
+scope; consult the existing implementation and the linked architecture, CLI,
+IPC, and testing docs before editing. When a brief conflicts with code, verify
+the current behavior and update the brief or handoff with the discrepancy.
+
+Implement only the requested feature and preserve unrelated working-tree
+changes. Add or update tests for the behavior being changed, run the relevant
+checks from the brief and this file, and report only checks that actually ran.
+Update durable user documentation and `docs/MACOS_TESTING.md` when applicable.
+
+Before handing the implementation back for review, create
+`docs/review/<feature>/IMPLEMENTATION.md`, using the feature name from
+`docs/feature/<feature>.md`. The report must summarize implemented behavior,
+important design/security/compatibility choices, files changed, checks and
+their actual results, and remaining manual verification. Keep the original
+feature brief as the request and acceptance criteria; the review report records
+what was actually delivered. Do not mark unverified behavior as complete, and
+do not push or merge unless the user asks.
+
 ---
 
 ## Key File Locations (runtime)
