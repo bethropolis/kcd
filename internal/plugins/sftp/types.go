@@ -34,7 +34,11 @@ type SftpPlugin struct {
 	mountPIDs    map[string]int // deviceID -> sshfs PID for graceful shutdown
 	runSSHFS     func(ctx context.Context, args []string, password, mountPoint, deviceID string) error
 	nativeMounts map[string]*nativeMount
-	hostKeys     *hostKeyStore
+	// unmounts coalesces concurrent releases for one device. A wedged network
+	// filesystem can hold umount indefinitely, and without this the disconnect
+	// cleanup and a user retry would race each other.
+	unmounts map[string]*unmountCall
+	hostKeys *hostKeyStore
 }
 
 // hostKeyPins returns the per-device SSH host-key pin store, creating it on

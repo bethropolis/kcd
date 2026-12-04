@@ -1,6 +1,7 @@
 package sftp
 
 import (
+	"context"
 	"runtime"
 	"time"
 
@@ -10,6 +11,11 @@ import (
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
 )
+
+// disconnectCleanupBudget bounds how long the background release may run. The
+// disconnect itself has already been reported; a mount that cannot be released
+// inside this window is left for a later mount attempt or shutdown.
+const disconnectCleanupBudget = 15 * time.Second
 
 var _ plugin.Plugin = (*SftpPlugin)(nil)
 
@@ -25,6 +31,7 @@ func NewSftpPlugin(cfg config.SFTPConfig, bus *events.Bus, logger log.Logger) *S
 		mountReadOnly: make(map[string]bool),
 		mountPIDs:     make(map[string]int),
 		nativeMounts:  make(map[string]*nativeMount),
+		unmounts:      make(map[string]*unmountCall),
 	}
 	p.runSSHFS = p.defaultRunSSHFS
 	return p
@@ -56,24 +63,46 @@ func (p *SftpPlugin) OnConnect(dev device.Peer) {
 
 func (p *SftpPlugin) OnDisconnect(dev device.Peer) {
 	deviceID := dev.ID()
+
+	// Evict cached credentials immediately; cleanup must not extend their
+	// lifetime past the connection.
+	p.mu.Lock()
+	delete(p.lastBody, deviceID)
+	p.mu.Unlock()
+
 	// Via MountedPath, so a mount adopted from the kernel is cleaned up too
 	// rather than surviving every disconnect untouched. A native mount left
 	// by a previous daemon session has no live session but is still released
 	// through nativeMountCandidate.
-	if p.MountedPath(deviceID) != "" || p.nativeMountCandidate(deviceID) != "" {
-		p.logger.Info("device disconnected, cleaning up SFTP mount",
-			log.String("device_id", deviceID),
-		)
-		if err := p.Unmount(deviceID); err != nil {
-			p.logger.Warn("failed to unmount on disconnect",
+	//
+	// Resolving the path is cheap (Getfsstat with MNT_NOWAIT); releasing it is
+	// not. A wedged network or FUSE mount can block umount indefinitely, and
+	// this callback runs on the disconnect path before device.disconnected is
+	// published. Start the release and return so the bar learns the device is
+	// gone even when an unmount never completes.
+	if p.MountedPath(deviceID) == "" && p.nativeMountCandidate(deviceID) == "" {
+		return
+	}
+	p.logger.Info("device disconnected, cleaning up SFTP mount",
+		log.String("device_id", deviceID),
+	)
+	call := p.beginUnmount(deviceID)
+	ctx, cancel := context.WithTimeout(context.Background(), disconnectCleanupBudget)
+	go func() {
+		defer cancel()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				p.logger.Warn("failed to unmount on disconnect",
+					log.String("device_id", deviceID),
+					log.Error(call.err),
+				)
+			}
+		case <-ctx.Done():
+			p.logger.Warn("timed out unmounting SFTP on disconnect",
 				log.String("device_id", deviceID),
-				log.Error(err),
+				log.Error(ctx.Err()),
 			)
 		}
-	}
-
-	// Evict cached credentials to prevent slow memory leak.
-	p.mu.Lock()
-	delete(p.lastBody, deviceID)
-	p.mu.Unlock()
+	}()
 }

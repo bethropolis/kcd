@@ -117,6 +117,15 @@ func (p *SftpPlugin) mountWithBodyNamed(ctx context.Context, dev device.Peer, bo
 	if dev.State() != device.StatePaired {
 		return "", errors.New("sftp: refusing to mount for an unpaired device")
 	}
+	// A fast disconnect/reconnect can overlap the previous mount's release.
+	// Mount only after it settles, or report clearly instead of mounting into
+	// a path the old unmount is about to remove.
+	waitCtx, waitCancel := context.WithTimeout(ctx, disconnectCleanupBudget)
+	err := p.waitForUnmount(waitCtx, dev.ID())
+	waitCancel()
+	if err != nil {
+		return "", err
+	}
 	backend, err := sftpBackendForOS(p.cfg.Backend, runtime.GOOS)
 	if err != nil {
 		return "", err

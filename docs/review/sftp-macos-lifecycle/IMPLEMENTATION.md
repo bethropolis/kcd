@@ -219,3 +219,36 @@ considered reviewed:
 Resolve both reports and update their status with test evidence. The native
 macOS/phone checklist above remains for the user after the code issues are
 fixed.
+
+## Reconnect/action follow-up (issue 006)
+
+The first disconnect-state fix cleared `device.sftp` in KCDBar, but the user
+still saw **Unmount** after reconnect and a frozen action until relaunch. The
+remaining path was in the daemon, not the label:
+
+- `Device.Disconnect` calls `SftpPlugin.OnDisconnect` synchronously before it
+  publishes `device.disconnected`. The old callback ran `Unmount`, and a
+  wedged NetFS/WebDAV `umount` could block that event indefinitely. The bar
+  therefore kept its previous mounted state.
+- `sftp_unmount` ran the release on the IPC worker without a response budget.
+  A blocked release left KCDBar's `isPerformingAction` true, which disables
+  every quick action until the app restarts.
+
+Implemented:
+
+- Disconnect cleanup now evicts credentials synchronously and starts a single
+  background release with a 15 s observation budget; the disconnect event is
+  published immediately.
+- Releases are coalesced per device. `UnmountContext` bounds caller wait while
+  the release continues, and `sftp_unmount` returns a clear timeout instead of
+  hanging. A reconnect mount waits for an in-flight release.
+- Snapshots omit `sftp` for a disconnected device. An idempotent unmount of an
+  already-unmounted device publishes `sftp.unmounted` so a stale client card
+  can clear.
+- KCDBar's IPC client has bounded command timeouts (30 s default, 60 s mount,
+  20 s unmount), preventing any future stuck daemon handler from freezing the
+  action state.
+
+Regression coverage: shared in-flight release timeout and `waitForUnmount`
+context behavior, disconnect credential eviction, and snapshot omission for an
+offline device with a mount supplier.

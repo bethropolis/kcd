@@ -22,25 +22,38 @@ Never report native macOS verification Codex did not perform.
 
 ## Active feature
 
-The KCDBar notification-center redesign is implemented at
-[`docs/review/kcdbar-notification-center-redesign/IMPLEMENTATION.md`](docs/review/kcdbar-notification-center-redesign/IMPLEMENTATION.md).
-It adds bounded icon follow-ups, authentic/fallback app icons, the three-part
-card, Reply/actions/overflow, and dismiss feedback. Native Mac/phone checks
-remain.
+The latest user retest (issue 006 and new issue 007) is implemented and awaiting
+native verification:
 
-Media regressions 004 (horizontal switching) and 005 (paused session) are code
-resolved with tests but remain open pending the user's Mac retest. Issue 003's
-seek-timeline fix also still needs native visual verification.
+- Issue 006: the disconnect path no longer waits for SFTP `umount`. The plugin
+  evicts credentials, starts one coalesced background release, and returns so
+  `device.disconnected` is published immediately. `sftp_unmount` has a bounded
+  IPC reply (15 s), KCDBar commands have client timeouts, and snapshots omit
+  `sftp` for disconnected devices. The bar should show **Mount** after a drop,
+  and a stale **Unmount** click must return with an error instead of freezing.
+- Issue 007: `DeviceStore` now notifies the menu-bar/panel on every state
+  commit, replacing the one-shot Observation refresh. Presentation prefers a
+  connected paired device over a pending pair request, so reconnect requests do
+  not leave the discovery glyph stuck.
+- Regression tests cover shared-release timeout/wait, credential eviction,
+  snapshot omission, presentation precedence, and the state callback.
+- Both issues remain open until the user's Mac/phone retest.
 
-SFTP issue 006 (stale Unmount after reconnect) is code resolved: KCDBar clears
-the device's SFTP state on `device.disconnected`, and the next snapshot is the
-authority. Issues 001/002 remain fixed. All native NetFS/phone checks are listed
-in `bridge.md` and `docs/MACOS_TESTING.md`.
+The KCDBar notification-center redesign (icons, card hierarchy, Reply/actions,
+in-flight dismiss) and media 003/004/005 fixes also still await native checks.
+Records live under [`docs/review/`](docs/review/) and
+[`docs/features/issues/`](docs/features/issues/). Issues 001/002 remain fixed.
 
 ## Queued feature
 
-None. Do not start unrelated work until the KCDBar/SFTP native retest lists have
-been completed or explicitly deferred.
+Incoming pairing-request notifications are queued after the current KCDBar
+SFTP reconnect/action and connection-icon issues are retested and recorded.
+The brief is
+[`docs/feature/kcdbar-pairing-request-notifications.md`](docs/feature/kcdbar-pairing-request-notifications.md).
+It specifies native Accept/Deny actions using the existing pairing controller,
+the actual verification key, stale-request protection, and preservation of the
+in-panel controls. The user has authorized planning and handoff, not source-code
+implementation by Codex.
 
 ## Read first
 
@@ -98,6 +111,26 @@ No extra macOS permission is expected for SFTP. For writes, set
 6. Unpair and pair again; expect the next mount to enroll the then-current key.
 7. With writes enabled, create/overwrite/delete from Finder and interrupt an
    upload; expect success and preservation of the original file.
+
+### Latest user results for SFTP issue 006
+
+- Mount and Finder reads passed.
+- Manual unmount/remount twice passed.
+- Daemon restart cleanup and Mount state passed.
+- Disconnect/reconnect failed on the tested build: stale Unmount remained;
+  clicking it froze the bar until relaunch. Root cause and code changes are
+  recorded in issue 006 (disconnect cleanup blocked the event; the IPC reply
+  could wait forever).
+- Two-device test is blocked because only an Unmount action was available;
+  retry after the rebuild.
+- The menu-bar discovery icon did not visibly update after connection; tracked
+  separately in issue 007, with a state-commit callback and presentation
+  precedence fix.
+
+On the rebuilt app and daemon, retest disconnect -> **Mount**, reconnect without
+mounting -> **Mount**, fresh mount -> **Unmount**, and a stale Unmount click
+returning promptly without freezing. Items 4, 6, and 7 above remain pending, as
+does two-device isolation.
 
 ## Pending KCDBar verification
 

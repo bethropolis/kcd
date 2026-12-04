@@ -67,9 +67,10 @@ public actor IPCClient {
         }
     }
 
-    public func call(_ command: String, payload: JSONValue? = nil) async throws -> IPCResponse {
+    public func call(_ command: String, payload: JSONValue? = nil,
+                     timeout: TimeInterval = 30) async throws -> IPCResponse {
         _ = try await hello()
-        return try await sendCommand(command, payload: payload)
+        return try await sendCommand(command, payload: payload, timeout: timeout)
     }
 
     public func pair(deviceID: String, reject: Bool = false) async throws -> String? {
@@ -86,8 +87,10 @@ public actor IPCClient {
         return verificationKey
     }
 
-    public func deviceAction(_ command: String, deviceID: String) async throws {
-        let response = try await call(command, payload: .object(["deviceId": .string(deviceID)]))
+    public func deviceAction(_ command: String, deviceID: String,
+                             timeout: TimeInterval = 30) async throws {
+        let response = try await call(command, payload: .object(["deviceId": .string(deviceID)]),
+                                      timeout: timeout)
         guard response.ok else {
             throw IPCClientError.daemon(response.error ?? "\(command) failed", code: response.code)
         }
@@ -104,7 +107,9 @@ public actor IPCClient {
     }
 
     public func mountSFTP(deviceID: String) async throws -> String {
-		let response = try await call("sftp_mount_local", payload: .object(["deviceId": .string(deviceID)]))
+		let response = try await call("sftp_mount_local",
+		                              payload: .object(["deviceId": .string(deviceID)]),
+		                              timeout: 60)
 		guard response.ok else {
 			throw IPCClientError.daemon(response.error ?? "SFTP mount failed", code: response.code)
 		}
@@ -116,7 +121,9 @@ public actor IPCClient {
     }
 
     public func unmountSFTP(deviceID: String) async throws {
-        try await deviceAction("sftp_unmount", deviceID: deviceID)
+        // The daemon bounds the release at 15s; leave headroom for the reply
+        // so one wedged NetFS unmount cannot leave every action disabled.
+        try await deviceAction("sftp_unmount", deviceID: deviceID, timeout: 20)
     }
 
     public func mprisAction(deviceID: String, player: String, action: String? = nil,
@@ -181,7 +188,7 @@ public actor IPCClient {
                 "apiVersions": .array([.integer(Int64(Self.apiVersion))]),
                 "keepAlive": .boolean(true),
             ])
-            let response = try await sendCommand("hello", payload: payload)
+            let response = try await sendCommand("hello", payload: payload, timeout: 30)
             guard response.ok, let data = response.data else {
                 throw IPCClientError.daemon(response.error ?? "daemon returned an empty hello response", code: response.code)
             }
@@ -199,7 +206,8 @@ public actor IPCClient {
         }
     }
 
-    private func sendCommand(_ command: String, payload: JSONValue?) async throws -> IPCResponse {
+    private func sendCommand(_ command: String, payload: JSONValue?,
+                             timeout: TimeInterval) async throws -> IPCResponse {
         guard let connection = commandConnection else {
             throw IPCClientError.disconnected
         }
@@ -208,6 +216,16 @@ public actor IPCClient {
         let request = IPCRequest(cmd: command, id: id, payload: payload)
         var frame = try JSONEncoder().encode(request)
         frame.append(0x0A)
+
+        // A daemon handler stuck on a wedged filesystem must not leave the
+        // caller suspended forever. The pending entry is removed so a late
+        // reply is ignored instead of resuming a freed continuation.
+        let watchdog = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(timeout))
+            guard !Task.isCancelled else { return }
+            self?.failRequest(String(id), error: IPCClientError.timeout)
+        }
+        defer { watchdog.cancel() }
 
         return try await withCheckedThrowingContinuation { continuation in
             pending[String(id)] = continuation
@@ -326,6 +344,7 @@ public actor IPCClient {
 public enum IPCClientError: LocalizedError {
     case disconnected
     case resyncRequired
+    case timeout
     case daemon(String, code: String?)
     case invalidResponse(String)
 
@@ -335,6 +354,8 @@ public enum IPCClientError: LocalizedError {
             return "kcd daemon connection closed"
         case .resyncRequired:
             return "kcd event history expired; requesting a fresh snapshot"
+        case .timeout:
+            return "kcd daemon did not respond in time"
         case .daemon(let message, let code):
             if let code { return "\(message) (\(code))" }
             return message
