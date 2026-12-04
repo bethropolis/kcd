@@ -46,14 +46,17 @@ which is how the [projects in Community](#community) are built.
 Discovery is dual-mode: **UDP broadcast** (port 1716) and **mDNS/Zeroconf** (`_kdeconnect._udp`), so `kcd` works on both simple home networks and restricted environments (corporate Wi-Fi, Docker, university networks) where broadcast packets are dropped.
 
 macOS supports pairing, ping, file sharing, text clipboard sync, notifications,
-system volume, battery status, and ringing the Mac. SFTP has macOS platform code
-and requires a compatible SSHFS package plus macFUSE; live mounting has not yet
-been verified. Remote mouse and keyboard input uses native Core Graphics events
-and requires Device Control and Data Access permission. Presenter pointer
-control uses the same native input path.
-Live latency and Retina-coordinate alignment still need testing. Local MPRIS media control,
-digitizer input, and locking are not supported on macOS. macOS notifications
-cannot be closed or replaced.
+system volume, battery status, and ringing the Mac. SFTP mounts natively through
+the built-in WebDAV client and requires no macFUSE or SSHFS installation. The
+phone mount was verified on an iTel RS4; writable transfers remain opt-in and
+need broader real-device testing. Remote mouse and keyboard input uses native
+Core Graphics events and requires Device Control and Data Access permission.
+Presenter pointer control uses the same native input path. Apple Music.app can
+be controlled from a phone through JavaScript for Automation after granting Automation
+permission; this path and Retina-coordinate alignment still need live testing.
+Digitizer input and remote unlocking are not supported on macOS. Notifications
+cannot be closed or replaced. Pairing and broad plugin interoperability still
+need live KDE Connect device verification; see [macOS testing](docs/MACOS_TESTING.md).
 
 > [!NOTE]
 > Broadcast is off by default. It only runs during `kcd pair` (listen mode) and stops immediately after. The UDP/mDNS **listener** stays always-on, so paired devices reconnect automatically via remembered IPs at 0.0% idle CPU.
@@ -286,7 +289,7 @@ download_dir = "~/Downloads/kcd"
 
 [sftp]
 # auto_open    = true
-# read_only    = false          # mount read-only, so deletions cannot reach the phone
+# read_only    = true           # macOS defaults to read-only pending phone write tests; Linux keeps its prior default
 # mount_dir    = "/run/user/1000/kcd/mnt"   # keep mounts out of folders you wipe in bulk
 
 [commands]

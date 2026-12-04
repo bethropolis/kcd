@@ -51,5 +51,6 @@ func systemMounts() ([]mountEntry, error) {
 
 func isFuseFilesystem(fsType string) bool {
 	return fsType == "macfuse" || fsType == "osxfuse" ||
-		fsType == "fuse.sshfs" || len(fsType) > len("macfuse_") && fsType[:len("macfuse_")] == "macfuse_"
+		fsType == "fuse.sshfs" || fsType == "webdav" ||
+		len(fsType) > len("macfuse_") && fsType[:len("macfuse_")] == "macfuse_"
 }

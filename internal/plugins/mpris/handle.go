@@ -45,6 +45,9 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		// The phone asks for truth: heal drift async first (the answer goes
 		// from the current map), keeping Handle non-blocking per contract.
 		p.requestReconcile()
+		if p.nativeMedia != nil {
+			go p.refreshNativePlayers(p.watchCtx)
+		}
 		return p.sendPlayerList(dev)
 	}
 
@@ -141,7 +144,7 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		tracker.lastPositionAt = time.Now()
 		tracker.playing = body.IsPlaying
 		state.PosAnchorMs = tracker.lastPositionAt.UnixMilli()
-		shouldPublish := shouldPublishRemoteState(p.remoteStates[dev.ID()], state)
+		shouldPublish := shouldPublishRemoteState(time.Now().UnixMilli(), p.remoteStates[dev.ID()], state)
 		p.remoteStates[dev.ID()] = state
 		p.remoteStateTimes[dev.ID()] = time.Now()
 		p.mu.Unlock()
@@ -171,7 +174,7 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 	return nil
 }
 
-func shouldPublishRemoteState(last, current *NowPlaying) bool {
+func shouldPublishRemoteState(nowMs int64, last, current *NowPlaying) bool {
 	if last == nil {
 		return true
 	}
@@ -182,5 +185,6 @@ func shouldPublishRemoteState(last, current *NowPlaying) bool {
 		last.AlbumArtUrl != current.AlbumArtUrl ||
 		last.PlaybackStatus != current.PlaybackStatus ||
 		last.IsPlaying != current.IsPlaying ||
-		last.Volume != current.Volume
+		last.Volume != current.Volume ||
+		positionDrifted(nowMs, current, last)
 }

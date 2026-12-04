@@ -254,6 +254,7 @@ type ShareConfig struct {
 }
 
 type SFTPConfig struct {
+	Backend                string       `toml:"backend"`
 	MountDir               string       `toml:"mount_dir"`
 	CredentialsTimeoutSecs int          `toml:"credentials_timeout_secs"`
 	CredentialsTimeout     FlexDuration `toml:"credentials_timeout" json:"-"`
@@ -263,8 +264,8 @@ type SFTPConfig struct {
 	AutoOpen               bool         `toml:"auto_open"`
 	OpenCommand            string       `toml:"open_command"`
 	ExtraSshfsOpts         []string     `toml:"extra_sshfs_opts"`
-	// ReadOnly mounts the device's filesystem read-only by default. --ro on a
-	// single mount request overrides this either way.
+	// ReadOnly defaults to true on macOS until writable phone mounts pass device
+	// testing. Linux keeps its previous writable default; --ro can override it.
 	ReadOnly bool `toml:"read_only"`
 }
 
@@ -370,13 +371,17 @@ func (c *ShareConfig) Defaults() {
 }
 
 func (c *SFTPConfig) Defaults() {
+	c.Backend = "auto"
 	c.MountDir = DefaultMountDir()
 	c.CredentialsTimeoutSecs = 20
 	c.KeepaliveIntervalSecs = 15
 	c.KeepaliveCount = 3
 	c.AutoOpen = true
 	c.OpenCommand = defaultOpener()
+	c.ReadOnly = defaultSFTPReadOnly(runtime.GOOS)
 }
+
+func defaultSFTPReadOnly(goos string) bool { return goos == "darwin" }
 
 func defaultOpener() string { return defaultOpenerFor(runtime.GOOS) }
 

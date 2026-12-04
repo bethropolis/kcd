@@ -22,23 +22,24 @@ func TestPortChecksUseConfiguredPort(t *testing.T) {
 
 func TestDarwinDesktopDependencies(t *testing.T) {
 	available := map[string]bool{"osascript": true, "pbcopy": true, "pbpaste": true, "afplay": true}
-	checks := desktopDependencyChecks("darwin", false, func(name string) (string, error) {
+	checks := desktopDependencyChecks("darwin", false, "auto", func(name string) (string, error) {
 		if available[name] {
 			return "/usr/bin/" + name, nil
 		}
 		return "", errors.New("missing")
 	})
-	if len(checks) != 5 {
-		t.Fatalf("got %d dependency checks, want 5", len(checks))
+	if len(checks) != 4 {
+		t.Fatalf("got %d dependency checks, want 4 without an SSHFS backend", len(checks))
 	}
 	for _, check := range checks[:4] {
 		if !check.Pass || check.Optional {
 			t.Errorf("required macOS dependency check = %+v", check)
 		}
 	}
-	for _, check := range checks[4:] {
-		if check.Pass || !check.Optional || !strings.Contains(check.Detail, "install") {
-			t.Errorf("optional macOS dependency check = %+v", check)
-		}
+	sshfs := desktopDependencyChecks("darwin", false, "sshfs", func(name string) (string, error) {
+		return "", errors.New("missing")
+	})
+	if len(sshfs) != 5 || sshfs[4].Pass || !sshfs[4].Optional || !strings.Contains(sshfs[4].Detail, "macFUSE") {
+		t.Errorf("explicit SSHFS dependency check = %+v", sshfs)
 	}
 }

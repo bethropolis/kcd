@@ -2,8 +2,8 @@
 
 This report summarizes the macOS support added to kcd, how Linux desktop
 commands map to macOS tools, the system dependencies involved, and the current
-feature limits. The implementation keeps `CGO_ENABLED=0` and adds no Go module
-dependencies.
+feature limits. The implementation keeps `CGO_ENABLED=0`. The native SFTP
+backend uses the Go SSH/SFTP and WebDAV modules approved for that implementation.
 
 ## Platform and verification
 
@@ -23,11 +23,12 @@ dependencies.
 |---|---|---|
 | Pairing, discovery, ping, file sharing | Implemented | Daemon and phone testing are tracked separately in `MACOS_TESTING.md`; file sharing has not been confirmed in the latest user test. |
 | Clipboard, notifications, volume, battery, ring | Implemented | Platform tests and local tool checks pass. The user confirmed a phone notification reached kcd at least once. |
-| SFTP mounts | Darwin code implemented | Package tests and cross-compiles pass. A live mount is unverified because SSHFS and macFUSE are not installed. |
+| SFTP mounts | Native WebDAV backend plus selectable SSHFS backend | A read-only mount and browse succeeded with an iTel RS4 without macFUSE or SSHFS. Writes remain opt-in pending device testing. |
 | Remote mouse and keyboard | Native Core Graphics backend implemented | Native input is CGO-free and does not require an external pointer utility. The user confirmed pointer movement and clicks; scroll, keyboard, and Retina alignment still need live checks. |
 | Presenter | Native Core Graphics pointer backend implemented | Finder bounds query remains via osascript. The user confirmed pointer movement; Retina alignment still needs live verification. |
 | Lock | macOS sleep-and-lock request implemented | `pmset displaysleepnow` has not been run during implementation. Locking depends on the user's immediate-password-after-sleep setting; unlock and lock-state queries are unsupported. |
-| Digitizer and Mac media control | Unsupported | Digitizer relies on Linux `uinput`; Mac media control relies on a D-Bus media service. |
+| Apple Music.app control and call pause/resume | Native JavaScript for Automation backend implemented | Fake-runner tests cover state parsing, action routing, and call pause/resume; live automation permission and phone control have not been verified. Other Mac players remain unsupported. |
+| Digitizer | Unsupported | The current plugin relies on Linux `uinput`; a virtual tablet device is not provided by the macOS pointer backend. |
 
 This status separates code and automated checks from device-level checks. A
 passing build does not mean that a feature has been exercised with a phone or
@@ -44,7 +45,7 @@ with a required third-party driver.
 | Read local battery | Linux power-supply sysfs | `pmset -g batt` | A shared parser handles percentage and charging state. Desktops without an internal battery report no battery. |
 | Ring the Mac | `paplay`, `play`, or `aplay` with a discovered sound file | `afplay /System/Library/Sounds/Ping.aiff` | Repeats within a bounded background context. |
 | Lock the Mac | `loginctl lock-session` | `pmset displaysleepnow` | Only locks when macOS requires a password immediately after sleep; state queries return the unknown fallback `false`, and remote unlock is unsupported. |
-| Detect and release SFTP mounts | `/proc/mounts`, `/proc/<pid>/cmdline`, `fusermount` | `unix.Getfsstat`, `ps -axo pid=,command= -ww`, `umount`, then guarded `diskutil unmount force` | Requires a compatible SSHFS package and macFUSE driver; no live mount has been tested yet. Linux continues to use `/proc` and `fusermount`. |
+| Detect and release SFTP mounts | `/proc/mounts`, `/proc/<pid>/cmdline`, `fusermount` | Native WebDAV through NetFS, `unix.Getfsstat`, `umount`, then guarded `diskutil unmount force` | Default `auto` backend needs no driver; optional SSHFS still requires macFUSE. Linux continues to use `/proc` and `fusermount`. |
 | Remote mouse and keyboard | `uinput`, `xdotool`, or `ydotool` | Native Core Graphics events on macOS | Requires Device Control and Data Access permission for the process running kcd. Native input avoids per-event subprocess launches and supports scroll and middle-click. |
 | Presenter cursor | `xdpyinfo`/`wlr-randr` and `ydotool`/`xdotool` | `osascript` reads Finder desktop bounds; Core Graphics posts the cursor event | Uses the desktop bounds directly, including the desktop origin; no Retina multiplier is applied. Visual coordinate alignment still needs live testing. |
 | Runtime socket directory | `/run/user/<uid>` or `XDG_RUNTIME_DIR` | `~/Library/Caches/kcd-run` when XDG is unset | `XDG_RUNTIME_DIR` still takes precedence. Socket paths are checked against the Darwin limit before bind. |
@@ -54,13 +55,12 @@ with a required third-party driver.
 
 Milestone A uses macOS-provided command-line tools: `open`, `osascript`,
 `pbcopy`, `pbpaste`, `pmset`, and `afplay`. The doctor checks the required
-tools `osascript`, `pbcopy`, `pbpaste`, and `afplay`; it reports `sshfs` and
-`sshfs` as optional because it is only needed for SFTP mounts.
+tools `osascript`, `pbcopy`, `pbpaste`, and `afplay`; it checks for `sshfs`
+only when the optional SSHFS backend is selected.
 
-No third-party driver or kernel extension is installed on this Mac. SFTP now
-has Darwin-specific mount detection, SSHFS process lookup, and unmount handling
-in code, but has not been exercised with a live mount. Testing that path
-requires a compatible `sshfs` package and macFUSE. Remote mouse and keyboard
+No third-party driver or kernel extension is installed on this Mac. Native
+SFTP mounting and browsing were exercised with a live phone. Writable transfers
+and large-file behavior remain unverified on-device. Remote mouse and keyboard
 input uses native Core Graphics events and requires Device Control and Data
 Access permission. These permissions are managed by the Mac user; kcd does not
 install drivers or grant permissions itself.
@@ -90,9 +90,11 @@ does not already exist. It does not overwrite existing settings.
 - Volume, battery status, and ringing use the built-in macOS tools above.
 - The digitizer plugin is not registered on macOS because it depends on Linux
   `uinput`.
-- MPRIS remains registered so kcd can control phone media; controlling Mac
-  media still requires a D-Bus media service and is unsupported here.
-- SFTP has Darwin code but still needs live macFUSE/SSHFS verification.
+- MPRIS remains registered so kcd can control phone media. The phone can also
+  control Apple Music.app via AppleScript after macOS grants Automation
+  permission. Music call pause/resume uses the telephony events; other players
+  remain unsupported, and the live Apple Music path remains unverified.
+- SFTP uses native WebDAV by default on macOS; writable mode and large-file transfers still need live verification.
 - The earlier cliclick backend handled movement, left/right clicks, drag,
   typing, modifiers, and mapped special keys. The current candidate uses native
   Core Graphics. Native live input and Retina alignment need verification. The

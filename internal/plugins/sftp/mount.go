@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,18 +34,9 @@ func buildSSHFSArgs(body SftpBody, remotePath, mountPoint string, uid, gid int, 
 }
 
 func buildSSHFSArgsForOS(goos string, body SftpBody, remotePath, mountPoint string, uid, gid int, keepaliveInterval, keepaliveCount int, extraOpts []string, readOnly bool) ([]string, error) {
-	if !sshUserPattern.MatchString(body.User) || len(body.User) > 64 {
-		return nil, fmt.Errorf("sftp: refusing suspicious ssh user %q", body.User)
-	}
-	if body.IP == "" || strings.HasPrefix(body.IP, "-") {
-		return nil, fmt.Errorf("sftp: refusing suspicious ssh host %q", body.IP)
-	}
-	if net.ParseIP(body.IP) == nil && (!sshHostPattern.MatchString(body.IP) || len(body.IP) > 253) {
-		return nil, fmt.Errorf("sftp: refusing invalid ssh host %q", body.IP)
-	}
-	port, err := strconv.Atoi(strings.TrimSpace(body.Port.String()))
-	if err != nil || port < 1 || port > 65535 {
-		return nil, fmt.Errorf("sftp: refusing invalid ssh port %q", body.Port.String())
+	port, err := validateSFTPCredentials(SftpBody{IP: body.IP, Port: body.Port, User: body.User})
+	if err != nil {
+		return nil, err
 	}
 	if remotePath == "" || strings.HasPrefix(remotePath, "-") {
 		return nil, fmt.Errorf("sftp: refusing suspicious remote path %q", remotePath)
@@ -118,9 +108,38 @@ func sshfsHintForOS(goos, msg string) string {
 	}
 }
 
-// mountWithBody performs the sshfs mount, defaulting to the first volume;
-// returns the local browse path.
-func (p *SftpPlugin) mountWithBody(ctx context.Context, deviceID string, body SftpBody, volumePath string, readOnly bool) (string, error) {
+func (p *SftpPlugin) mountWithBodyNamed(ctx context.Context, deviceID, deviceName string, body SftpBody, volumePath string, readOnly bool) (string, error) {
+	backend, err := sftpBackendForOS(p.cfg.Backend, runtime.GOOS)
+	if err != nil {
+		return "", err
+	}
+	if backend == "native" {
+		return p.mountNativeDarwin(ctx, deviceID, deviceName, body, volumePath, readOnly)
+	}
+	return p.mountWithSSHFS(ctx, deviceID, body, volumePath, readOnly)
+}
+
+func sftpBackendForOS(configured, goos string) (string, error) {
+	if configured == "" || configured == "auto" {
+		if goos == "darwin" {
+			return "native", nil
+		}
+		return "sshfs", nil
+	}
+	switch configured {
+	case "native":
+		if goos != "darwin" {
+			return "", fmt.Errorf("sftp: native backend is only available on macOS")
+		}
+	case "sshfs":
+	case "auto":
+	default:
+		return "", fmt.Errorf("sftp: invalid backend %q", configured)
+	}
+	return configured, nil
+}
+
+func (p *SftpPlugin) mountWithSSHFS(ctx context.Context, deviceID string, body SftpBody, volumePath string, readOnly bool) (string, error) {
 	mountPoint := p.mountPointFor(deviceID)
 	if mountPoint == "" {
 		return "", fmt.Errorf("sftp: device ID produces an unsafe mount path")

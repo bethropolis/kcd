@@ -53,10 +53,6 @@ struct PanelView: View {
         DeviceStoreReducer.firstConnectedDevice(in: devices)
     }
 
-    private var primaryMediaDeviceID: String? {
-        selectedMedia?.device.id
-    }
-
     private var mediaChoices: [(device: KCDDeviceSummary, media: KCDMediaState)] {
         DeviceStoreReducer.orderedPairedDevices(in: devices).compactMap { device in
             guard device.connected, let media = device.media, hasTrack(media) else { return nil }
@@ -249,12 +245,6 @@ struct PanelView: View {
     @ViewBuilder
     private func expandedDeviceDetails(_ device: KCDDeviceSummary) -> some View {
         VStack(alignment: .leading, spacing: 7) {
-            if device.id != primaryMediaDeviceID, let media = device.media, hasTrack(media) {
-                MediaCardView(media: media, deviceID: device.id,
-                              connected: device.connected && !daemonStopped,
-                              pluginEnabled: capabilities?.plugins["MPRIS"] != false,
-                              isPanelOpen: isPanelOpen, actions: quickActions, layout: .compact)
-            }
             HStack(spacing: 12) {
                 if let battery = device.battery {
                     Label("\(battery.charge)%\(battery.charging ? " Charging" : "")", systemImage: "battery.100percent")

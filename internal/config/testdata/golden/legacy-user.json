@@ -98,6 +98,7 @@
     "Overwrite": false
   },
   "SFTP": {
+    "Backend": "auto",
     "MountDir": "/golden/runtime/kcd/mnt",
     "CredentialsTimeoutSecs": 20,
     "KeepaliveIntervalSecs": 15,

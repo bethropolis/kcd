@@ -22,6 +22,29 @@ func newTestPlugin(t *testing.T, mountDir string) *SftpPlugin {
 	return NewSftpPlugin(cfg, nil, log.NewTest(t))
 }
 
+func TestSFTPBackendForOS(t *testing.T) {
+	tests := []struct {
+		configured string
+		goos       string
+		want       string
+		wantErr    bool
+	}{
+		{"auto", "darwin", "native", false},
+		{"", "darwin", "native", false},
+		{"auto", "linux", "sshfs", false},
+		{"sshfs", "darwin", "sshfs", false},
+		{"sshfs", "linux", "sshfs", false},
+		{"native", "linux", "", true},
+		{"invalid", "darwin", "", true},
+	}
+	for _, tc := range tests {
+		got, err := sftpBackendForOS(tc.configured, tc.goos)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("sftpBackendForOS(%q, %q) = %q, %v; want %q, error=%v", tc.configured, tc.goos, got, err, tc.want, tc.wantErr)
+		}
+	}
+}
+
 // Mounting an already-mounted device must not reach sshfs. Verified without a
 // real sshfs by pointing an existing mount entry at the path: a second mount
 // returns that path instead of trying to exec over it.
@@ -38,7 +61,7 @@ func TestMountWithBody_IsIdempotent(t *testing.T) {
 
 	body := SftpBody{IP: "192.168.1.42", Port: "1776", User: "u0_a123", Password: "x", Path: "/storage/emulated/0"}
 
-	got, err := p.mountWithBody(context.Background(), "dev1", body, "", false)
+	got, err := p.mountWithSSHFS(context.Background(), "dev1", body, "", false)
 	if err != nil {
 		t.Fatalf("second mount should succeed by reusing the mount point, got: %v", err)
 	}
@@ -134,7 +157,7 @@ func TestMountStateEventsPublished(t *testing.T) {
 	mountPoint := "/mnt/kcd-sftp-dev1"
 	useFakeMountTable(t, "phone:/storage/emulated/0 "+mountPoint+" fuse.sshfs rw 0 0\n")
 	p.mountPoints["dev1"] = mountPoint
-	if _, err := p.mountWithBody(context.Background(), "dev1", SftpBody{}, "", false); err != nil {
+	if _, err := p.mountWithSSHFS(context.Background(), "dev1", SftpBody{}, "", false); err != nil {
 		t.Fatalf("idempotent mount: %v", err)
 	}
 	select {
@@ -409,7 +432,7 @@ func TestMountWithBody_DoesNotReuseStaleMount(t *testing.T) {
 	}
 
 	body := SftpBody{IP: "192.168.1.42", Port: "1776", User: "u0_a123", Password: "x", Path: "/storage/emulated/0"}
-	got, err := p.mountWithBody(context.Background(), "dev1", body, "", false)
+	got, err := p.mountWithSSHFS(context.Background(), "dev1", body, "", false)
 	if err != nil {
 		t.Fatalf("mountWithBody failed: %v", err)
 	}
@@ -432,7 +455,7 @@ func TestMountWithBody_RunSSHFSFailureCleansUpAndReturnsError(t *testing.T) {
 	}
 
 	body := SftpBody{IP: "192.168.1.42", Port: "1776", User: "u0_a123", Password: "x", Path: "/storage/emulated/0"}
-	_, err := p.mountWithBody(context.Background(), "dev1", body, "", false)
+	_, err := p.mountWithSSHFS(context.Background(), "dev1", body, "", false)
 	if err == nil {
 		t.Fatal("expected mountWithBody to fail")
 	}

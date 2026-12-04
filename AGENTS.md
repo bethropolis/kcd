@@ -300,8 +300,8 @@ a check passed without running it.
 | Area | Status |
 |---|---|
 | **Un-arming the phone** | Not possible. Android's `haveMessagesBeenRequested` is set by any `sms.request*` packet and nothing clears it, so the phone pushes every new message for the life of the connection. kcd's only lever is consent: unfiltered subscribers never receive the opt-in SMS types, so an incidental `kcd watch` doesn't arm the phone. Once armed, ending it requires disabling the plugin on the phone. |
-| **macOS device verification** | Pairing and plugin interoperability with a KDE Connect phone have not been verified yet. See `docs/MACOS_TESTING.md`; don't report the macOS milestone as fully validated until those checks pass. |
-| **macOS desktop features** | Mac media control and digitizer are unsupported or deferred. SFTP requires macFUSE/SSHFS and live verification. Remote input, Presenter, and conditional screen lock have code support but still need device-level checks. |
+| **macOS device verification** | Pairing and broad plugin interoperability with a KDE Connect phone are not fully verified. See `docs/MACOS_TESTING.md`; don't report the macOS milestone as fully validated until those checks pass. |
+| **macOS desktop features** | Apple Music.app control and call pause/resume are implemented but still need live Automation permission and phone verification; other Mac players and digitizer remain unsupported. Native SFTP mounting has been verified read-only on an iTel RS4; macOS writes remain opt-in pending device tests, while Linux keeps its prior writable default. The SFTP host fingerprint is logged and checked during reconnection within one mount, but phone-restart stability and persistent per-device pinning have not been verified. Remote input and Presenter have partial live confirmation; scroll, keyboard, Retina alignment, and conditional screen lock still need device-level checks. |
 
 ## Common Issues
 

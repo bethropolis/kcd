@@ -103,8 +103,16 @@ public actor IPCClient {
         }
     }
 
-    public func mountSFTP(deviceID: String) async throws {
-        try await deviceAction("sftp_mount", deviceID: deviceID)
+    public func mountSFTP(deviceID: String) async throws -> String {
+		let response = try await call("sftp_mount_local", payload: .object(["deviceId": .string(deviceID)]))
+		guard response.ok else {
+			throw IPCClientError.daemon(response.error ?? "SFTP mount failed", code: response.code)
+		}
+		guard case .object(let data)? = response.data,
+			  case .string(let path)? = data["path"] else {
+			throw IPCClientError.daemon("SFTP mount succeeded without returning a mount path", code: nil)
+		}
+		return path
     }
 
     public func unmountSFTP(deviceID: String) async throws {

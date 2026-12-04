@@ -72,7 +72,16 @@ func TestHandleDeduplicatesRemoteMPRISUpdates(t *testing.T) {
 		t.Fatalf("expected position tracker to update to at least %d, got %d", positionOnly.Pos, got.Pos)
 	}
 
-	changed := positionOnly
+	// A seek changes position well beyond normal phone extrapolation drift.
+	// Watch clients need that position-only update to redraw the timeline.
+	seeked := positionOnly
+	seeked.Pos = 45_000
+	if err := plugin.Handle(context.Background(), dev, newMPRISPacket(t, seeked)); err != nil {
+		t.Fatal(err)
+	}
+	expectEvent(t, sub)
+
+	changed := seeked
 	changed.Title = "Blue Flame"
 	if err := plugin.Handle(context.Background(), dev, newMPRISPacket(t, changed)); err != nil {
 		t.Fatal(err)

@@ -95,6 +95,7 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var model: KCDBarModel!
     private var statusItem: NSStatusItem!
     private var statusDropView: KCDStatusDropView!
+    private var statusButtonSquircleMask: CAShapeLayer?
     private var statusObservation: AnyCancellable?
     private var panel: KCDPanelWindow!
     private var panelHost: KCDPanelHostingController!
@@ -221,6 +222,7 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         let height = min(availableHeight, max(170, fitted.height))
         panel.setFrame(panelFrame(size: NSSize(width: 320, height: height), screen: button.window?.screen), display: true)
         model.isPanelOpen = true
+        updateStatusItemBackground()
         installClickMonitors()
         panel.makeKeyAndOrderFront(nil)
         panelDidShow()
@@ -231,6 +233,7 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         removeClickMonitors()
         panel.orderOut(nil)
         panelDidClose()
+        updateStatusItemBackground()
     }
 
     private func panelDidShow() {
@@ -316,28 +319,82 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         button.title = ""
         button.setAccessibilityLabel(accessibleStatus)
         button.setAccessibilityHelp("Opens KCDBar phone controls")
-        let batteryDigits = model.isDropTargeted || !model.preferences.showBatteryPercentage ||
-            presentation.symbolName == "iphone.slash" ? "" : (presentation.batteryText ?? "").filter(\.isNumber)
-        let fixedBatteryDigits = batteryDigits.isEmpty ? "   " : String(repeating: " ", count: max(0, 3 - batteryDigits.count)) + batteryDigits
-        button.attributedTitle = NSAttributedString(string: fixedBatteryDigits, attributes: [
-            .font: NSFont.monospacedDigitSystemFont(ofSize: 9, weight: .regular),
+        let showBattery = !model.isDropTargeted && model.preferences.showBatteryPercentage &&
+            presentation.symbolName != "iphone.slash"
+        let battery = showBattery ? connectedDevices.first?.battery : nil
+        let batteryText = battery.map { String(format: "%3d%%", $0.charge) } ?? "   "
+        let titleAttributes: [NSAttributedString.Key: Any] = [
+            .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
             .foregroundColor: NSColor.labelColor,
-        ])
+        ]
+        let title = NSMutableAttributedString(string: batteryText, attributes: titleAttributes)
+        if battery?.charging == true,
+           let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Charging") {
+            title.append(NSAttributedString(string: " ", attributes: titleAttributes))
+            let attachment = NSTextAttachment()
+            attachment.image = bolt
+            attachment.bounds = NSRect(x: 0, y: 0, width: 9, height: 11)
+            title.append(NSAttributedString(attachment: attachment))
+        }
+        button.attributedTitle = title
         statusItem.length = NSStatusItem.variableLength
+        updateStatusItemBackground()
         if button.contentTintColor != nil { button.contentTintColor = nil }
         updatePlaybackAnimationTimer(isAnimating: animatePlayback)
         if statusDropView?.frame != button.bounds { statusDropView?.frame = button.bounds }
     }
 
+    private func updateStatusItemBackground() {
+        guard let button = statusItem?.button else { return }
+        button.wantsLayer = true
+        (button.cell as? NSButtonCell)?.highlightsBy = []
+        if statusButtonSquircleMask == nil {
+            let mask = CAShapeLayer()
+            mask.fillColor = NSColor.white.cgColor
+            statusButtonSquircleMask = mask
+            button.layer?.mask = mask
+        }
+        statusButtonSquircleMask?.frame = button.bounds
+        statusButtonSquircleMask?.path = squirclePath(in: button.bounds, radius: 8)
+        button.layer?.backgroundColor = isPanelOpen
+            ? NSColor.labelColor.withAlphaComponent(0.12).cgColor
+            : NSColor.clear.cgColor
+    }
+
+    private func squirclePath(in rect: CGRect, radius: CGFloat) -> CGPath {
+        let path = CGMutablePath()
+        let r = min(radius, min(rect.width, rect.height) / 2)
+        let control = r * 0.38
+        path.move(to: CGPoint(x: rect.minX + r, y: rect.minY))
+        path.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        path.addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + r),
+                      control1: CGPoint(x: rect.maxX - r + control, y: rect.minY),
+                      control2: CGPoint(x: rect.maxX, y: rect.minY + r - control))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        path.addCurve(to: CGPoint(x: rect.maxX - r, y: rect.maxY),
+                      control1: CGPoint(x: rect.maxX, y: rect.maxY - r + control),
+                      control2: CGPoint(x: rect.maxX - r + control, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.minX + r, y: rect.maxY))
+        path.addCurve(to: CGPoint(x: rect.minX, y: rect.maxY - r),
+                      control1: CGPoint(x: rect.minX + r - control, y: rect.maxY),
+                      control2: CGPoint(x: rect.minX, y: rect.maxY - r + control))
+        path.addLine(to: CGPoint(x: rect.minX, y: rect.minY + r))
+        path.addCurve(to: CGPoint(x: rect.minX + r, y: rect.minY),
+                      control1: CGPoint(x: rect.minX, y: rect.minY + r - control),
+                      control2: CGPoint(x: rect.minX + r - control, y: rect.minY))
+        path.closeSubpath()
+        return path
+    }
+
     private func playbackBars(phase: Double, animated: Bool) -> NSImage {
-        let heights = (0..<10).map { index -> CGFloat in
-            guard animated else { return [4, 5, 3, 6, 4, 5, 3, 6, 4, 5][index] }
+        let heights = (0..<8).map { index -> CGFloat in
+            guard animated else { return [4, 5, 3, 6, 4, 5, 3, 6][index] }
             let bar = Double(index)
             let primary = sin(phase * (1.8 + bar * 0.09) + bar * 1.17)
             let secondary = sin(phase * 0.73 - bar * 0.61)
             return CGFloat(3.5 + abs(primary * 0.72 + secondary * 0.28) * 11)
         }
-        let image = NSImage(size: NSSize(width: 27, height: 18), flipped: false) { rect in
+        let image = NSImage(size: NSSize(width: 22, height: 18), flipped: false) { rect in
             let glow = NSShadow()
             glow.shadowColor = NSColor.systemPurple.withAlphaComponent(0.32)
             glow.shadowBlurRadius = 2
@@ -345,8 +402,8 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             NSColor(calibratedRed: 0.86, green: 0.79, blue: 1.0, alpha: 0.94).setFill()
             for (index, height) in heights.enumerated() {
                 let x = 1.0 + CGFloat(index) * 2.55
-                let bar = NSBezierPath(roundedRect: NSRect(x: x, y: (rect.height - height) / 2, width: 1.65, height: height),
-                                       xRadius: 0.825, yRadius: 0.825)
+                let bar = NSBezierPath(roundedRect: NSRect(x: x, y: (rect.height - height) / 2, width: 2.1, height: height),
+                                       xRadius: 1.05, yRadius: 1.05)
                 bar.fill()
             }
             return true

@@ -18,10 +18,12 @@ func NewSftpPlugin(cfg config.SFTPConfig, bus *events.Bus, logger log.Logger) *S
 		bus:           bus,
 		logger:        logger.With(log.String("plugin", "sftp")),
 		lastBody:      make(map[string]SftpBody),
+		deviceNames:   make(map[string]string),
 		pending:       make(map[string]chan sftpResult),
 		mountPoints:   make(map[string]string),
 		mountReadOnly: make(map[string]bool),
 		mountPIDs:     make(map[string]int),
+		nativeMounts:  make(map[string]*nativeMount),
 	}
 	p.runSSHFS = p.defaultRunSSHFS
 	return p
@@ -32,7 +34,11 @@ func (p *SftpPlugin) Timeout() time.Duration  { return 5 * time.Second }
 func (p *SftpPlugin) IncomingTypes() []string { return []string{"kdeconnect.sftp"} }
 func (p *SftpPlugin) OutgoingTypes() []string { return []string{"kdeconnect.sftp.request"} }
 
-func (p *SftpPlugin) OnConnect(_ device.Peer) {}
+func (p *SftpPlugin) OnConnect(dev device.Peer) {
+	p.mu.Lock()
+	p.deviceNames[dev.ID()] = dev.Name()
+	p.mu.Unlock()
+}
 
 func (p *SftpPlugin) OnDisconnect(dev device.Peer) {
 	deviceID := dev.ID()

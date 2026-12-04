@@ -17,7 +17,8 @@ This file replaces the shorter `MACOS_SUPPORT.md` checklist where they differ.
 - `CGO_ENABLED=0` always.
 - Linux behaviour unchanged. Existing Linux tests pass without weakening assertions.
 - Config and IPC changes are additive. Never rewrite the user's `kcd.toml`.
-- No new Go dependencies (`golang.org/x/sys` is already present).
+- SFTP uses the approved `golang.org/x/crypto/ssh`, `github.com/pkg/sftp`, and
+  `golang.org/x/net/webdav` modules. Shipped binaries remain CGO-free.
 - Phone-supplied text goes to subprocesses only as separate argv items or stdin. Never into `sh -c` or an AppleScript source string.
 - `Handle()` returns immediately. Every subprocess has a timeout.
 - Plugins never import plugins. Shared code goes in `internal/desktop/...`.
@@ -136,9 +137,9 @@ Five places call `notify-send`: `plugins/notification/desktop.go`, `plugins/ping
 
 ## Task 7: Doctor and unsupported plugins
 
-- `internal/doctor/doctor.go`: build the dependency list per OS. darwin: `osascript`, `pbcopy`, `pbpaste`, `afplay` required; `sshfs` is needed only for SFTP. Remote input uses native Core Graphics. Drop `notify-send`, `wtype`, `ydotool`.
+- `internal/doctor/doctor.go`: build the dependency list per OS. darwin: `osascript`, `pbcopy`, `pbpaste`, `afplay` required; the native SFTP default needs no SSHFS dependency, and SSHFS is checked only when explicitly selected. Remote input uses native Core Graphics. Drop `notify-send`, `wtype`, `ydotool`.
 - `internal/daemon/plugins.go`: on darwin, do not register `digitizer` (Linux `uinput`). Log once that it is unsupported. Do not change the config.
-- Keep `mpris` registered. Without D-Bus, controlling Mac media is unsupported, but phone media control should still work. Check every use of `p.dbus` is nil-safe and add a test with a nil connection.
+- Keep `mpris` registered. Control the running Music.app through native JavaScript for Automation while retaining D-Bus players if a session bus is present. Phone media control continues through the existing remote MPRIS path. Pause-on-call subscribes to the telephony event bus and controls Music.app through the native backend. Keep every `p.dbus` path nil-safe.
 
 **Done when:** milestone A below passes.
 
@@ -146,18 +147,18 @@ Five places call `notify-send`: `plugins/notification/desktop.go`, `plugins/ping
 
 Daemon starts; discovery and pairing work; ping, file share both ways, clipboard, notifications, volume, battery, ring. Allow Local Network and notification permissions if asked. Stop here for review.
 
-## Task 8: SFTP
+## Task 8: SFTP (native backend delivered)
 
-Needs macFUSE and a compatible `sshfs`, installed by the user.
-
-- `mounttable.go`: keep the file parser and `mountTablePath` override so existing fixture tests work on both OSes. Move the "read system mounts" step into per-OS files. darwin default: `unix.Getfsstat` with `unix.MNT_NOWAIT`, reading `Mntonname` and `Fstypename`.
-- **VERIFY:** the type name reported by the installed FUSE (`mount` output). Accept only FUSE types. Never adopt unrelated mounts.
-- `unmount.go`: split `findSSHFSPID` per OS. darwin: parse `ps -axo pid=,command=`, matching both `sshfs` and the exact mount point.
-- Unmount on darwin: `umount <path>`; if it fails and the mount is dead, `diskutil unmount force <path>`. Keep the existing bounded timeouts and state handling.
-- `mount.go`: **VERIFY** each `-o` option on macOS. Make `sshfsHint` OS-aware (no `/etc/fuse.conf` advice on darwin).
-- Check `mountdirs.go` warnings cover `~/Downloads`, `~/Documents`, `~/Desktop`, `~/Movies`, `~/Music`, `~/Pictures`.
-
-**Done when:** mount, browse, unmount, and restart-with-live-mount all work on a Mac.
+The macOS backend uses the Go SSH/SFTP client, a loopback WebDAV server, and
+NetFS mounting; `auto` selects it on macOS and keeps SSHFS on Linux. It streams
+payloads, confines paths to the selected phone volume, overlays Finder metadata
+in memory, requires a random password and checked Host header, and defaults to
+read-only. Writable WebDAV operations stage replacement files before atomic
+rename and remain opt-in until real-device write testing passes. Device
+disconnect, unpair, daemon shutdown, and stale startup mounts are handled. The
+read-only path has been browsed on an iTel RS4; large-file and writable behavior
+still need device verification. The old FUSE-specific implementation checklist
+does not apply to this backend.
 
 ## Task 9: Remote input
 
@@ -213,11 +214,13 @@ Uses native Core Graphics events through a CGO-free Go binding. Needs macOS Devi
 | Clipboard | Text only |
 | Notifications | Show only; no close or replace |
 | Volume, battery, ring | Supported |
-| SFTP | With macFUSE + sshfs |
+| SFTP | Native WebDAV read-only mount and browse verified on an iTel RS4; writable mode remains opt-in pending device checks |
 | Remote input, presenter | Native Core Graphics; requires macOS Device Control and Data Access permission |
 | Lock | Lock only, conditional |
 | Control phone media | Expected to work (test) |
-| Control Mac media, pause on call, digitizer | Not supported |
+| Control Mac media | Apple Music.app via AppleScript; Automation permission and live phone control need verification |
+| Pause on call | Apple Music.app pauses/resumes for telephony events; Automation permission and live phone events need verification |
+| Digitizer | Not supported |
 
 ## Final report from the agent
 

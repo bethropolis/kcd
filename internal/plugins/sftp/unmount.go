@@ -147,9 +147,26 @@ func (p *SftpPlugin) Unmount(deviceID string) error {
 		mountPoint, tool, err, detail)
 }
 
+// UnmountIfMounted releases a device mount while treating an absent mount as success.
+func (p *SftpPlugin) UnmountIfMounted(deviceID string) error {
+	if p.MountedPath(deviceID) == "" {
+		return nil
+	}
+	return p.Unmount(deviceID)
+}
+
+// ForgetDevice drops local metadata associated with an unpaired phone.
+func (p *SftpPlugin) ForgetDevice(deviceID string) {
+	p.mu.Lock()
+	delete(p.deviceNames, deviceID)
+	delete(p.lastBody, deviceID)
+	p.mu.Unlock()
+}
+
 // finishUnmount clears tracked state and removes the mount directory. Called
 // once the mount is confirmed released.
 func (p *SftpPlugin) finishUnmount(deviceID, mountPoint string) {
+	p.stopNativeMount(deviceID)
 	p.mu.Lock()
 	delete(p.mountPoints, deviceID)
 	delete(p.mountPIDs, deviceID)

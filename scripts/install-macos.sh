@@ -85,6 +85,7 @@ if [[ "${INSTALL_SERVICE}" == true ]]; then
 fi
 
 printf 'Installed kcd at %s\n' "${BIN_DIR}/kcd"
+printf 'SFTP uses the native WebDAV backend by default; macFUSE and SSHFS are not required.\n'
 if [[ "${INSTALL_SERVICE}" == true ]]; then
   printf 'LaunchAgent loaded: %s\n' "${LABEL}"
 else

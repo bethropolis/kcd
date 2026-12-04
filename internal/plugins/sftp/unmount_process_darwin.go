@@ -79,6 +79,14 @@ func (p *SftpPlugin) unmountDarwin(deviceID, mountPoint string) error {
 		return nil
 	}
 	detail := strings.TrimSpace(string(out))
+	if mountFilesystemType(mountPoint) == "webdav" {
+		forced, forceErr := sysexec.Run(ctx, "diskutil", "unmount", "force", mountPoint)
+		if forceErr == nil || !mountExists(mountPoint) {
+			p.finishUnmount(deviceID, mountPoint)
+			return nil
+		}
+		return fmt.Errorf("sftp: WebDAV umount failed (%s); forced unmount failed: %w: %s", detail, forceErr, strings.TrimSpace(string(forced)))
+	}
 
 	pid, processErr := findSSHFSPID(mountPoint)
 	if processErr != nil && !errors.Is(processErr, errSSHFSProcessNotFound) {
@@ -115,6 +123,19 @@ func (p *SftpPlugin) unmountDarwin(deviceID, mountPoint string) error {
 	}
 	return fmt.Errorf("sftp: umount failed (%s); diskutil unmount force failed: %w: %s",
 		detail, err, strings.TrimSpace(string(out)))
+}
+
+func mountFilesystemType(path string) string {
+	mounts, err := systemMounts()
+	if err != nil {
+		return ""
+	}
+	for _, mount := range mounts {
+		if mount.mountPoint == path {
+			return mount.fsType
+		}
+	}
+	return ""
 }
 
 func waitProcessExit(pid int, timeout time.Duration) bool {

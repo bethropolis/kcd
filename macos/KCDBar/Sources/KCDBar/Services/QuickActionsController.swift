@@ -103,10 +103,10 @@ final class QuickActionsController {
             do {
                 if mounted {
                     try await client.unmountSFTP(deviceID: deviceID)
-                    message = "Unmounting phone storage…"
+                    message = "Phone storage unmounted"
                 } else {
-                    try await client.mountSFTP(deviceID: deviceID)
-                    message = "Mounting phone storage…"
+                    let mountPath = try await client.mountSFTP(deviceID: deviceID)
+                    message = "Phone storage mounted at \(mountPath)"
                 }
             } catch {
                 self.error = error.localizedDescription

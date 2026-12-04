@@ -161,11 +161,11 @@ Uses the multiPaths/pathNames fields from the cached SFTP credentials.`,
 		},
 		{
 			Name:      "mount",
-			Usage:     "Request SFTP credentials from the phone, mount via sshfs, and open in file manager",
+			Usage:     "Request SFTP credentials from the phone, mount storage, and open it in the file manager",
 			ArgsUsage: "<device-id>",
 			Description: `Send a request, wait for the phone to respond with credentials,
-mount the filesystem via sshfs, and open it in the default file manager.
-Requires sshfs to be installed.`,
+mount the filesystem using the configured backend, and open it in the default
+file manager. The default backend is native WebDAV on macOS and sshfs elsewhere.`,
 			Flags: readOnlyFlags(),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if cmd.NArg() < 1 {
@@ -188,7 +188,7 @@ Requires sshfs to be installed.`,
 			Name:      "unmount",
 			Usage:     "Unmount a previously mounted phone filesystem",
 			ArgsUsage: "<device-id>",
-			Description: `Unmount the sshfs mount for a device.
+			Description: `Unmount the mounted phone filesystem for a device.
 Safe to call even if already unmounted (returns error in that case).`,
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if cmd.NArg() < 1 {
@@ -214,8 +214,8 @@ available volumes or mount a specific one.
 
 Without a volume argument, lists available volumes with their index, name, and path.
 
-With a volume argument (index, name, or path), mounts that volume via sshfs and
-opens it in the default file manager.
+With a volume argument (index, name, or path), mounts that volume using the
+configured backend and opens it in the default file manager.
 
 Examples:
   kcd sftp browse myphone

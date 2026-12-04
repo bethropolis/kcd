@@ -30,7 +30,7 @@ func Run() []Check {
 	daemonCheck := checkDaemon()
 	checks = append(checks, daemonCheck)
 
-	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", exec.LookPath)...)
+	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", configuredSFTPBackend(), exec.LookPath)...)
 
 	// port 1716/udp open (discovery port is always 1716)
 	checks = append(checks, checkUDPPort(daemonCheck.Pass, protocol.DefaultDiscoveryPort))
@@ -48,7 +48,7 @@ func Run() []Check {
 	return checks
 }
 
-func desktopDependencyChecks(goos string, wayland bool, lookPath func(string) (string, error)) []Check {
+func desktopDependencyChecks(goos string, wayland bool, sftpBackend string, lookPath func(string) (string, error)) []Check {
 	check := func(name, bin, hint string, optional bool) Check {
 		_, err := lookPath(bin)
 		return Check{Name: name, Detail: hint, Pass: err == nil, Optional: optional}
@@ -62,13 +62,16 @@ func desktopDependencyChecks(goos string, wayland bool, lookPath func(string) (s
 		return Check{Name: name, Detail: hint, Optional: optional}
 	}
 	if goos == "darwin" {
-		return []Check{
+		checks := []Check{
 			check("osascript", "osascript", "macOS scripting support is unavailable", false),
 			check("pbcopy", "pbcopy", "clipboard tools are unavailable", false),
 			check("pbpaste", "pbpaste", "clipboard tools are unavailable", false),
 			check("afplay", "afplay", "macOS audio playback is unavailable", false),
-			check("sshfs (SFTP)", "sshfs", "install a macFUSE-compatible sshfs to enable SFTP mounts", true),
 		}
+		if sftpBackend == "sshfs" {
+			checks = append(checks, check("sshfs (SFTP)", "sshfs", "install a macFUSE-compatible sshfs and macFUSE", true))
+		}
+		return checks
 	}
 	checks := []Check{
 		check("notify-send", "notify-send", "install libnotify-bin", false),
@@ -80,6 +83,14 @@ func desktopDependencyChecks(goos string, wayland bool, lookPath func(string) (s
 		checks = append(checks, check("wtype", "wtype", "install wtype for Wayland keyboard input", false))
 	}
 	return checks
+}
+
+func configuredSFTPBackend() string {
+	cfg, err := config.Load(config.DefaultConfigPath())
+	if err != nil || cfg.SFTP.Backend == "" {
+		return "auto"
+	}
+	return cfg.SFTP.Backend
 }
 
 // configuredTCPPort returns tcp_port from the on-disk config, falling back

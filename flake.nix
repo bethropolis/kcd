@@ -19,7 +19,7 @@
           src = ./.;
 
           # Update when go.sum changes: nix build 2>&1 | grep 'got:' | awk '{print $2}'
-          vendorHash = "sha256-/rT2aUVw0AG5oSMq/nTaybsvMUd+bPLMPJR2J1dltic=";
+          vendorHash = "sha256-CxiH70WFgYQKBCWTPm0xnBK88Xusx5JJHJBBK3oaDms=";
 
           subPackages = [ "cmd/kcd" ];
 

@@ -32,6 +32,9 @@ func (c *Config) Validate() error {
 	if c.Popups.Backend != "auto" && c.Popups.Backend != "notify-send" && c.Popups.Backend != "dbus" && c.Popups.Backend != "osascript" && c.Popups.Backend != "none" {
 		return fmt.Errorf("config: invalid popup backend %q", c.Popups.Backend)
 	}
+	if c.SFTP.Backend != "" && c.SFTP.Backend != "auto" && c.SFTP.Backend != "native" && c.SFTP.Backend != "sshfs" {
+		return fmt.Errorf("config: invalid sftp backend %q (expected auto, native, sshfs)", c.SFTP.Backend)
+	}
 	if protocol.SanitizeDeviceName(c.DeviceName) == "" {
 		return fmt.Errorf("config: device_name is required")
 	}

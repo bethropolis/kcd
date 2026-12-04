@@ -216,12 +216,13 @@ func TestBuildSSHFSArgs_ExtraOptsCanOverrideReadOnly(t *testing.T) {
 
 func TestReadOnlyByDefault(t *testing.T) {
 	p := newTestPlugin(t, t.TempDir())
-	if p.ReadOnlyByDefault() {
-		t.Error("default should be writable; read-only is opt-in")
-	}
-	p.cfg.ReadOnly = true
+	p.cfg.Defaults()
 	if !p.ReadOnlyByDefault() {
-		t.Error("config default not reported")
+		t.Error("default should be read-only until device write testing passes")
+	}
+	p.cfg.ReadOnly = false
+	if p.ReadOnlyByDefault() {
+		t.Error("explicit writable configuration was not reported")
 	}
 }
 

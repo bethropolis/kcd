@@ -3,6 +3,8 @@ package sftp
 import (
 	"context"
 	"fmt"
+	"path/filepath"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -29,7 +31,7 @@ func (p *SftpPlugin) RequestAndMount(ctx context.Context, dev device.Peer, readO
 	if err != nil {
 		return "", err
 	}
-	path, err := p.mountWithBody(ctx, dev.ID(), body, "", readOnly)
+	path, err := p.mountWithBodyNamed(ctx, dev.ID(), dev.Name(), body, "", readOnly)
 	p.clearPassword(dev.ID(), body.Password)
 	return path, err
 }
@@ -45,7 +47,7 @@ func (p *SftpPlugin) RequestAndMountVolume(ctx context.Context, dev device.Peer,
 	if volumePath == "" {
 		return "", volumes, nil
 	}
-	path, err := p.mountWithBody(ctx, dev.ID(), body, volumePath, readOnly)
+	path, err := p.mountWithBodyNamed(ctx, dev.ID(), dev.Name(), body, volumePath, readOnly)
 	p.clearPassword(dev.ID(), body.Password)
 	if err != nil {
 		return "", nil, err
@@ -182,6 +184,17 @@ func (p *SftpPlugin) MountedPath(deviceID string) string {
 		)
 		p.finishUnmount(deviceID, mountPoint)
 		return ""
+	}
+	if runtime.GOOS == "darwin" {
+		p.mu.RLock()
+		name := p.deviceNames[deviceID]
+		p.mu.RUnlock()
+		if name != "" {
+			candidate := filepath.Join("/Volumes", nativeVolumeHost(name, deviceID))
+			if adopted := p.adoptIfMounted(deviceID, candidate); adopted != "" {
+				return adopted
+			}
+		}
 	}
 
 	// The kernel is the source of truth: configured location first, then the

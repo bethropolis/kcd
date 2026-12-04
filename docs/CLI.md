@@ -152,7 +152,8 @@ is not running (the daemon-running check will show as failed).
 
 Checks include daemon reachability, discovery ports, config and certificate
 files, plus platform desktop tools. On macOS, `osascript`, `pbcopy`, `pbpaste`,
-and `afplay` are required; `sshfs` (SFTP) is optional. Linux checks include
+and `afplay` are required. `sshfs` is checked only for an explicit SSHFS SFTP
+backend; the default native backend needs no extra mount tool. Linux checks include
 `notify-send`, clipboard tools, `sshfs`, and
 mouse input tools.
 
@@ -905,7 +906,8 @@ SD card                  →  /storage/ABCD-1234
 
 ### sftp mount
 
-Request credentials and immediately mount the phone's filesystem using `sshfs`.
+Request credentials and immediately mount the phone's filesystem. Linux uses
+`sshfs`; macOS uses the built-in WebDAV client and needs no filesystem driver.
 
 ```
 kcd sftp mount <device-id> [--ro] [--no-ro]
@@ -921,13 +923,22 @@ Connect) — the CLI's own deadline is derived from that same setting, so you ge
 that message rather than a socket timeout.
 
 The mount point is printed to stdout. Mounting is idempotent: if the device
-is already mounted, the existing mount point is returned and `sshfs` is not run
+is already mounted, the existing mount point is returned without mounting
 again, so repeating the command is a cheap way to re-open the file manager.
 
 `--ro` mounts read-only, so writes and deletions fail locally instead of
-reaching the phone. `--no-ro` forces writable when `[sftp] read_only = true`.
-Neither means the configured default applies. A mode cannot be changed on an
-existing mount, so unmount first to switch.
+reaching the phone. `[sftp] read_only` defaults to `true` on macOS until
+real-device writes are verified; Linux keeps its previous writable default.
+`--no-ro` or `read_only = false` enables writes on macOS. Uploads stream to a
+temporary sibling and replace the destination only after a successful transfer. Replacing
+an existing file requires atomic rename support from the phone's SFTP server;
+otherwise the upload fails and preserves the original. A mode cannot be changed
+on an existing mount, so unmount first to switch. Writable mode has not yet
+completed broad real-device testing.
+
+`[sftp] backend` accepts `auto`, `native`, or `sshfs`. `auto` selects native
+WebDAV mounting on macOS and SSHFS on Linux. `native` is macOS-only; `sshfs`
+selects the legacy SSHFS mount path explicitly.
 
 ### sftp unmount
 
@@ -937,21 +948,22 @@ Cleanly unmount a previously mounted phone filesystem.
 kcd sftp unmount <device-id>
 ```
 
-Calls `fusermount3` (or `fusermount` on older systems) and removes the
-mount point directory. Failures are distinguishable so a client can react
+Unmounts the filesystem and removes the mount point directory. Linux calls
+`fusermount3` (or `fusermount` on older systems); macOS uses `umount` with a
+guarded `diskutil` fallback. Failures are distinguishable so a client can react
 to each:
 
 | Error contains | Meaning |
 |---|---|
 | `not mounted` | Nothing is mounted for this device. Any leftover mount directory was removed as part of this |
-| `stale SFTP mount at <path> could not be released` | The mount is still in the kernel but `fusermount` could not detach it; retry, or unmount by path |
+| `stale SFTP mount at <path> could not be released` | The mount remains in the kernel after platform unmount attempts; retry, or unmount by path |
 | _(none)_ | Unmounted cleanly |
 
 Unmount is idempotent. A mount that has already gone — its FUSE connection
 died, or it was released by hand — is reported as unmounted and the daemon
 forgets it, rather than retrying forever against a mount that no longer
-exists. A mount that is still present but unresponsive is retried with a lazy
-unmount, which detaches it.
+exists. A mount that is still present but unresponsive is retried with the
+platform's force or lazy-unmount mechanism.
 
 Mounts survive a daemon restart. The daemon treats the kernel's mount table
 as the source of truth and its own record as a cache, so a mount made before a
@@ -980,7 +992,7 @@ Mount a volume: kcd sftp browse <device-id> <index|name|path>
 ```
 
 **With a volume argument** — requests fresh credentials and mounts the
-specified volume via sshfs, opening it in the default file manager:
+specified volume through the platform mount backend, opening it in the default file manager:
 
 ```
 $ kcd sftp browse a1b2c3d4 "SD card"

@@ -52,13 +52,18 @@ struct MediaCardView: View {
             }
         }
         .contentShape(Rectangle())
+        .background {
+            if !isCompact {
+                MediaSwipeScrollMonitor { direction in onMediaPage?(direction) }
+            }
+        }
         .onHover { isHovered = $0 }
         .simultaneousGesture(DragGesture(minimumDistance: 20).onEnded { value in
             guard !isCompact, isHovered, let onMediaPage,
                   abs(value.translation.width) > abs(value.translation.height) else { return }
             onMediaPage(value.translation.width < 0 ? 1 : -1)
         })
-        .help(isCompact ? "Media controls for \(deviceName)" : "Hover over the cover and scroll up or down to adjust volume. Swipe horizontally to switch devices.")
+        .help(isCompact ? "Media controls for \(deviceName)" : "Scroll up or down over the player to adjust volume. Swipe horizontally to switch devices.")
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Media player for \(deviceName)")
         .onAppear { volumePosition = Double(max(0, media.volume)) }
@@ -215,12 +220,8 @@ struct MediaCardView: View {
                 if !isCompact, controlsEnabled {
                     VolumeScrollCatcher { deltaX, deltaY in
                         guard isHovered else { return false }
-                        if abs(deltaX) > abs(deltaY), deltaX != 0 {
-                            adjustVolume(by: deltaX, increases: deltaX > 0)
-                            return true
-                        }
-                        if media.volume >= 0, deltaY != 0 {
-                            adjustVolume(by: deltaY, increases: deltaY < 0)
+                        if abs(deltaY) >= abs(deltaX), deltaY != 0, media.volume >= 0 {
+                            adjustVolume(by: deltaY, increases: deltaY > 0)
                             return true
                         } else {
                             return false
@@ -411,40 +412,85 @@ private struct VolumeScrollCatcher: NSViewRepresentable {
 
 private final class VolumeScrollView: NSView {
     var onScroll: ((CGFloat, CGFloat) -> Bool)?
-    private var horizontalTravel: CGFloat = 0
-    private var hasPagedHorizontalScroll = false
-    private var resetHorizontalScroll: DispatchWorkItem?
     override func scrollWheel(with event: NSEvent) {
-        if abs(event.deltaX) > abs(event.deltaY) {
-            if event.phase == .began, event.momentumPhase.isEmpty {
-                hasPagedHorizontalScroll = false
-                horizontalTravel = 0
-            }
-            horizontalTravel += event.deltaX
-            if !hasPagedHorizontalScroll, abs(horizontalTravel) >= 12 {
-                _ = onScroll?(horizontalTravel.sign == .minus ? -12 : 12, 0)
-                horizontalTravel = 0
-                hasPagedHorizontalScroll = true
-            }
-            if event.phase == .ended || event.momentumPhase == .ended ||
-                (event.phase.isEmpty && event.momentumPhase.isEmpty) {
-                scheduleHorizontalReset(after: 0.35)
-            }
-        } else if event.deltaY != 0 {
-            if onScroll?(0, event.deltaY) != true {
-                super.scrollWheel(with: event)
-            }
+        if onScroll?(event.deltaX, event.deltaY) != true {
+            super.scrollWheel(with: event)
+        }
+    }
+}
+
+private struct MediaSwipeScrollMonitor: NSViewRepresentable {
+    let onSwipe: (Int) -> Void
+
+    func makeNSView(context: Context) -> MediaSwipeScrollMonitorView {
+        let view = MediaSwipeScrollMonitorView()
+        view.onSwipe = onSwipe
+        return view
+    }
+
+    func updateNSView(_ view: MediaSwipeScrollMonitorView, context: Context) {
+        view.onSwipe = onSwipe
+    }
+
+    static func dismantleNSView(_ view: MediaSwipeScrollMonitorView, coordinator: ()) {
+        view.removeMonitor()
+    }
+}
+
+private final class MediaSwipeScrollMonitorView: NSView {
+    var onSwipe: ((Int) -> Void)?
+    private var eventMonitor: Any?
+    private var horizontalTravel: CGFloat = 0
+    private var didPageInGesture = false
+    private var resetTask: DispatchWorkItem?
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        installMonitor()
+    }
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        removeMonitor()
+        super.viewWillMove(toWindow: newWindow)
+    }
+
+    func removeMonitor() {
+        if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+        eventMonitor = nil
+        resetTask?.cancel()
+    }
+
+    private func installMonitor() {
+        guard eventMonitor == nil else { return }
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            guard let self, let window = self.window, event.window === window,
+                  self.bounds.contains(self.convert(event.locationInWindow, from: nil)),
+                  abs(event.deltaX) > abs(event.deltaY), event.deltaX != 0 else { return event }
+            self.handleHorizontalScroll(event)
+            return nil
         }
     }
 
-    private func scheduleHorizontalReset(after delay: TimeInterval) {
-        resetHorizontalScroll?.cancel()
-        let reset = DispatchWorkItem { [weak self] in
-            self?.hasPagedHorizontalScroll = false
-            self?.horizontalTravel = 0
+    private func handleHorizontalScroll(_ event: NSEvent) {
+        if event.phase == .began && event.momentumPhase.isEmpty {
+            didPageInGesture = false
+            horizontalTravel = 0
         }
-        resetHorizontalScroll = reset
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: reset)
+        horizontalTravel += event.deltaX
+        if !didPageInGesture, abs(horizontalTravel) >= 12 {
+            didPageInGesture = true
+            onSwipe?(horizontalTravel < 0 ? 1 : -1)
+        }
+        if event.phase == .ended || event.momentumPhase == .ended ||
+            (event.phase.isEmpty && event.momentumPhase.isEmpty) {
+            resetTask?.cancel()
+            let reset = DispatchWorkItem { [weak self] in
+                self?.didPageInGesture = false
+                self?.horizontalTravel = 0
+            }
+            resetTask = reset
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: reset)
+        }
     }
 }
 

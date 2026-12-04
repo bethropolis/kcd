@@ -130,8 +130,8 @@ connectivity = true
 # macOS:   auto uses native input; allow kcd to control the Mac in Device Control and Data Access.
 mousepad = true
 
-# Browse the phone's filesystem over SFTP.
-# Optional: requires sshfs for `kcd sftp mount`. See `kcd sftp --help`.
+# Browse the phone's filesystem over SFTP. macOS uses its built-in WebDAV
+# mount support; Linux uses sshfs.
 sftp = true
 
 # Ring the phone to locate it.
@@ -349,6 +349,7 @@ suspend = "systemctl suspend"
 # ─── SFTP: remote filesystem mounting ────────────────────────────────────────
 
 [sftp]
+# backend = "auto"             # native WebDAV on macOS, sshfs elsewhere; native | sshfs
 # Parent directory for mounts. Default: $XDG_RUNTIME_DIR/kcd/mnt
 #   (/run/user/1000/kcd/mnt), or $XDG_STATE_HOME/kcd/mnt with no user session.
 #   A mount exposes the phone's storage through the filesystem, so keep it out
@@ -356,7 +357,7 @@ suspend = "systemctl suspend"
 #   -x/--one-file-system. kcd warns if this lands under Downloads, Documents,
 #   Desktop, Music, Pictures or Videos.
 # mount_dir = ""
-# read_only = false             # mount read-only, so deletions cannot reach
+# read_only = true              # macOS defaults read-only until phone writes are verified
                                 # the phone; `kcd sftp mount --ro` / --no-ro
                                 # override this per request
 # credentials_timeout_secs = 20 # how long to wait for the phone's SFTP

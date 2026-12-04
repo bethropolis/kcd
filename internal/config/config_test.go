@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,12 @@ import (
 
 func TestDefaults(t *testing.T) {
 	cfg := Defaults()
+	if cfg.SFTP.Backend != "auto" {
+		t.Fatalf("SFTP backend default = %q, want auto", cfg.SFTP.Backend)
+	}
+	if cfg.SFTP.ReadOnly != defaultSFTPReadOnly(runtime.GOOS) {
+		t.Fatalf("SFTP read-only default = %v for %s", cfg.SFTP.ReadOnly, runtime.GOOS)
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -39,6 +46,39 @@ func TestDefaults(t *testing.T) {
 	}
 	if cfg.Cache != (CacheConfig{}) || cfg.Ping.AppName != "" || cfg.Notifications.AppName() != "KDE Connect" {
 		t.Fatal("default cache paths or notification inheritance changed")
+	}
+}
+
+func TestSFTPBackendValidation(t *testing.T) {
+	for _, backend := range []string{"auto", "native", "sshfs"} {
+		t.Run(backend, func(t *testing.T) {
+			cfg := Defaults()
+			cfg.SFTP.Backend = backend
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("Validate() rejected backend %q: %v", backend, err)
+			}
+		})
+	}
+	cfg := Defaults()
+	cfg.SFTP.Backend = "fuse"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "invalid sftp backend") {
+		t.Fatalf("Validate() error = %v, want invalid SFTP backend", err)
+	}
+}
+
+func TestSFTPReadOnlyDefaultPreservesPlatformBehavior(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		want bool
+	}{
+		{goos: "darwin", want: true},
+		{goos: "linux", want: false},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			if got := defaultSFTPReadOnly(tc.goos); got != tc.want {
+				t.Fatalf("defaultSFTPReadOnly(%q) = %v, want %v", tc.goos, got, tc.want)
+			}
+		})
 	}
 }
 

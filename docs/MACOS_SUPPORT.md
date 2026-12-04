@@ -1,8 +1,9 @@
 # macOS Support for kcd
 
-**Status:** Core macOS support and SFTP platform code are implemented. SFTP
-still needs a real mount test with macFUSE and SSHFS installed. See
-[MACOS_TESTING.md](MACOS_TESTING.md) for environment and results.
+**Status:** Core macOS support and native SFTP mounting are implemented. A
+read-only mount was browsed on an iTel RS4 without macFUSE or SSHFS. Native
+WebDAV write operations are implemented but remain opt-in pending broader
+device testing. See [MACOS_TESTING.md](MACOS_TESTING.md) for results.
 
 ## Rules
 
@@ -28,7 +29,7 @@ If a Linux file loses its suffix-free name, rename its tests to match.
   - `internal/config/plugins.go` (two defaults)
   - `internal/plugins/share/handle.go` (including the hardcoded URL call; keep the `isOpenableURL` check)
   - `internal/plugins/sftp/mount.go` (`autoOpen` fallback)
-- [x] **Doctor** (`internal/doctor/doctor.go`): per-OS tools; `sshfs` is optional on macOS.
+- [x] **Doctor** (`internal/doctor/doctor.go`): per-OS tools; the default native SFTP backend has no extra macOS dependency, and SSHFS is checked only when explicitly selected.
 
 **Done when:** `kcd daemon` starts, `kcd doctor` runs, and discovery, pairing, ping and file transfer work both ways. Allow "Local Network" access if macOS asks.
 
@@ -53,25 +54,31 @@ If a Linux file loses its suffix-free name, rename its tests to match.
 
 ## Phase 3: Harder features
 
-- [x] **SFTP platform code** (`internal/plugins/sftp`): Darwin mount discovery
-  uses `unix.Getfsstat`; unmount uses `umount` and a guarded
-  `diskutil unmount force` fallback; SSHFS process lookup uses `ps`; macOS
-  omits Linux's `kernel_cache` option. The code needs macFUSE and a compatible
-  SSHFS package, which are not installed here, so a real mount/browse/unmount
-  test is still pending.
+- [x] **SFTP** (`internal/plugins/sftp`): on macOS, the Go SSH/SFTP client
+  serves a loopback WebDAV share mounted by the built-in NetFS framework. It
+  uses a random per-mount credential, host validation, and a read-only default.
+  `[sftp] backend = "auto"` selects this path; `backend = "sshfs"` retains the
+  optional legacy SSHFS path for installations that need it.
+  Uploads stage to a sibling file; overwrite requires atomic POSIX rename so a
+  failed transfer preserves the original. macFUSE and SSHFS are not required.
+  A real read-only mount and browse succeeded on an iTel RS4. Writable phone
+  operations still need manual device testing before changing the default.
+  The phone SFTP host-key fingerprint is logged and checked for reconnects
+  during one mount; stability across phone restarts is unknown, so there is no
+  persistent per-device host-key pin yet.
 - [x] **Mouse and keyboard code** (`internal/plugins/mousepad`): the native Core Graphics backend handles movement, clicks, scrolling, dragging, typing, modifiers, and supported special keys without an installed input tool. The user confirmed pointer movement, clicks, and Presenter movement; scroll, keyboard, and Retina alignment still need live checks.
 - Later idea: map three- and four-finger horizontal swipes to Space switching. KDE Connect's Android client currently reports multi-finger movement as scrolling without finger count, so this would require an Android app change and custom build; keep the current touch behavior simple for users.
 - [x] **Presenter code** (`internal/plugins/presenter`): screen bounds come from Finder via `osascript`; absolute movement uses native Core Graphics events. The user confirmed pointer movement; Retina alignment still needs live verification.
 - [x] **Lock** (`internal/plugins/lockdevice`): `pmset displaysleepnow` sleeps the display and locks only when macOS is configured to require a password immediately. Remote unlock is unsupported; state reports `false` because macOS state is not queried. The command has not been run during implementation. The stock Android app has no Lock plugin, so testing requires a paired desktop peer that sends a lock request.
 
-## Not supported yet
+## Partial support and unsupported features
 
 | Feature | Action on macOS |
 |---|---|
-| Controlling Mac media from the phone | Needs D-Bus today. Keep the MPRIS plugin on so the Mac can still control phone media; test that |
-| Pause media on call | Same D-Bus limit |
-| Digitizer | Don't register it (`internal/daemon/plugins.go`); it uses Linux `uinput` |
-| Run commands, hooks | No change expected; test. Linux-only commands in your config won't work |
+| Controlling Mac media from the phone | A running Apple Music.app is exposed through JavaScript for Automation. macOS Automation permission is required; live permission and phone-control checks remain pending. Other players are not supported. |
+| Pause media on call | Apple Music.app pause/resume is implemented for telephony events when `[plugins].pausemusic = true`; live event handling and Automation permission remain unverified. |
+| Digitizer | Unsupported. The plugin requires a virtual tablet device; the native pointer backend does not create one. |
+| Run commands, hooks | Supported by the existing command and hook backends. Commands configured for Linux-only tools will not work on macOS. |
 
 ## Phase 4: Ship
 

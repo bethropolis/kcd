@@ -58,8 +58,8 @@ not redo it. Do not start another feature after Lock without asking the user.
 - Presenter and remote input use native Core Graphics events; no external
   pointer utility is required. Do not change privacy settings or perform real
   pointer actions during the Lock task.
-- SFTP code also awaits live macFUSE/SSHFS validation; those tools are not
-  installed.
+- Native SFTP mount and browse were later verified on an iTel RS4 without
+  macFUSE/SSHFS. Writable transfers and large-file behavior still need tests.
 - Preserve the pre-existing untracked `codegrab-output.md` and
   `docs/MACOS_IMPLEMENTATION_PLAN.md`. Stage only files belonging to this task.
 

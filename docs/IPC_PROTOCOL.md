@@ -770,7 +770,9 @@ List storage volumes available on a device.
 
 #### `sftp_mount`
 
-Mount a device's storage via SFTP (requires `sshfs`).
+Mount a device's storage via SFTP. The configured backend selects native
+WebDAV on macOS or SSHFS by default elsewhere; `sshfs` can also be selected
+explicitly.
 
 **Request payload:**
 
@@ -792,8 +794,9 @@ Mount a device's storage at a local temporary path.
 
 `readOnly` is optional on every command that mounts. It is a **pointer** on the
 wire: omitting it means "use the daemon's `[sftp] read_only` default", which is
-distinct from an explicit `false`. A client that always sent `false` would
-quietly turn a read-only default back into a writable mount.
+distinct from an explicit `false`. The platform default is read-only on macOS
+and keeps the existing writable default on Linux. A client that always sent
+`false` would quietly override macOS's read-only default.
 
 **Response data:** `{"path": "/run/user/1000/kcd/mnt/kcd-sftp-a1b2c3d4"}`
 
@@ -841,7 +844,9 @@ fresh credentials.
 ```
 
 In list mode (`volume` omitted or empty), `path` is empty and `volumes` is
-populated. In mount mode, `path` contains the local sshfs mount point.
+populated. In mount mode, `path` contains the local mount point. On macOS with
+the `auto` backend, this is a native WebDAV volume; elsewhere `auto` uses
+SSHFS. The selected backend is controlled by `[sftp].backend`.
 
 **Error cases:**
 
