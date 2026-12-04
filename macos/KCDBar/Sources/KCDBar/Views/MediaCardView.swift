@@ -18,9 +18,12 @@ struct MediaCardView: View {
     var layout: Layout = .featured
     var collapseProgress: Double = 0
     var deviceName: String = ""
+    var pageIndex: Int = 0
+    var pageCount: Int = 0
     var onMediaPage: ((Int) -> Void)?
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var seekPosition: Double = 0
     @State private var isSeeking = false
@@ -29,6 +32,8 @@ struct MediaCardView: View {
     @State private var isHovered = false
     @State private var isVolumeVisible = false
     @State private var volumeDebounceTask: Task<Void, Never>?
+    @State private var pendingSeek: KCDPendingSeek?
+    @State private var seekHoldTask: Task<Void, Never>?
 
     private var controlsEnabled: Bool {
         connected && pluginEnabled && !media.player.isEmpty
@@ -63,19 +68,33 @@ struct MediaCardView: View {
                   abs(value.translation.width) > abs(value.translation.height) else { return }
             onMediaPage(value.translation.width < 0 ? 1 : -1)
         })
-        .help(isCompact ? "Media controls for \(deviceName)" : "Scroll up or down over the player to adjust volume. Swipe horizontally to switch devices.")
+        .help(isCompact
+              ? "Media controls for \(deviceName)"
+              : (pageCount > 1
+                 ? "Scroll over the artwork to adjust volume. Swipe horizontally, Shift-scroll, or use the arrows to switch devices."
+                 : "Scroll up or down over the player to adjust volume."))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Media player for \(deviceName)")
         .onAppear { volumePosition = Double(max(0, media.volume)) }
         .onChange(of: media.volume) { _, value in
             if !isVolumeVisible { volumePosition = Double(min(100, max(0, value))) }
         }
+        .onChange(of: media.pos) { _, _ in reconcilePendingSeek() }
+        .onChange(of: media.posAnchorMs) { _, _ in reconcilePendingSeek() }
+        .onChange(of: media.player) { _, _ in clearPendingSeek() }
+        .onChange(of: media.title) { _, _ in clearPendingSeek() }
         .onChange(of: deviceID) { _, _ in
             volumeDebounceTask?.cancel()
             volumePosition = Double(max(0, media.volume))
             isVolumeVisible = false
+            isSeeking = false
+            seekPosition = 0
+            clearPendingSeek()
         }
-        .onDisappear { volumeDebounceTask?.cancel() }
+        .onDisappear {
+            volumeDebounceTask?.cancel()
+            clearPendingSeek()
+        }
         .animation(reduceMotion ? .easeInOut(duration: 0.12) : nil, value: collapse)
     }
 
@@ -125,6 +144,15 @@ struct MediaCardView: View {
                         .lineLimit(1)
                         .opacity(1 - p)
                         .position(x: width / 2, y: fullHeight - 8)
+                }
+
+                if pageCount > 1, p < 0.75, !isVolumeVisible {
+                    pageButton("chevron.left", label: "Previous device media", direction: -1)
+                        .opacity(isHovered ? 1 : 0.65)
+                        .position(x: artX - artSize / 2 - 16, y: artY)
+                    pageButton("chevron.right", label: "Next device media", direction: 1)
+                        .opacity(isHovered ? 1 : 0.65)
+                        .position(x: artX + artSize / 2 + 16, y: artY)
                 }
             }
             .frame(width: width, height: geometry.size.height, alignment: .topLeading)
@@ -206,6 +234,7 @@ struct MediaCardView: View {
 
     private func featuredArtwork(size: CGFloat, cornerRadius: CGFloat = 12) -> some View {
         MediaArtwork(source: media.albumArtUrl, title: media.title)
+            .accessibilityHidden(true)
             .frame(width: size, height: size)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
             .shadow(color: .black.opacity(0.12), radius: 7, x: 0, y: 3)
@@ -215,6 +244,10 @@ struct MediaCardView: View {
                         .offset(x: -34)
                         .transition(.opacity.combined(with: .move(edge: .trailing)))
                 }
+            }
+            .overlay(alignment: .topTrailing) {
+                pageBadge
+                    .padding(6)
             }
             .overlay {
                 if !isCompact, controlsEnabled {
@@ -228,19 +261,45 @@ struct MediaCardView: View {
                         }
                     }
                         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        .accessibilityLabel("Hover and scroll horizontally to adjust volume")
+                        .accessibilityLabel("Hover and scroll vertically over the artwork to adjust volume")
                 }
             }
-            .accessibilityHidden(true)
+    }
+
+    private func beginPendingSeek(_ target: Int64) {
+        let now = Int64(Date().timeIntervalSince1970 * 1000)
+        pendingSeek = KCDPendingSeek(target: target, baselinePos: media.pos, startedAtMs: now)
+        seekHoldTask?.cancel()
+        seekHoldTask = Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(2_500))
+            guard !Task.isCancelled else { return }
+            clearPendingSeek()
+        }
+    }
+
+    private func reconcilePendingSeek() {
+        guard let pendingSeek else { return }
+        if pendingSeek.isConfirmed(by: media) || pendingSeek.isAuthoritativelyDifferent(from: media) {
+            clearPendingSeek()
+        }
+    }
+
+    private func clearPendingSeek() {
+        seekHoldTask?.cancel()
+        seekHoldTask = nil
+        pendingSeek = nil
     }
 
     private func adjustVolume(by delta: CGFloat, increases: Bool) {
         guard isHovered, media.volume >= 0, controlsEnabled, delta != 0 else { return }
         let step = max(1, Int((abs(delta) * 2).rounded()))
-        let nextVolume = min(100, max(0, Int(volumePosition.rounded()) + (increases ? step : -step)))
-        guard nextVolume != Int(volumePosition.rounded()) else { return }
+        // When the HUD is hidden, start from the peer's current volume rather
+        // than a preview left over from the previous adjustment.
+        let base = isVolumeVisible ? Int(volumePosition.rounded()) : max(0, media.volume)
+        let nextVolume = min(100, max(0, base + (increases ? step : -step)))
+        guard nextVolume != base else { return }
         volumePosition = Double(nextVolume)
-        withAnimation(.easeIn(duration: 0.14)) { isVolumeVisible = true }
+        withAnimation(reduceMotion ? nil : .easeIn(duration: 0.14)) { isVolumeVisible = true }
         volumeDebounceTask?.cancel()
         volumeDebounceTask = Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(240))
@@ -248,16 +307,64 @@ struct MediaCardView: View {
             actions.setMediaVolume(deviceID: deviceID, player: media.player, volume: nextVolume)
             try? await Task.sleep(for: .milliseconds(800))
             guard !Task.isCancelled else { return }
-            withAnimation(.easeOut(duration: 0.2)) { isVolumeVisible = false }
+            withAnimation(reduceMotion ? nil : .easeOut(duration: 0.2)) { isVolumeVisible = false }
+        }
+    }
+
+    private func pageButton(_ symbol: String, label: String, direction: Int) -> some View {
+        Button {
+            onMediaPage?(direction)
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.primary)
+                .frame(width: 24, height: 24)
+                .background {
+                    if reduceTransparency {
+                        Circle().fill(Color(nsColor: .windowBackgroundColor))
+                    } else {
+                        Circle().fill(.ultraThinMaterial)
+                    }
+                }
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1) }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .help(label)
+        .accessibilityLabel(label)
+    }
+
+    @ViewBuilder
+    private var pageBadge: some View {
+        if pageCount > 1 {
+            Text("\(pageIndex + 1) / \(pageCount)")
+                .font(.system(size: 9, weight: .semibold).monospacedDigit())
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 3)
+                .background {
+                    if reduceTransparency {
+                        Capsule().fill(Color(nsColor: .windowBackgroundColor))
+                    } else {
+                        Capsule().fill(.ultraThinMaterial)
+                    }
+                }
+                .overlay {
+                    Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                }
+                .accessibilityLabel("Player \(pageIndex + 1) of \(pageCount)")
         }
     }
 
     private var compactTrackHeader: some View {
         HStack(spacing: 8) {
             MediaArtwork(source: media.albumArtUrl, title: media.title)
+                .accessibilityHidden(true)
                 .frame(width: 38, height: 38)
                 .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .accessibilityHidden(true)
+                .overlay(alignment: .topTrailing) {
+                    pageBadge.padding(3)
+                }
             VStack(alignment: .leading, spacing: 2) {
                 Text(media.title).font(.system(size: 12, weight: .medium)).lineLimit(1)
                 Text(media.artist.isEmpty ? "Unknown Artist" : media.artist)
@@ -280,7 +387,14 @@ struct MediaCardView: View {
 
     private func positionBar(at nowMs: Int64, progress: CGFloat) -> some View {
         let live = media.livePosition(atUnixMillis: nowMs)
-        let shown = isSeeking ? Int64(seekPosition) : live
+        let shown: Int64
+        if isSeeking {
+            shown = Int64(seekPosition)
+        } else if let pendingSeek {
+            shown = pendingSeek.displayedPosition(media: media, nowMs: nowMs)
+        } else {
+            shown = live
+        }
         let timeOpacity = max(0, 1 - progress * 2)
         return VStack(spacing: 2 * timeOpacity) {
             GeometryReader { geometry in
@@ -309,7 +423,10 @@ struct MediaCardView: View {
                         let fraction = max(0, min(1, value.location.x / max(geometry.size.width, 1)))
                         seekPosition = fraction * Double(media.length)
                         isSeeking = false
-                        actions.seekMedia(deviceID: deviceID, player: media.player, position: Int64(seekPosition))
+                        let target = Int64(seekPosition)
+                        if actions.seekMedia(deviceID: deviceID, player: media.player, position: target) {
+                            beginPendingSeek(target)
+                        }
                     }
                 )
                 .allowsHitTesting(media.canSeek && controlsEnabled && isPanelOpen)
@@ -320,8 +437,10 @@ struct MediaCardView: View {
                 .accessibilityAdjustableAction { direction in
                     guard media.canSeek, controlsEnabled else { return }
                     let delta: Int64 = direction == .increment ? 5000 : -5000
-                    actions.seekMedia(deviceID: deviceID, player: media.player,
-                                     position: max(0, min(media.length, shown + delta)))
+                    let target = max(0, min(media.length, shown + delta))
+                    if actions.seekMedia(deviceID: deviceID, player: media.player, position: target) {
+                        beginPendingSeek(target)
+                    }
                 }
             }
             .frame(height: interpolate(17, 4, progress))
@@ -379,6 +498,9 @@ struct MediaCardView: View {
 
 private struct VolumeLevelView: View {
     let volume: Int
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
         VStack(spacing: 4) {
             ForEach(0..<8) { index in
@@ -390,7 +512,7 @@ private struct VolumeLevelView: View {
             }
         }
         .frame(width: 22, height: 44, alignment: .leading)
-        .animation(.easeOut(duration: 0.12), value: volume)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: volume)
         .accessibilityElement()
         .accessibilityLabel("Volume \(volume) percent")
     }
@@ -440,9 +562,14 @@ private struct MediaSwipeScrollMonitor: NSViewRepresentable {
 private final class MediaSwipeScrollMonitorView: NSView {
     var onSwipe: ((Int) -> Void)?
     private var eventMonitor: Any?
-    private var horizontalTravel: CGFloat = 0
+    private var pagingTravel: CGFloat = 0
     private var didPageInGesture = false
     private var resetTask: DispatchWorkItem?
+
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        installMonitor()
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
@@ -463,30 +590,40 @@ private final class MediaSwipeScrollMonitorView: NSView {
     private func installMonitor() {
         guard eventMonitor == nil else { return }
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-            guard let self, let window = self.window, event.window === window,
-                  self.bounds.contains(self.convert(event.locationInWindow, from: nil)),
-                  abs(event.deltaX) > abs(event.deltaY), event.deltaX != 0 else { return event }
-            self.handleHorizontalScroll(event)
+            // The card is the only horizontal paging surface in the panel.
+            // Do not depend on the background representable's bounds: SwiftUI
+            // can leave it zero-sized or behind the artwork during transitions.
+            guard let self, let window = self.window, event.window === window else { return event }
+
+            let horizontal = abs(event.deltaX) > abs(event.deltaY) && event.deltaX != 0
+            // Vertical wheel/trackpad is reserved for volume. Shift+vertical is
+            // an explicit, discoverable paging gesture that cannot collide with
+            // plain volume scrolling.
+            let shiftVertical = event.modifierFlags.contains(.shift) &&
+                abs(event.deltaY) >= abs(event.deltaX) && event.deltaY != 0
+            guard horizontal || shiftVertical else { return event }
+
+            self.handlePagingScroll(event, vertical: shiftVertical)
             return nil
         }
     }
 
-    private func handleHorizontalScroll(_ event: NSEvent) {
+    private func handlePagingScroll(_ event: NSEvent, vertical: Bool) {
         if event.phase == .began && event.momentumPhase.isEmpty {
             didPageInGesture = false
-            horizontalTravel = 0
+            pagingTravel = 0
         }
-        horizontalTravel += event.deltaX
-        if !didPageInGesture, abs(horizontalTravel) >= 12 {
+        pagingTravel += vertical ? event.deltaY : event.deltaX
+        if !didPageInGesture, abs(pagingTravel) >= 12 {
             didPageInGesture = true
-            onSwipe?(horizontalTravel < 0 ? 1 : -1)
+            onSwipe?(pagingTravel < 0 ? 1 : -1)
         }
         if event.phase == .ended || event.momentumPhase == .ended ||
             (event.phase.isEmpty && event.momentumPhase.isEmpty) {
             resetTask?.cancel()
             let reset = DispatchWorkItem { [weak self] in
                 self?.didPageInGesture = false
-                self?.horizontalTravel = 0
+                self?.pagingTravel = 0
             }
             resetTask = reset
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: reset)

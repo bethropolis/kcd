@@ -282,11 +282,44 @@ a check passed without running it.
 
 ## OpenCode feature workflow
 
-For a task prepared for OpenCode, read `AGENTS.md`, then `handoff.md`, then the
-matching brief under `docs/feature/<feature>.md`. The feature brief is the task
-scope; consult the existing implementation and the linked architecture, CLI,
-IPC, and testing docs before editing. When a brief conflicts with code, verify
-the current behavior and update the brief or handoff with the discrepancy.
+### User handoff and code authorization
+
+- The user has directed Codex not to make code changes unless they explicitly
+  ask for code changes. For new implementation requests, Codex writes or updates
+  a feature brief under `docs/feature/` and updates `bridge.md`; do not implement
+  the feature in source code. Keep the brief specific enough for OpenCode to
+  inspect, implement, and report back for review.
+- At the start of every OpenCode task, read `bridge.md` after this file and
+  `handoff.md`. Treat it as the latest conversation handoff; check its update
+  date and active instructions before coding. Codex updates `bridge.md`
+  whenever a new request, correction, or implementation finding needs to be
+  passed to OpenCode. OpenCode should preserve prior entries and append a dated
+  update when useful.
+- Before implementation and before closing a review, inspect open bug reports
+  in `docs/features/issues/` and implementation reports in `docs/review/`. Fix
+  applicable reported issues, add regression coverage, and record actual
+  outcomes in the issue/review artifacts.
+
+### Execution environment
+
+Assume coding and automated checks run inside a Linux isolated container. The
+user will perform native macOS and physical-device verification. Do not claim
+to have run the macOS app, exercised macOS-only APIs, inspected live macOS UI,
+or tested with a KDE Connect phone unless that actually happened in an available
+environment. Run every relevant test suite and check that can execute in Linux,
+including platform-independent tests; do not skip runnable tests just because
+native Mac verification remains. Use Darwin cross-builds/static checks where
+available. Separate genuine failures from tests unavailable because they need
+macOS frameworks, native UI, permissions, or a physical phone. In the feature
+review report and handoff, list only those unavailable native Mac/device checks
+for the user, with setup, permissions, and expected results.
+
+For a task prepared for OpenCode, read `AGENTS.md`, then `handoff.md`, then
+`bridge.md`, then the matching brief under `docs/feature/<feature>.md`. The
+feature brief is the task scope; consult the existing implementation and the
+linked architecture, CLI, IPC, and testing docs before editing. When a brief
+conflicts with code, verify the current behavior and update the brief or
+handoff with the discrepancy.
 
 Implement only the requested feature and preserve unrelated working-tree
 changes. Add or update tests for the behavior being changed, run the relevant
@@ -301,6 +334,16 @@ their actual results, and remaining manual verification. Keep the original
 feature brief as the request and acceptance criteria; the review report records
 what was actually delivered. Do not mark unverified behavior as complete, and
 do not push or merge unless the user asks.
+
+### Review issue queue
+
+Before implementing a feature or marking its review complete, read applicable
+open reports under `docs/features/issues/`. Each report records an actionable
+finding, evidence, expected behavior, and regression coverage. Resolve applicable
+issues in code, add tests, and run all checks available in Linux; then update
+the report with its resolution and actual check results. Keep issue reports as
+an audit trail instead of deleting them. Leave only checks that genuinely need
+native macOS or a physical device pending for the user.
 
 ---
 

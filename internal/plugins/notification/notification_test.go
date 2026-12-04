@@ -415,6 +415,62 @@ func TestNotificationPlugin_ReplaceByIDDisabled(t *testing.T) {
 	}
 }
 
+func TestNotificationPlugin_PublishesIconUpdateForWatchers(t *testing.T) {
+	p := newPlugin(t)
+	p.tlsConfig = &tls.Config{}
+	p.iconDir = t.TempDir()
+	sub := p.bus.Subscribe(4, events.TypeNotification)
+	defer sub.Close()
+
+	hash := "0123456789abcdef0123456789abcdef"
+	iconPath := filepath.Join(p.iconDir, hash+".png")
+	if err := os.WriteFile(iconPath, []byte("cached"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dev := device.NewDevice("dev1", "Test", "phone", log.NewTest(t))
+	body := NotificationBody{
+		ID: "n1", AppName: "Chat", Title: "Ada", Text: "Hello", PayloadHash: hash,
+	}
+	pkt, err := protocol.NewPacket("kdeconnect.notification", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatal(err)
+	}
+
+	first := waitNotificationEvent(t, sub)
+	if _, ok := first["iconPath"]; ok {
+		t.Fatal("initial notification event should not wait for the icon")
+	}
+	second := waitNotificationEvent(t, sub)
+	if got := second["iconPath"]; got != iconPath {
+		t.Fatalf("iconPath = %v, want %q", got, iconPath)
+	}
+	if got := second["iconUpdate"]; got != true {
+		t.Fatalf("iconUpdate = %v, want true", got)
+	}
+}
+
+func waitNotificationEvent(t *testing.T, sub *events.Subscriber) map[string]any {
+	t.Helper()
+	select {
+	case ev := <-sub.C:
+		data, err := json.Marshal(ev.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(data, &payload); err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for notification event")
+		return nil
+	}
+}
+
 func TestNotificationPlugin_FetchIconReusesCacheOnRepost(t *testing.T) {
 	p := newPlugin(t)
 	p.tlsConfig = &tls.Config{}

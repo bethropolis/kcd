@@ -40,6 +40,23 @@ struct DeviceStoreTests {
         #expect(state.capabilities == nil)
     }
 
+    @Test func mediaWatchSnapshotHydratesSessionsForEveryConnectedDevice() throws {
+        var state = DeviceStoreState()
+        state.devices["phone-1"] = KCDDeviceSummary(
+            id: "phone-1", name: "Pixel", type: "phone", state: "PAIRED", connected: true
+        )
+        state.devices["phone-2"] = KCDDeviceSummary(
+            id: "phone-2", name: "iTel", type: "phone", state: "PAIRED", connected: true
+        )
+
+        let snapshot = try decodeEvent(#"{"type":"state.snapshot","payload":{"devices":[{"id":"phone-1","name":"Pixel","type":"phone","state":"PAIRED","connected":true,"media":{"player":"Spotify","title":"First album","isPlaying":true,"canControl":true,"playbackStatus":"Playing"}},{"id":"phone-2","name":"iTel","type":"phone","state":"PAIRED","connected":true,"media":{"player":"Music","title":"Second album","isPlaying":true,"canControl":true,"playbackStatus":"Playing"}}]}}"#)
+        state = DeviceStoreReducer.reduceMediaWatch(state, item: .event(snapshot))
+
+        #expect(DeviceStoreReducer.mediaChoices(in: Array(state.devices.values)).count == 2)
+        #expect(state.devices["phone-1"]?.name == "Pixel")
+        #expect(state.devices["phone-2"]?.media?.title == "Second album")
+    }
+
     @Test func primaryPairedDevicePrefersConnectedPhoneAcrossViews() {
         let offline = KCDDeviceSummary(id: "a", name: "A phone", type: "phone", state: "PAIRED", connected: false)
         let online = KCDDeviceSummary(id: "z", name: "Z phone", type: "phone", state: "PAIRED", connected: true)
@@ -70,7 +87,7 @@ struct DeviceStoreTests {
         let pausedObject = try JSONSerialization.jsonObject(with: mediaData)
         var pausedJSON = try #require(pausedObject as? [String: Any])
         pausedJSON["isPlaying"] = false
-        pausedJSON["playbackStatus"] = "Paused"
+        pausedJSON.removeValue(forKey: "playbackStatus")
         let pausedData = try JSONSerialization.data(withJSONObject: pausedJSON)
         let pausedMedia = try JSONDecoder.kcd.decode(KCDMediaState.self, from: pausedData)
         let pausedDevice = KCDDeviceSummary(id: "first", name: "Z Phone", type: "phone", state: "PAIRED",
@@ -82,6 +99,52 @@ struct DeviceStoreTests {
         #expect(!DeviceStoreReducer.presentation(for: presentationState).isPlaying)
         #expect(KCDIPCEventType.menuBarEventsWithMedia.contains("mpris.update"))
         #expect(!KCDIPCEventType.menuBarEvents.contains("mpris.update"))
+    }
+
+    @Test func mediaChoicesKeepRealPlayingAndPausedSessions() throws {
+        let playing = try decodeMedia(#"{"player":"Music","title":"Playing","isPlaying":true,"canControl":true,"canPlay":true}"#)
+        let paused = try decodeMedia(#"{"player":"Music","title":"Paused","isPlaying":false,"canControl":true,"canPlay":true}"#)
+        let pausedUncontrollable = try decodeMedia(#"{"player":"Music","title":"Locked","isPlaying":false,"canControl":false,"canPlay":false}"#)
+        let emptyTitle = try decodeMedia(#"{"player":"Music","title":"  ","isPlaying":true,"canControl":true,"playbackStatus":"Playing"}"#)
+        let emptyPlayer = try decodeMedia(#"{"player":"","title":"Ghost","isPlaying":true,"canControl":true,"playbackStatus":"Playing"}"#)
+
+        let devices = [
+            KCDDeviceSummary(id: "playing", name: "A", type: "phone", state: "PAIRED",
+                             connected: true, connectedSince: 1, media: playing),
+            KCDDeviceSummary(id: "paused", name: "B", type: "phone", state: "PAIRED",
+                             connected: true, connectedSince: 2, media: paused),
+            KCDDeviceSummary(id: "locked", name: "C", type: "phone", state: "PAIRED",
+                             connected: true, connectedSince: 3, media: pausedUncontrollable),
+            KCDDeviceSummary(id: "empty", name: "D", type: "phone", state: "PAIRED",
+                             connected: true, connectedSince: 4, media: emptyTitle),
+            KCDDeviceSummary(id: "ghost", name: "E", type: "phone", state: "PAIRED",
+                             connected: true, connectedSince: 5, media: emptyPlayer),
+            KCDDeviceSummary(id: "offline", name: "F", type: "phone", state: "PAIRED",
+                             connected: false, connectedSince: nil, media: playing),
+            KCDDeviceSummary(id: "unpaired", name: "G", type: "phone", state: "UNPAIRED",
+                             connected: true, connectedSince: 6, media: playing),
+        ]
+
+        let choices = DeviceStoreReducer.mediaChoices(in: devices)
+        #expect(choices.map { $0.device.id } == ["playing", "paused"])
+        #expect(paused.playbackStatus.isEmpty)
+        #expect(DeviceStoreReducer.topMedia(in: devices)?.device.id == "playing")
+    }
+
+    @Test func secondDeviceMediaUpdateAddsCarouselChoice() throws {
+        var state = DeviceStoreState()
+        let snapshot = try decodeEvent(#"{"type":"state.snapshot","payload":{"devices":[{"id":"phone-1","name":"A","type":"phone","state":"PAIRED","connected":true,"connectedSince":1},{"id":"phone-2","name":"B","type":"phone","state":"PAIRED","connected":true,"connectedSince":2}]}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(snapshot))
+        #expect(DeviceStoreReducer.mediaChoices(in: Array(state.devices.values)).isEmpty)
+
+        for (id, title) in [("phone-1", "First"), ("phone-2", "Second")] {
+            let update = try decodeEvent(#"{"type":"mpris.update","deviceId":"\#(id)","payload":{"player":"Music","title":"\#(title)","isPlaying":true,"canControl":true,"playbackStatus":"Playing"}}"#)
+            state = DeviceStoreReducer.reduce(state, item: .event(update))
+        }
+
+        let choices = DeviceStoreReducer.mediaChoices(in: Array(state.devices.values))
+        #expect(choices.map { $0.device.id } == ["phone-1", "phone-2"])
+        #expect(KCDMediaSelection.nextDeviceID(selectedID: "phone-1", choices: choices.map { $0.device.id }, direction: 1) == "phone-2")
     }
 
     @Test func connectionEventsUpdateConnectedSinceForStableOrdering() throws {
@@ -109,6 +172,44 @@ struct DeviceStoreTests {
         let mounted = try decodeEvent(#"{"type":"sftp.mounted","deviceId":"phone","payload":{"mountPoint":"/tmp/kcd-sftp"}}"#)
         state = DeviceStoreReducer.reduce(state, item: .event(mounted))
         #expect(state.devices["phone"]?.sftp == KCDSftpMountState(mounted: true, mountPoint: "/tmp/kcd-sftp"))
+    }
+
+    @Test func iconUpdateKeepsNotificationAgeAndOrder() throws {
+        var state = DeviceStoreState()
+        let first = try decodeEvent(#"{"type":"notification","deviceId":"phone-1","timestamp":"2026-12-05T10:00:00Z","payload":{"id":"n1","appName":"Chat","title":"Ada","text":"Hello"}}"#)
+        let second = try decodeEvent(#"{"type":"notification","deviceId":"phone-1","timestamp":"2026-12-05T10:00:05Z","payload":{"id":"n2","appName":"Mail","title":"Inbox","text":"New"}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(first))
+        state = DeviceStoreReducer.reduce(state, item: .event(second))
+        let originalAge = try #require(state.notifications.first { $0.notificationID == "n1" }?.receivedAt)
+
+        let icon = try decodeEvent(#"{"type":"notification","deviceId":"phone-1","timestamp":"2026-12-05T10:00:30Z","payload":{"id":"n1","appName":"Chat","title":"Ada","text":"Hello","iconPath":"/tmp/icon.png","payloadHash":"0123456789abcdef0123456789abcdef","iconUpdate":true}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(icon))
+
+        #expect(state.notifications.map(\.notificationID) == ["n1", "n2"])
+        let updated = try #require(state.notifications.first { $0.notificationID == "n1" })
+        #expect(updated.receivedAt == originalAge)
+        #expect(updated.appIconPath == "/tmp/icon.png")
+        #expect(updated.payloadHash == "0123456789abcdef0123456789abcdef")
+
+        let cancel = try decodeEvent(#"{"type":"notification.canceled","deviceId":"phone-1","payload":{"id":"n1"}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(cancel))
+        state = DeviceStoreReducer.reduce(state, item: .event(icon))
+        #expect(state.notifications.map(\.notificationID) == ["n2"])
+    }
+
+    @Test func sftpStateClearsOnDisconnectAndSnapshotDecidesReconnect() throws {
+        var state = DeviceStoreState()
+        let mounted = try decodeEvent(#"{"type":"state.snapshot","payload":{"devices":[{"id":"phone","name":"Phone","type":"phone","state":"PAIRED","connected":true,"sftp":{"mounted":true,"mountPoint":"/Volumes/phone-kcd-0123456789abcdef.localhost"}}]}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(mounted))
+        #expect(state.devices["phone"]?.sftp?.mounted == true)
+
+        let disconnected = try decodeEvent(#"{"type":"device.disconnected","deviceId":"phone"}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(disconnected))
+        #expect(state.devices["phone"]?.sftp == nil)
+
+        let reconnectNoMount = try decodeEvent(#"{"type":"state.snapshot","payload":{"devices":[{"id":"phone","name":"Phone","type":"phone","state":"PAIRED","connected":true}]}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(reconnectNoMount))
+        #expect(state.devices["phone"]?.sftp == nil)
     }
 
     @Test func pairingRequestUsesRadioSymbolUntilResolved() throws {
@@ -234,6 +335,10 @@ struct DeviceStoreTests {
         #expect(KCDPanelStateResolver.resolve(state: state, installation: installed) == .pairedOffline(state.devices["phone"]!))
         state.devices["phone"]?.connected = true
         #expect(KCDPanelStateResolver.resolve(state: state, installation: installed) == .connected(state.devices["phone"]!))
+    }
+
+    private func decodeMedia(_ json: String) throws -> KCDMediaState {
+        try JSONDecoder.kcd.decode(KCDMediaState.self, from: Data(json.utf8))
     }
 
     private func decodeEvent(_ json: String) throws -> KCDIPCEvent {

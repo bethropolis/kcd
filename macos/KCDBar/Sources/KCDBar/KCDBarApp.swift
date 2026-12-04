@@ -301,10 +301,7 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         }
         let connectedDevices = DeviceStoreReducer.orderedPairedDevices(in: Array(model.deviceStore.state.devices.values))
             .filter(\.connected)
-        let availableMedia = connectedDevices.compactMap(\.media).filter { media in
-            !media.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-                (media.isPlaying || media.playbackStatus.localizedCaseInsensitiveCompare("Paused") == .orderedSame)
-        }
+        let availableMedia = connectedDevices.compactMap(\.media).filter(DeviceStoreReducer.isEligibleMedia)
         let currentMedia = availableMedia.first(where: \.isPlaying) ?? availableMedia.first
         let showPlaybackBars = currentMedia != nil && model.preferences.showPlaybackAnimation && !model.isDropTargeted
         let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

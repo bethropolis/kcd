@@ -62,6 +62,7 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		return nil
 	}
 
+	var publish func(iconPath string, iconUpdate bool)
 	if p.bus != nil {
 		payload := map[string]any{
 			"id":      body.ID,
@@ -93,12 +94,34 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		if body.PayloadHash != "" {
 			payload["payloadHash"] = body.PayloadHash
 		}
-		p.bus.Publish(events.TypeNotification, dev.ID(), payload)
+		publish = func(iconPath string, iconUpdate bool) {
+			// Copy so the icon update cannot mutate the already-published map.
+			event := make(map[string]any, len(payload)+2)
+			for key, value := range payload {
+				event[key] = value
+			}
+			if iconPath != "" {
+				event["iconPath"] = iconPath
+			}
+			if iconUpdate {
+				event["iconUpdate"] = true
+			}
+			p.bus.Publish(events.TypeNotification, dev.ID(), event)
+		}
+		publish("", false)
 	}
 
 	// Apply per-app notification filter and popup policy.
 	action := p.resolveAction(body.AppName)
-	if body.Silent || action == "silent" || p.notificationsHandled() || !p.popups.Allows("notification") {
+	showPopup := !body.Silent && action != "silent" &&
+		!p.notificationsHandled() && p.popups.Allows("notification")
+
+	// KCDBar and other watchers need the real icon too. Publish it as an
+	// additive follow-up event so the initial card is never delayed by a phone
+	// icon transfer.
+	wantEventIcon := p.bus != nil && p.cfg.FetchIcons &&
+		p.bus.HasExplicitSubscribers(events.TypeNotification)
+	if !showPopup && !wantEventIcon {
 		return nil
 	}
 
@@ -152,13 +175,18 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 
 	// Handlers must not block — all I/O in a goroutine.
 	go func() {
-		dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
 		var iconPath string
-		if p.cfg.ShowIcons {
+		if wantEventIcon || (showPopup && p.cfg.ShowIcons) {
+			dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
 			iconPath = p.fetchIcon(dlCtx, appName, body.ID, remoteIP, payloadPort, payloadSize, hasIcon, expectedFP, body.PayloadHash)
 		}
-		p.sendDesktopNotification(dev.ID(), appName, body.ID, title, text, iconPath)
+		if wantEventIcon && iconPath != "" && publish != nil {
+			publish(iconPath, true)
+		}
+		if showPopup {
+			p.sendDesktopNotification(dev.ID(), appName, body.ID, title, text, iconPath)
+		}
 	}()
 
 	return nil

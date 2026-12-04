@@ -73,14 +73,34 @@ func TestNativeVolumeHostIsDeterministicAndIdentifiable(t *testing.T) {
 	}
 }
 
-func TestMountedPathAdoptsNativeVolumeByDeviceName(t *testing.T) {
+func TestMountedPathDoesNotAdoptStaleNativeVolume(t *testing.T) {
 	deviceID := "9a5c23ea_7195_4da1_b766_282b7256a02d"
 	p := newTestPlugin(t, t.TempDir())
 	p.deviceNames[deviceID] = "Bethro"
 	mountPath := filepath.Join("/Volumes", nativeVolumeHost("Bethro", deviceID))
 	useFakeMountTable(t, "webdav "+mountPath+" webdav rw 0 0\n")
-	if got := p.MountedPath(deviceID); got != mountPath {
-		t.Fatalf("MountedPath()=%q want %q", got, mountPath)
+	if got := p.MountedPath(deviceID); got != "" {
+		t.Fatalf("MountedPath()=%q, want no adoption without a live WebDAV session", got)
+	}
+	// The stale mount is still identifiable so disconnect/unpair can release it.
+	if got := p.nativeMountCandidate(deviceID); got != mountPath {
+		t.Fatalf("nativeMountCandidate()=%q, want %q", got, mountPath)
+	}
+}
+
+func TestNativeMountCandidateFindsMountWithoutDeviceName(t *testing.T) {
+	deviceID := "9a5c23ea_7195_4da1_b766_282b7256a02d"
+	p := newTestPlugin(t, t.TempDir())
+	mountPath := filepath.Join("/Volumes", nativeVolumeHost("Bethro", deviceID))
+	useFakeMountTable(t, "webdav "+mountPath+" webdav rw 0 0\n")
+
+	// A daemon restart loses deviceNames; the device-ID hash suffix still
+	// identifies the kcd-owned mount so unpair can release it.
+	if got := p.nativeMountCandidate(deviceID); got != mountPath {
+		t.Fatalf("nativeMountCandidate()=%q, want %q", got, mountPath)
+	}
+	if got := p.nativeMountCandidate("another-device"); got != "" {
+		t.Fatalf("nativeMountCandidate(other)=%q, want no match", got)
 	}
 }
 

@@ -38,9 +38,10 @@ and mute queries returned values on this Mac.
 The native SFTP implementation uses the Go SSH/SFTP client, a loopback WebDAV
 server, and macOS NetFS mounting; it has no macFUSE/SSHFS dependency. A
 read-only mount and browse succeeded with an iTel RS4 at
-`/Volumes/itel-rs4-kcd-f2ec3cda2043d0af.localhost`. Device disconnect,
-unpair, daemon restart cleanup, 100 MB and 3 GB transfers, and write operations
-still need manual verification. SFTP package tests cover streaming reads,
+`/Volumes/itel-rs4-kcd-f2ec3cda2043d0af.localhost`. Disconnect/unpair cleanup
+and daemon-restart cleanup are now implemented and covered by package tests;
+live device verification of those paths, 100 MB and 3 GB transfers, and write
+operations is still pending. SFTP package tests cover streaming reads,
 directory metadata, staging, successful create/overwrite, and preservation of
 an original file when an upload fails. Writes default to disabled until broader
 device testing is complete.
@@ -50,6 +51,60 @@ Linux); selecting `sshfs` on macOS remains available. `kcd doctor` no longer
 requires SSHFS for the default macOS backend. The latest daemon restart detached
 the mounted volume; an attempt to request fresh credentials from the phone
 timed out, so the mount was not restored in this session.
+
+## Native SFTP lifecycle and host-key pinning
+
+The implementation now persists one SSH host-key pin per paired device in
+`$XDG_STATE_HOME/kcd/sftp_host_keys.json` (versioned, mode 0600, atomic
+temp-file/rename with directory fsync). The first key is enrolled only for a
+paired device whose SFTP credentials arrived from that device; later mounts and
+reconnects reject a different key with a clear error and never replace the saved
+pin. Missing, corrupt or unwritable pin state fails the handshake closed.
+Explicit unpair removes the pin; ordinary disconnects and failed mounts do not.
+A phone reinstall/key rotation therefore requires an explicit unpair and pair
+again.
+
+Native mounts are not adopted after a daemon restart because the SSH session,
+loopback WebDAV server and random mount credentials are process-local.
+`MountedPath` reports an empty path for a kernel entry without a live session.
+Startup cleanup releases only kcd-owned
+`/Volumes/<name>-kcd-<16hex>.localhost` WebDAV mounts, tries normal then forced
+unmount, re-checks the kernel table, and logs released versus still-mounted
+mounts. Disconnect and unpair release the mount and close the WebDAV server,
+listener and SSH session; a stale mount at the same name is released before a
+fresh NetFS mount.
+
+Automated package tests cover pin enrollment, matching reconnect, mismatch
+rejection, corrupt/missing/unwritable state, explicit reset, cleanup scoping and
+idempotency, normal/forced unmount reporting, and the pairing gate. These are
+unit tests, not live Mac/phone checks. No extra macOS permission is expected
+for SFTP. Writable checks require `[sftp] read_only = false`. The following
+remain to be verified on a paired phone:
+
+1. Mount read-only, browse directories, and read small and large files.
+2. Disconnect while mounted. Confirm the volume and resources are released,
+   status reports not mounted, and KCDBar changes from **Unmount** to **Mount**.
+3. Reconnect without mounting; the bar must still show **Mount**. Click Mount
+   and confirm fresh credentials are requested, the volume appears, and the bar
+   changes to **Unmount** only after the mount succeeds. A code fix now clears
+   local SFTP state on disconnect and trusts the reconnect snapshot; confirm it
+   on the real app. See
+   [issue 006](features/issues/006-sftp-bar-stale-mounted-action-after-reconnect.md).
+4. Manually unmount and remount twice; confirm the volume disappears/reappears
+   and action state follows each completed operation.
+5. Attempt a mount while the phone/SFTP server is unavailable. Confirm a clear
+   error, no false **Unmount** state, and no leaked mount; restore connectivity
+   and retry.
+6. Reconnect/remount with the same host key. Then use a spare/test phone or
+   controlled test server with a changed key; confirm rejection and preservation
+   of the original pin. Restore the original key and confirm it works.
+7. Restart kcd with a mount active; confirm stale-mount cleanup, then reconnect
+   and mount with fresh credentials.
+8. Unpair/re-pair to exercise the documented pin reset.
+9. With two paired phones, confirm each row's mount action is independent.
+10. Enable writable mode explicitly, create/overwrite/rename/delete a test
+    file, and interrupt an upload; confirm an existing destination remains
+    intact. Record results before any default change.
 
 The MPRIS plugin now exposes a running Music.app as a local player alongside
 any D-Bus players. Its state and actions use JavaScript for Automation, and
@@ -109,6 +164,37 @@ vendorHash was recalculated from `go mod vendor` using NAR serialization.
 Pending: pairing, reconnect, ping, file sharing, clipboard, notifications,
 volume changes, battery exchange, and ring with a KDE Connect phone on macOS.
 
+## KCDBar media, notifications, and volume UI
+
+The media card pages across eligible connected players, with hover arrows plus
+horizontal gesture navigation. The media-only watch hydrates each device's
+media from its initial snapshot. Notification cards support inline reply with
+sending/sent/failed state and retained drafts. Volume feedback uses the original
+horizontal lines beside artwork; the floating pill was rolled back at the user's
+request. KCDKit tests cover media eligibility, two-device snapshot hydration,
+pending-seek reconciliation, reply-state transitions, timestamp parsing, and
+snapshot/event behavior; the daemon has a paused-update metadata regression
+test. Verify on macOS:
+
+- one/two/three players, always-visible arrows, horizontal paging, Shift+vertical
+  paging, plain vertical volume, per-device transport/seek routing, and
+  disconnect fallback;
+- pausing a controllable session keeps the card and metadata visible even when
+  the phone omits `playbackStatus`; Play resumes it. Closing/resetting,
+  disconnecting, or unpairing removes it;
+- forward/backward seeks move the bar timeline without flickering back to the
+  pre-seek position; a phone-originated seek also updates the selected player
+  without changing another device;
+- notifications with and without reply support, actions, failure retention,
+  keyboard send, cancellation, and native Notification Center reply (requires
+  notification permission);
+- volume up/down, 0/100, horizontal line indicator, rapid scrolling, unsupported
+  volume, device switching, and auto-dismissal;
+- Reduce Motion/Transparency and the untouched panel areas.
+
+See `docs/review/kcdbar-premium-media-notifications-volume/IMPLEMENTATION.md`
+for exact setup and expected results.
+
 ## Follow-up implementation verification
 
 The MPRIS remote-state deduplicator now publishes position-only updates when a
@@ -137,7 +223,36 @@ At this verification, the daemon reports three connected but unpaired desktop
 or phone peers; the previously paired iTel RS4 is offline. The mounted volume
 was detached by the prior daemon restart, and a fresh SFTP credential request
 timed out. Writable mount behavior, Music.app Automation, and phone-level seek
-refresh therefore remain unverified on a live paired device.
-The SFTP host-key fingerprint is logged and checked across reconnects for a
-single mount, but stability across phone restarts is unknown and the key is not
-persistently pinned per device.
+refresh therefore remain unverified on a live paired device. The SFTP lifecycle
+and host-key pinning work above is covered by package tests; live macOS/phone
+verification of disconnect cleanup, restart recovery, key rotation, large
+transfers, and writes is still pending.
+
+## KCDBar notification center redesign
+
+The notification card now uses real app icons when the daemon has a bounded icon
+cache entry, a monogram/system fallback otherwise, a de-duplicated
+sender/title/body hierarchy, More/Less for long messages, up to two inline source
+actions plus an overflow menu, and an in-flight dismiss state. The daemon
+publishes an additive `iconPath`/`iconUpdate` follow-up event so the first card
+is not delayed by icon transfer; native Notification Center delivery ignores the
+icon-only follow-up.
+
+Pending on macOS with real phone notifications (notification permission
+required):
+
+1. Receive notifications from several apps with icon payloads; confirm the icon
+   matches the source. Test no-icon/unknown-app fallback, cached re-posts, and a
+   changed payload hash refreshing the icon.
+2. Test sender/title/body variants, long/multiline text, More/Less, and compact
+   truncation.
+3. Test reply-capable and non-reply notifications: focus, Return/Escape, empty
+   and duplicate prevention, sending, IPC success, failure with retained draft.
+4. Test source actions including “Mark as read”; confirm exact action strings
+   reach the phone and no read state is invented.
+5. Dismiss and remote cancellation; confirm the progress/final states and no
+   duplicate native banner or sound from an icon update.
+6. Reduce Motion/Transparency, VoiceOver, keyboard order, and unchanged
+   non-notification panel areas.
+
+See `docs/review/kcdbar-notification-center-redesign/IMPLEMENTATION.md`.

@@ -98,6 +98,20 @@ public struct KCDIPCEvent: Decodable, Sendable, Equatable {
     }
 }
 
+public enum KCDEventTimestamp {
+    /// Parses the daemon's RFC3339 event timestamp, falling back to local
+    /// receive time when it is absent or malformed.
+    public static func date(from value: String?, now: Date = Date()) -> Date {
+        guard let value, !value.isEmpty else { return now }
+        let fractional = ISO8601DateFormatter()
+        fractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = fractional.date(from: value) { return date }
+        let plain = ISO8601DateFormatter()
+        plain.formatOptions = [.withInternetDateTime]
+        return plain.date(from: value) ?? now
+    }
+}
+
 public struct KCDSnapshot: Decodable, Sendable, Equatable {
     public let devices: [KCDDeviceSummary]
 }
@@ -118,6 +132,9 @@ public struct KCDNotificationPayload: Decodable, Sendable, Equatable {
     public let conversation: [KCDNotificationMessage]
     public let silent: Bool
     public let requestReplyId: String?
+    public let payloadHash: String?
+    public let iconPath: String?
+    public let iconUpdate: Bool
 
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
@@ -131,10 +148,14 @@ public struct KCDNotificationPayload: Decodable, Sendable, Equatable {
         conversation = try values.decodeIfPresent([KCDNotificationMessage].self, forKey: .conversation) ?? []
         silent = try values.decodeIfPresent(Bool.self, forKey: .silent) ?? false
         requestReplyId = try values.decodeIfPresent(String.self, forKey: .requestReplyId)
+        payloadHash = try values.decodeIfPresent(String.self, forKey: .payloadHash)
+        iconPath = try values.decodeIfPresent(String.self, forKey: .iconPath)
+        iconUpdate = try values.decodeIfPresent(Bool.self, forKey: .iconUpdate) ?? false
     }
 
     private enum CodingKeys: String, CodingKey {
         case id, appName, title, text, ticker, groupName, actions, conversation, silent, requestReplyId
+        case payloadHash, iconPath, iconUpdate
     }
 }
 
@@ -150,12 +171,17 @@ public struct KCDRemoteNotification: Sendable, Equatable, Identifiable {
     public let conversation: [KCDNotificationMessage]
     public let silent: Bool
     public let requestReplyId: String?
+    public let receivedAt: Date
+    public let payloadHash: String?
+    public let appIconPath: String?
 
     public var id: String { "\(deviceID)|\(notificationID)" }
 
     public init(deviceID: String, notificationID: String, appName: String, title: String, text: String,
                 ticker: String? = nil, groupName: String? = nil, actions: [String] = [],
-                conversation: [KCDNotificationMessage] = [], silent: Bool = false, requestReplyId: String? = nil) {
+                conversation: [KCDNotificationMessage] = [], silent: Bool = false,
+                requestReplyId: String? = nil, receivedAt: Date = Date(),
+                payloadHash: String? = nil, appIconPath: String? = nil) {
         self.deviceID = deviceID
         self.notificationID = notificationID
         self.appName = appName
@@ -167,6 +193,9 @@ public struct KCDRemoteNotification: Sendable, Equatable, Identifiable {
         self.conversation = conversation
         self.silent = silent
         self.requestReplyId = requestReplyId
+        self.receivedAt = receivedAt
+        self.payloadHash = payloadHash
+        self.appIconPath = appIconPath
     }
 
 }

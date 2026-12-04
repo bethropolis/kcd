@@ -940,6 +940,19 @@ completed broad real-device testing.
 WebDAV mounting on macOS and SSHFS on Linux. `native` is macOS-only; `sshfs`
 selects the legacy SSHFS mount path explicitly.
 
+The native backend pins the phone's SSH host key per paired device in
+`$XDG_STATE_HOME/kcd/sftp_host_keys.json` (mode 0600). The first mount enrolls
+the key; every later mount or reconnect must present the same key. A changed
+key fails the mount with a message naming the pinned and offered fingerprints.
+If the phone was reinstalled or its key rotated deliberately, run
+`kcd unpair <device-id>` and pair again: an explicit unpair removes the pin,
+while a failed mount or ordinary disconnect keeps it. A corrupt or unwritable
+pin file also fails the mount rather than silently trusting a new key, and
+`kcd unpair` refuses to report success while the pin cannot be reset. To recover
+from an unreadable or corrupt pin file, repair its permissions, or remove
+`$XDG_STATE_HOME/kcd/sftp_host_keys.json` if you accept discarding the pins for
+every device and re-enrolling each key on its next mount.
+
 ### sftp unmount
 
 Cleanly unmount a previously mounted phone filesystem.
@@ -965,10 +978,20 @@ forgets it, rather than retrying forever against a mount that no longer
 exists. A mount that is still present but unresponsive is retried with the
 platform's force or lazy-unmount mechanism.
 
-Mounts survive a daemon restart. The daemon treats the kernel's mount table
-as the source of truth and its own record as a cache, so a mount made before a
-restart is still reported as mounted, is adopted for cleanup, and can be
-unmounted by device id as usual.
+SSHFS mounts survive a daemon restart. The daemon treats the kernel's mount
+table as the source of truth and its own record as a cache, so an SSHFS mount
+made before a restart is still reported as mounted, is adopted for cleanup, and
+can be unmounted by device id as usual.
+
+Native macOS WebDAV mounts do not resume after a restart: their SSH session,
+loopback WebDAV server, and random mount credentials belong to the old daemon
+process. At startup kcd releases any kcd-owned
+`/Volumes/<name>-kcd-<16hex>.localhost` WebDAV mount it finds (normal unmount,
+then `diskutil unmount force`) and logs whether each mount was released or
+still present. `MountedPath` never reports a kernel entry without a live
+WebDAV session as mounted. If the phone is offline when you next need the
+share, reconnect it and run `kcd sftp mount` again to request fresh
+credentials; do not expect the old volume to become usable.
 
 ### sftp browse
 

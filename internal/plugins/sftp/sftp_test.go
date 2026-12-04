@@ -2,6 +2,7 @@ package sftp
 
 import (
 	"fmt"
+	"runtime"
 	"testing"
 )
 
@@ -217,8 +218,11 @@ func TestBuildSSHFSArgs_ExtraOptsCanOverrideReadOnly(t *testing.T) {
 func TestReadOnlyByDefault(t *testing.T) {
 	p := newTestPlugin(t, t.TempDir())
 	p.cfg.Defaults()
-	if !p.ReadOnlyByDefault() {
-		t.Error("default should be read-only until device write testing passes")
+	// macOS stays read-only until writable phone mounts are verified; Linux
+	// keeps its pre-existing writable default.
+	want := runtime.GOOS == "darwin"
+	if got := p.ReadOnlyByDefault(); got != want {
+		t.Fatalf("ReadOnlyByDefault() = %v, want %v on %s", got, want, runtime.GOOS)
 	}
 	p.cfg.ReadOnly = false
 	if p.ReadOnlyByDefault() {

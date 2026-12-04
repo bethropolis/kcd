@@ -34,6 +34,18 @@ type SftpPlugin struct {
 	mountPIDs    map[string]int // deviceID -> sshfs PID for graceful shutdown
 	runSSHFS     func(ctx context.Context, args []string, password, mountPoint, deviceID string) error
 	nativeMounts map[string]*nativeMount
+	hostKeys     *hostKeyStore
+}
+
+// hostKeyPins returns the per-device SSH host-key pin store, creating it on
+// first use so a plugin that never pins a key does not touch the state file.
+func (p *SftpPlugin) hostKeyPins() *hostKeyStore {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.hostKeys == nil {
+		p.hostKeys = newHostKeyStore(defaultHostKeyStorePath())
+	}
+	return p.hostKeys
 }
 
 type nativeMount struct {

@@ -2,6 +2,7 @@ package sftp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,9 @@ import (
 // RequestMount sends a kdeconnect.sftp.request packet asking the device to
 // start its SFTP server and return credentials.
 func (p *SftpPlugin) RequestMount(dev device.Peer) error {
+	if dev.State() != device.StatePaired {
+		return errors.New("sftp: device is not paired")
+	}
 	pkt, err := protocol.NewPacket("kdeconnect.sftp.request", map[string]any{
 		"startBrowsing": true,
 	})
@@ -24,14 +28,14 @@ func (p *SftpPlugin) RequestMount(dev device.Peer) error {
 	return dev.Send(pkt)
 }
 
-// RequestAndMount requests credentials, mounts via sshfs, and returns the
-// local path to open.
+// RequestAndMount requests credentials, mounts via the configured backend, and
+// returns the local path to open.
 func (p *SftpPlugin) RequestAndMount(ctx context.Context, dev device.Peer, readOnly bool) (string, error) {
 	body, err := p.requestCredentials(ctx, dev)
 	if err != nil {
 		return "", err
 	}
-	path, err := p.mountWithBodyNamed(ctx, dev.ID(), dev.Name(), body, "", readOnly)
+	path, err := p.mountWithBodyNamed(ctx, dev, body, "", readOnly)
 	p.clearPassword(dev.ID(), body.Password)
 	return path, err
 }
@@ -47,7 +51,7 @@ func (p *SftpPlugin) RequestAndMountVolume(ctx context.Context, dev device.Peer,
 	if volumePath == "" {
 		return "", volumes, nil
 	}
-	path, err := p.mountWithBodyNamed(ctx, dev.ID(), dev.Name(), body, volumePath, readOnly)
+	path, err := p.mountWithBodyNamed(ctx, dev, body, volumePath, readOnly)
 	p.clearPassword(dev.ID(), body.Password)
 	if err != nil {
 		return "", nil, err
@@ -188,11 +192,19 @@ func (p *SftpPlugin) MountedPath(deviceID string) string {
 	if runtime.GOOS == "darwin" {
 		p.mu.RLock()
 		name := p.deviceNames[deviceID]
+		_, live := p.nativeMounts[deviceID]
 		p.mu.RUnlock()
-		if name != "" {
+		// Native mounts are backed by this process's WebDAV server. A kernel
+		// entry without a live session is stale, so do not adopt it and do
+		// not report it as mounted; startup cleanup or a fresh mount handles
+		// it instead.
+		if !live && name != "" {
 			candidate := filepath.Join("/Volumes", nativeVolumeHost(name, deviceID))
-			if adopted := p.adoptIfMounted(deviceID, candidate); adopted != "" {
-				return adopted
+			if mountExists(candidate) {
+				p.logger.Debug("sftp: ignoring native mount without a live WebDAV session",
+					log.String("device_id", deviceID),
+					log.String("mount_point", candidate),
+				)
 			}
 		}
 	}

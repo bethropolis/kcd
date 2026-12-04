@@ -12,6 +12,8 @@ final class QuickActionsController {
     private var activeURL: URL?
     private var holdsSecurityScope = false
     private var deleteActiveFileAfterSuccess = false
+    private var volumeTarget: (deviceID: String, player: String, volume: Int)?
+    private var volumeTask: Task<Void, Never>?
 
     private(set) var isPerformingAction = false
     private(set) var message: String?
@@ -40,23 +42,28 @@ final class QuickActionsController {
     }
 
     func performMediaAction(deviceID: String, player: String, action: String) {
-        performMediaRequest(deviceID: deviceID, player: player, action: action, setPosition: nil)
+        _ = performMediaRequest(deviceID: deviceID, player: player, action: action, setPosition: nil)
     }
 
-    func seekMedia(deviceID: String, player: String, position: Int64) {
+    @discardableResult
+    func seekMedia(deviceID: String, player: String, position: Int64) -> Bool {
         performMediaRequest(deviceID: deviceID, player: player, action: nil, setPosition: position)
     }
 
     func setMediaVolume(deviceID: String, player: String, volume: Int) {
-        guard !isPerformingAction, activeTransfer == nil else { return }
         error = nil
-        isPerformingAction = true
-        Task {
-            defer { isPerformingAction = false }
-            do {
-                try await client.mprisAction(deviceID: deviceID, player: player, volume: min(100, max(0, volume)))
-            } catch {
-                self.error = error.localizedDescription
+        volumeTarget = (deviceID: deviceID, player: player, volume: min(100, max(0, volume)))
+        guard volumeTask == nil else { return }
+        volumeTask = Task { @MainActor in
+            defer { volumeTask = nil }
+            while let target = volumeTarget {
+                volumeTarget = nil
+                do {
+                    try await client.mprisAction(deviceID: target.deviceID, player: target.player,
+                                                 volume: target.volume)
+                } catch {
+                    self.error = error.localizedDescription
+                }
             }
         }
     }
@@ -185,8 +192,9 @@ final class QuickActionsController {
         }
     }
 
-    private func performMediaRequest(deviceID: String, player: String, action: String?, setPosition: Int64?) {
-        guard !isPerformingAction, activeTransfer == nil else { return }
+    @discardableResult
+    private func performMediaRequest(deviceID: String, player: String, action: String?, setPosition: Int64?) -> Bool {
+        guard !isPerformingAction, activeTransfer == nil else { return false }
         message = nil
         error = nil
         isPerformingAction = true
@@ -198,6 +206,7 @@ final class QuickActionsController {
                 self.error = error.localizedDescription
             }
         }
+        return true
     }
 
     private func releaseActiveFile() {
