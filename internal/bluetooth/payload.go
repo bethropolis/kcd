@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/bethropolis/kcd/internal/transport"
@@ -14,10 +15,13 @@ import (
 
 // PayloadLink maps KDE Connect payloads onto multiplexer channels.
 type PayloadLink struct {
-	mux *Mux
+	mux         *Mux
+	idleTimeout time.Duration
 }
 
-func newPayloadLink(mux *Mux) *PayloadLink { return &PayloadLink{mux: mux} }
+func newPayloadLink(mux *Mux, idleTimeout time.Duration) *PayloadLink {
+	return &PayloadLink{mux: mux, idleTimeout: idleTimeout}
+}
 
 // PrepareSend opens a channel and returns its UUID for the packet.
 func (l *PayloadLink) PrepareSend(ctx context.Context, path string, size int64) (transport.PayloadSender, error) {
@@ -38,7 +42,7 @@ func (l *PayloadLink) PrepareSend(ctx context.Context, path string, size int64) 
 	if err != nil {
 		return nil, err
 	}
-	return &payloadSender{ch: ch, path: path, size: size}, nil
+	return &payloadSender{ch: ch, path: path, size: size, idleTimeout: l.idleTimeout}, nil
 }
 
 // Receive waits for the channel named by info.UUID and writes exactly size bytes.
@@ -46,7 +50,7 @@ func (l *PayloadLink) Receive(ctx context.Context, info *protocol.TransferInfo, 
 	if info == nil || info.UUID == "" {
 		return 0, fmt.Errorf("bluetooth: payload transfer info has no UUID")
 	}
-	if opts.MaxSize <= 0 || opts.MaxSize > 1<<50 || size < 0 || size > opts.MaxSize {
+	if opts.MaxSize <= 0 || opts.MaxSize > 1<<50 || size < -1 || size > opts.MaxSize {
 		return 0, fmt.Errorf("bluetooth: invalid payload size %d (limit %d)", size, opts.MaxSize)
 	}
 	id, err := ParseChannelID(info.UUID)
@@ -62,8 +66,12 @@ func (l *PayloadLink) Receive(ctx context.Context, info *protocol.TransferInfo, 
 	}
 	defer ch.Close()
 
-	if err := transport.CheckFreeSpace(filepath.Dir(dest), size); err != nil {
-		return 0, err
+	// An unknown size (-1) streams until the channel EOF, so only the known
+	// cases can be checked against the destination filesystem.
+	if size >= 0 {
+		if err := transport.CheckFreeSpace(filepath.Dir(dest), size); err != nil {
+			return 0, err
+		}
 	}
 	perm := opts.Perm
 	if perm == 0 {
@@ -90,20 +98,25 @@ func (l *PayloadLink) Receive(ctx context.Context, info *protocol.TransferInfo, 
 		}
 	}()
 
+	conn := transport.WithIdleTimeout(NewStreamConn(ch, Addr{}, Addr{}), l.idleTimeout)
+	limit := opts.MaxSize
+	if size >= 0 {
+		limit = size
+	}
 	var progress io.Writer
 	if opts.OnProgress != nil {
 		progress = &payloadProgress{total: size, fn: opts.OnProgress}
 	}
-	src := io.LimitReader(ch, size+1)
+	src := io.LimitReader(conn, limit+1)
 	if progress != nil {
 		src = io.TeeReader(src, progress)
 	}
 	buf := make([]byte, 32*1024)
 	n, copyErr := io.CopyBuffer(tmp, src, buf)
-	if copyErr == nil && n > size {
-		copyErr = fmt.Errorf("payload exceeds limit %d", size)
+	if copyErr == nil && n > limit {
+		copyErr = fmt.Errorf("payload exceeds limit %d", limit)
 	}
-	if copyErr == nil && n != size {
+	if copyErr == nil && size >= 0 && n != size {
 		copyErr = fmt.Errorf("payload truncated (%d/%d bytes)", n, size)
 	}
 	if copyErr != nil {
@@ -124,9 +137,10 @@ func (l *PayloadLink) Receive(ctx context.Context, info *protocol.TransferInfo, 
 }
 
 type payloadSender struct {
-	ch   *Channel
-	path string
-	size int64
+	ch          *Channel
+	path        string
+	size        int64
+	idleTimeout time.Duration
 
 	closeOnce sync.Once
 	closeErr  error
@@ -162,9 +176,10 @@ func (s *payloadSender) Send(ctx context.Context, onProgress func(sent, total in
 		case <-cancelDone:
 		}
 	}()
-	var dst io.Writer = s.ch
+	conn := transport.WithIdleTimeout(NewStreamConn(s.ch, Addr{}, Addr{}), s.idleTimeout)
+	var dst io.Writer = conn
 	if onProgress != nil {
-		dst = io.MultiWriter(s.ch, &payloadProgress{total: s.size, fn: onProgress})
+		dst = io.MultiWriter(conn, &payloadProgress{total: s.size, fn: onProgress})
 	}
 	buf := make([]byte, 32*1024)
 	n, copyErr := io.CopyBuffer(dst, io.LimitReader(f, s.size+1), buf)
