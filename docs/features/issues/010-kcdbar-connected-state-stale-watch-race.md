@@ -53,3 +53,37 @@ full `CGO_ENABLED=0 go test ./...`, Darwin arm64 cross-build, IPC Darwin test
 compilation, and `git diff --check` passed. `-race` was unavailable (no C
 compiler). KCDBar was not compiled here; the native connect/reconnect retest
 remains.
+
+## Native Mac investigation — 2026-12-05
+
+The user reported that the phone showed the Mac as connected and could trigger
+ring behavior, while KCDBar showed offline. Codex rebuilt/restarted KCDBar and
+compared the IPC state with live daemon processes.
+
+Before cleanup, two manual `./bin/kcd daemon --log-level=debug` processes were
+running:
+
+- PID 23173 owned the TCP/UDP listeners on port 1716 and had established device
+  TCP sessions.
+- PID 24850 owned the path KCDBar uses for its IPC socket, reported zero
+  connected devices, and advertised TCP port 1717 because port 1716 was already
+  taken.
+- KCDBar therefore read state from a different daemon than the one receiving
+  device connections. This duplicate-instance split explains the reported
+  connected-phone/offline-bar mismatch and is separate from the watch snapshot
+  race fixed in source.
+
+The `bin/kcd` executable had been built before commit `1c1854e`, which contains
+that watch race fix. Codex ran `just build`, stopped both duplicate daemon
+processes, and started one daemon from the rebuilt binary. It now owns the IPC
+socket and port 1716. KCDBar was terminated and relaunched from
+`~/Applications/KCDBar.app` after its successful install build.
+
+At the final check, `./bin/kcd devices --connected --json` returned an empty
+array: no paired device had connected to this fresh daemon yet. Two unpaired
+desktop peers were connected, so the general `kcd status` connected count is
+not proof that a paired phone is online. Native acceptance is pending: reconnect
+or trigger the phone's ring action, verify its paired device reports
+`"connected": true` via `./bin/kcd devices --connected --json`, and confirm the
+bar icon/panel immediately shows it connected. Keep this issue open until that
+Mac/phone check passes.

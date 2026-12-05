@@ -147,3 +147,24 @@ app's leading banner icon, so the supported path is an image attachment.
 The leading banner icon stays KCDBar's app icon; the attachment carries the
 phone-provided image. Native macOS verification must confirm that Notification
 Center displays the attachment and that no duplicate banner appears.
+
+## Native attachment verification additions (issue 011)
+
+The card shows the source image while the native banner still showed a generic
+leading icon. The leading icon is owned by macOS and is the posting app's icon;
+it cannot be replaced per notification through `UNNotificationContent`.
+
+Added diagnostics around `UNNotificationAttachment` creation and delivery:
+
+- attachment created / failed with a reason / no usable source image;
+- delivered notification attachment count.
+
+The attachment now uses an explicit `public.png` type hint, and the source file
+validation is shared through `KCDNotificationAttachmentPolicy` with tests for
+valid, missing, empty, and oversized files. This verifies whether macOS accepted
+the attachment separately from whether its banner layout displays it.
+
+Native inspection must check both the transient banner and expanded Notification
+Center. If macOS reports the attachment but does not render it in the banner,
+that is a platform presentation limitation; the card remains the reliable
+source-image surface.

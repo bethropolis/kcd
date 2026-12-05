@@ -615,3 +615,71 @@ duplicated. Recorded in
 Go checks pass (`gofmt`, vet, build, IPC tests, full suite, Darwin arm64
 cross-build/IPC test compile, `git diff --check`); `-race` unavailable. Native
 macOS reconnect retest remains.
+
+## Connected phone / offline KCDBar investigation — 2026-12-05
+
+The user reports their phone shows the Mac connected and can trigger ring, while
+KCDBar says disconnected. We rebuilt/relaunched KCDBar and investigated the
+runtime. See `docs/features/issues/010-kcdbar-connected-state-stale-watch-race.md`.
+
+Confirmed runtime cause before cleanup: two manual `./bin/kcd daemon` processes
+were running. PID 23173 owned TCP/UDP port 1716 and active peer TCP sessions;
+PID 24850 owned the Unix IPC socket KCDBar reads, had zero paired devices
+connected, and selected port 1717 because 1716 was occupied. Therefore phone
+traffic and the bar's state came from different daemon instances. The other
+relevant code issue was that `bin/kcd` predated commit `1c1854e`, which fixes a
+watch snapshot/subscription race.
+
+Actions completed: `just build` from latest source, stopped both duplicate
+instances, started one fresh `./bin/kcd daemon --log-level=debug` owning port
+1716 and the IPC socket, rebuilt/installed KCDBar, and relaunched the app. At
+last check `./bin/kcd devices --connected --json` was empty; only two unpaired
+desktop peers were connected, so general `kcd status`'s connected count must
+not be mistaken for a paired phone connection.
+
+Next native verification: reconnect/trigger the phone's ring action, check that
+its paired device appears in `./bin/kcd devices --connected --json`, and confirm
+KCDBar immediately updates its icon and panel. Do not close issue 010 until
+that passes. Avoid running multiple daemon processes: one should own the IPC
+socket and TCP/UDP 1716. If a process restart is needed, stop the current manual
+daemon with Ctrl-C, rebuild with `just build`, then start one daemon from the
+repo root. Preserve current notification and SFTP fixes.
+
+## Latest native notification banner icon report — 2026-12-05
+
+The user supplied two screenshots for one WhatsApp Business notification. The
+KCDBar in-panel card shows the real WhatsApp Business icon. The macOS popup
+shows only a generic placeholder in its leading icon position. This is distinct
+from issue 009's Android image content and in-panel icon loading.
+
+Track this in `docs/features/issues/011-kcdbar-native-banner-source-icon-not-visible.md`.
+Commit `7c479cb` already tries to attach the validated phone image to native
+notifications after waiting for its icon update. OpenCode must inspect the
+actual installed build and trace attachment creation through the delivered
+`UNNotificationRequest`/Notification Center result, then verify both the
+transient banner and expanded Notification Center entry on macOS. Determine
+whether the attachment is absent/invalid or whether macOS hides it in the banner
+layout. The leading app icon is system-owned; confirm whether macOS supports
+changing it per notification. Do not replace KCDBar's global app icon or invent
+app logos. Fix the actual attachment path if broken; if the system does not
+surface attachments in the leading icon slot, document that platform behavior
+and use only the supported attachment display. Keep issue 011 open until native
+verification is recorded.
+
+## OpenCode update — 2026-12-05 (native banner attachment diagnostics)
+
+The user's screenshots show the WhatsApp Business icon in the KCDBar card but a
+generic leading icon in the macOS banner. The leading banner icon is system-owned
+(KCDBar's app icon) and cannot be replaced per notification with
+`UNNotificationContent`.
+
+Added native attachment diagnostics: created/failed/no-usable-image, plus the
+delivered attachment count from `getDeliveredNotifications`. The attachment now
+uses an explicit `public.png` type hint, and source-image validation is shared
+through `KCDNotificationAttachmentPolicy` with tests for valid/missing/empty/
+oversized files. This distinguishes attachment creation/delivery failure from
+macOS not rendering the attachment in the transient banner.
+
+Rebuild KCDBar and capture those logs while inspecting both the banner and the
+expanded Notification Center entry. Issue 011 stays open until native behavior
+is recorded. No global app icon change or guessed logo was added.

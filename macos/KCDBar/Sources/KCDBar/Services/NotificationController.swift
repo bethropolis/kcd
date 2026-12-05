@@ -340,9 +340,21 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
         guard let center = configuredCenter(), await ensureAuthorized(center) else { return }
 
         let content = UNMutableNotificationContent()
-        if let iconPath = item.appIconPath, let url = validatedIconURL(iconPath),
-           let attachment = try? UNNotificationAttachment(identifier: "kcd-icon", url: url, options: nil) {
-            content.attachments = [attachment]
+        if let iconPath = item.appIconPath,
+           let url = KCDNotificationAttachmentPolicy.sourceImageURL(iconPath) {
+            do {
+                let attachment = try UNNotificationAttachment(
+                    identifier: "kcd-icon",
+                    url: url,
+                    options: [UNNotificationAttachmentOptionsTypeHintKey: "public.png"]
+                )
+                content.attachments = [attachment]
+                NSLog("KCDBar: native notification attachment created")
+            } catch {
+                NSLog("KCDBar: native notification attachment failed: \(error.localizedDescription)")
+            }
+        } else {
+            NSLog("KCDBar: native notification has no usable source image")
         }
         content.title = item.title.isEmpty ? item.appName : item.title
         content.subtitle = item.title.isEmpty ? "" : item.appName
@@ -357,19 +369,15 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
             content: content,
             trigger: nil
         )
-        try? await center.add(request)
-    }
-
-    private func validatedIconURL(_ path: String) -> URL? {
-        guard !path.isEmpty else { return nil }
-        let url = URL(fileURLWithPath: path)
-        guard url.isFileURL,
-              let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-              values.isRegularFile == true,
-              let size = values.fileSize, size > 0, size <= 1_048_576 else {
-            return nil
+        do {
+            try await center.add(request)
+            center.getDeliveredNotifications { delivered in
+                let match = delivered.first { $0.request.identifier == request.identifier }
+                NSLog("KCDBar: delivered native notification attachments \(match?.request.content.attachments.count ?? -1)")
+            }
+        } catch {
+            NSLog("KCDBar: native notification delivery failed: \(error.localizedDescription)")
         }
-        return url
     }
 
     private func identifier(deviceID: String, notificationID: String) -> String {

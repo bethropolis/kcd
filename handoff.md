@@ -50,10 +50,17 @@ list removal, and an open reply composer is no longer collapsed during the
 dismiss. `KCDNotificationDismissalState` has KCDKit tests; native visual
 verification remains.
 
-Issue 010 (KCDBar shows offline while the phone can ring the Mac) is code-fixed
-in the daemon watch setup: it now subscribes before writing the snapshot and
-de-duplicates replay/live events by sequence, closing the lost-device.connected
-race. Native reconnect verification remains.
+Issue 010 (KCDBar shows offline while the phone can ring the Mac) was traced at
+runtime to two duplicate manual daemons: one owned phone TCP/UDP traffic, the
+other the IPC socket KCDBar read. Codex cleaned this to one daemon and rebuilt
+from current source; the watch snapshot/subscription race fix also landed.
+Native reconnect verification remains.
+
+Issue 011 (native banner leading icon) is diagnosed: macOS owns that leading
+icon and it cannot be replaced per notification. Native attachment diagnostics,
+an explicit `public.png` type hint, and shared attachment-file validation/tests
+were added so attachment delivery can be distinguished from macOS not rendering
+it in the transient banner. Native banner/expanded-center verification remains.
 
 Issue 009's authentic icon follow-up is code-fixed at the update path: the
 daemon remembers the last validated icon per `deviceID|notificationID` and
