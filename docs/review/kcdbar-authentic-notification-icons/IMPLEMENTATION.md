@@ -109,3 +109,22 @@ written but unexecuted.
    privacy setting. Do not include message text.
 
 Keep issue 009 open until the Snapchat icon is visible in the installed app.
+
+## Live evidence and source limitation
+
+A real `kcd watch --events notification --json` with KDE Connect Android 1.37.5
+showed Snapchat notifications carrying `payloadHash` plus an immediate
+`iconUpdate` with a valid daemon `iconPath`. The daemon cache/F fetch and IPC
+delivery therefore work.
+
+The cached Snapchat image is a valid 96×96 RGBA PNG containing the
+notification's white upload/transfer status glyph, not the Snapchat launcher
+logo. Android's `NotificationsPlugin.kt` selects `largeIcon`, then `smallIcon`,
+then the legacy notification drawable; it never reads the launcher icon. A
+transient “Updating messages…” notification supplies only that status glyph.
+
+This means the current protocol source cannot always provide the launcher logo
+the user expects. KCDBar should display the supplied glyph when it arrives and
+fall back only for absent/invalid data. Additional unified-log diagnostics were
+added to determine whether the card receives/merges/applies the follow-up before
+concluding that the remaining issue is purely a source limitation.

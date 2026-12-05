@@ -62,7 +62,10 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
             // The daemon follows a notification with an icon-only event. The
             // store already replaced the card; do not re-alert Notification
             // Center for the same message.
-            if payload.iconUpdate { return }
+            if payload.iconUpdate {
+                NSLog("KCDBar: notification icon update received")
+                return
+            }
             let item = KCDRemoteNotification(
                 deviceID: deviceID, notificationID: payload.id, appName: payload.appName,
                 title: payload.title, text: payload.text, ticker: payload.ticker,
