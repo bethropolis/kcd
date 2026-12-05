@@ -60,13 +60,13 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	// Cache the transport before callbacks: plugins use TransportKind during
 	// OnConnect and must see the session that is actually active.
 	d.transportKind = kind
-	if kind == transport.KindBluetooth {
+	if kind == transport.KindBluetooth && bluetoothAddress != "" {
 		d.bluetoothAddress = bluetoothAddress
-	} else {
-		// Do not report a stale Bluetooth target while the live session is
-		// TCP; persistence should describe the transport that just won.
-		d.bluetoothAddress = ""
 	}
+	// A LAN session no longer erases the Bluetooth address: both are dial
+	// targets, symmetric with lastIP, and transportKind records which one is
+	// active. Wiping it made Bluetooth unrecoverable after a single LAN
+	// reconnect.
 	if tcpIP != nil {
 		d.lastIP = tcpIP
 	}

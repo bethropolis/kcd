@@ -67,11 +67,34 @@ func TestAndroidTargetProtocolVersionStillAppliesReconnectCooldown(t *testing.T)
 	if err := json.Unmarshal([]byte(`{"deviceId":"phone-id","targetProtocolVersion":"8"}`), &identity); err != nil {
 		t.Fatalf("decode Android pre-TLS identity: %v", err)
 	}
-	if !shouldRefuseInboundCooldown(identity, registry, false) {
+	if !shouldRefuseInboundCooldown(identity, registry, false, "lan", 15*time.Second) {
 		t.Fatal("Android-shaped duplicate identity bypassed reconnect cooldown")
 	}
-	if shouldRefuseInboundCooldown(identity, registry, true) {
+	if shouldRefuseInboundCooldown(identity, registry, true, "lan", 15*time.Second) {
 		t.Fatal("pairing mode should permit the inbound handshake")
+	}
+}
+
+func TestBluetoothTakesPrecedence(t *testing.T) {
+	cases := []struct {
+		name   string
+		prefer string
+		age    time.Duration
+		flap   time.Duration
+		want   bool
+	}{
+		{"lan protects fresh", "lan", 5 * time.Second, 15 * time.Second, true},
+		{"lan yields after flap", "lan", 20 * time.Second, 15 * time.Second, false},
+		{"bluetooth keeps link", "bluetooth", 20 * time.Second, 15 * time.Second, true},
+		{"last keeps link", "last", 20 * time.Second, 15 * time.Second, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := bluetoothTakesPrecedence(tc.prefer, tc.age, tc.flap); got != tc.want {
+				t.Fatalf("bluetoothTakesPrecedence(%q, %v, %v) = %v, want %v",
+					tc.prefer, tc.age, tc.flap, got, tc.want)
+			}
+		})
 	}
 }
 

@@ -136,13 +136,14 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 
 	env := &transportEnv{
-		tls:      tlsCfg,
-		identity: identity,
-		devices:  devices,
-		plugins:  plugins,
-		localID:  cfg.DeviceID,
-		cfg:      cfg,
-		logger:   logger,
+		tls:         tlsCfg,
+		identity:    identity,
+		devices:     devices,
+		plugins:     plugins,
+		localID:     cfg.DeviceID,
+		cfg:         cfg,
+		logger:      logger,
+		requestSave: requestSave,
 	}
 
 	var localCertPEM string

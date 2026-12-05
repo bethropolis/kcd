@@ -40,6 +40,10 @@ type BluetoothConfig struct {
 	Adapter        string `toml:"adapter"`
 	SettleDelay    string `toml:"settle_delay"`
 	ConnectTimeout string `toml:"connect_timeout"`
+	// Prefer selects the automatic transport: "lan" lets a LAN sighting
+	// replace Bluetooth, "bluetooth" keeps a working Bluetooth link, and
+	// "last" reconnects whichever transport dropped.
+	Prefer string `toml:"prefer"`
 }
 
 // MPRISConfig controls local media polling. The D-Bus watcher itself is
@@ -105,6 +109,11 @@ func (c *Config) validateDurations() error {
 	}
 	if Duration(c.Discovery.BroadcastIdleInterval) < Duration(c.Discovery.BroadcastInterval) {
 		return fmt.Errorf("config: discovery.broadcast_idle_interval must be >= discovery.broadcast_interval")
+	}
+	switch c.Bluetooth.Prefer {
+	case "", "lan", "bluetooth", "last":
+	default:
+		return fmt.Errorf("config: bluetooth.prefer must be one of lan, bluetooth, last")
 	}
 	return nil
 }

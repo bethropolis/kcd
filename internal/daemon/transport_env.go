@@ -22,4 +22,7 @@ type transportEnv struct {
 	localID           string
 	cfg               *config.Config
 	logger            log.Logger
+	// requestSave debounces a devices.json write after a transport change.
+	// Nil in tests and in paths that never own persistent state.
+	requestSave func()
 }

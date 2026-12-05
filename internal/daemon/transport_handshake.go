@@ -290,6 +290,11 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 	}
 
 	dev.Connect(ctx, conn, dispatch, onConnect, onDisconnect)
+	// Persist the winning transport and its dial target so a restart does not
+	// lose a Bluetooth address learned during this session.
+	if env.requestSave != nil && dev.State() == device.StatePaired {
+		env.requestSave()
+	}
 	return nil
 }
 

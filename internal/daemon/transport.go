@@ -171,10 +171,13 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 		}
 
 		if known && dev.State() == device.StatePaired {
-			// A working Bluetooth transport owns reconnect; a LAN sighting
-			// must not create a second session. If Bluetooth is disabled or
-			// unavailable, fall through so the LAN path can recover it.
-			if dev.UsesBluetooth() && env.bluetoothAvailable() {
+			// Bluetooth is the fallback, not the owner. Under the default
+			// "lan" preference a sighting may replace a Bluetooth session,
+			// but not one younger than the flap threshold; "bluetooth" and
+			// "last" keep the working link and let its own reconnect run.
+			flap := config.Duration(opts.Reconnect.FlapThreshold)
+			if dev.UsesBluetooth() && env.bluetoothAvailable() &&
+				bluetoothTakesPrecedence(opts.Bluetooth.Prefer, dev.ConnectionAge(), flap) {
 				dev.SetLastSeen(time.Now())
 				return
 			}
@@ -314,7 +317,7 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 						return
 					}
 					pairingMode := bc != nil && bc.IsRunning()
-					if shouldRefuseInboundCooldown(preBody, devices, pairingMode) {
+					if shouldRefuseInboundCooldown(preBody, devices, pairingMode, opts.Bluetooth.Prefer, config.Duration(opts.Reconnect.FlapThreshold)) {
 						logger.Debug("refusing inbound inside reconnect cooldown",
 							log.String("device_id", preBody.DeviceID))
 						protocol.ReleasePacket(preTlsPkt)
@@ -347,10 +350,26 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 	<-ctx.Done()
 }
 
-func shouldRefuseInboundCooldown(identity protocol.IdentityBody, devices *device.Registry, pairingMode bool) bool {
+func shouldRefuseInboundCooldown(identity protocol.IdentityBody, devices *device.Registry, pairingMode bool, prefer string, flap time.Duration) bool {
 	if pairingMode {
 		return false
 	}
 	dev, ok := devices.Get(identity.DeviceID)
-	return ok && dev.InCooldown()
+	if !ok {
+		return false
+	}
+	if dev.InCooldown() {
+		return true
+	}
+	if dev.UsesBluetooth() {
+		return bluetoothTakesPrecedence(prefer, dev.ConnectionAge(), flap)
+	}
+	return false
+}
+
+// bluetoothTakesPrecedence decides whether a working Bluetooth session keeps
+// the device: always under "bluetooth"/"last", and under "lan" until the link
+// is older than the flap threshold.
+func bluetoothTakesPrecedence(prefer string, age, flap time.Duration) bool {
+	return prefer != "lan" || age < flap
 }
