@@ -18,6 +18,9 @@ import (
 // bluetoothd restart calls Release; the manager stays non-nil but cannot dial,
 // so callers must not let it suppress LAN fallback.
 func (env *transportEnv) bluetoothAvailable() bool {
+	if env.bluetoothReady != nil {
+		return env.bluetoothReady()
+	}
 	return env.bluetooth != nil && env.bluetooth.Available()
 }
 

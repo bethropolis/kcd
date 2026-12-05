@@ -25,4 +25,7 @@ type transportEnv struct {
 	// requestSave debounces a devices.json write after a transport change.
 	// Nil in tests and in paths that never own persistent state.
 	requestSave func()
+	// bluetoothReady overrides the manager's availability in tests; nil uses
+	// the real BlueZ profile state.
+	bluetoothReady func() bool
 }

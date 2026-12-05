@@ -94,6 +94,33 @@ func testReconnectWithBackoff(ctx context.Context, dev *device.Device, ip net.IP
 	env.ReconnectWithBackoff(ctx, dev, ip)
 }
 
+func parkedBluetoothDevice(t *testing.T, id, address string) *device.Device {
+	t.Helper()
+	path := t.TempDir() + "/devices.json"
+	if err := device.SaveDevices(path, []device.DeviceInfo{{
+		ID:               id,
+		Name:             "Phone",
+		Type:             "phone",
+		State:            device.StatePaired,
+		LastSeen:         time.Now(),
+		BluetoothAddress: address,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	reg := device.NewRegistry(nil)
+	if err := reg.Load(path, log.Nop()); err != nil {
+		t.Fatal(err)
+	}
+	dev, ok := reg.Get(id)
+	if !ok {
+		t.Fatal("persisted device missing after load")
+	}
+	if !dev.TryReconnect() {
+		t.Fatal("TryReconnect must succeed for a fresh device")
+	}
+	return dev
+}
+
 // A device silent past the stale horizon must exit without dialling:
 // zero timers for pairs that will never return.
 func TestBluetoothFallbackReady(t *testing.T) {
@@ -139,6 +166,48 @@ func TestReconnectStaleHorizonGivesUp(t *testing.T) {
 	waitForReconnectExit(t, dev, 5*time.Second)
 	if n := ac.count.Load(); n != 0 {
 		t.Fatalf("stale device dialled %d times, want 0", n)
+	}
+}
+
+// A sighting after lan_fallback_after must still dial LAN. Before the fix the
+// lap took the Bluetooth branch first, and a Bluetooth failure skipped LAN for
+// the rest of the stale window.
+func TestReconnectSightingPastFallbackDialsLAN(t *testing.T) {
+	ac := newAcceptCounter(t)
+	dev := parkedBluetoothDevice(t, "wifi-return", "not-a-mac")
+	dev.SetLastPort(ac.port())
+
+	opts := parkedOpts()
+	opts.Bluetooth.Prefer = "lan"
+	opts.Bluetooth.LANFallbackAfter = "1ns"
+
+	identity, err := newTestIdentity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	env := &transportEnv{
+		tls:      &tls.Config{InsecureSkipVerify: true},
+		identity: identity,
+		devices:  device.NewRegistry(nil),
+		plugins:  plugin.NewRegistry(log.Nop()),
+		localID:  "local",
+		cfg:      opts,
+		logger:   log.Nop(),
+		// Report Bluetooth available so the old code would take the fallback
+		// branch; DialBluetooth then fails fast on the invalid address.
+		bluetoothReady: func() bool { return true },
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go env.ReconnectWithBackoff(ctx, dev, net.ParseIP("127.0.0.1"))
+	dev.PokeReconnect()
+
+	deadline := time.Now().Add(5 * time.Second)
+	for ac.count.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if ac.count.Load() == 0 {
+		t.Fatal("sighting past the fallback window did not dial LAN")
 	}
 }
 

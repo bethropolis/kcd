@@ -109,28 +109,25 @@ func (env *transportEnv) ReconnectWithBackoff(ctx context.Context, dev *device.D
 			continue
 		}
 
-		if bluetoothFallbackReady(opts.Bluetooth.Prefer, env.bluetoothAvailable(), dev.BluetoothAddress(), time.Since(started), lanFallbackAfter) {
+		if bluetoothFirst := shouldTryBluetoothFirst(triggered, opts.Bluetooth.Prefer, env.bluetoothAvailable(), dev.BluetoothAddress(), time.Since(started), lanFallbackAfter); bluetoothFirst {
 			logger.Info("auto-reconnect: LAN window elapsed, trying Bluetooth",
 				log.String("device_id", dev.ID()),
 				log.Duration("lan_window", lanFallbackAfter))
-			lastDial = time.Now()
 			if err := env.DialBluetooth(ctx, dev.BluetoothAddress(), dev.ID(), false); err != nil {
 				logger.Warn("auto-reconnect: bluetooth fallback failed",
 					log.String("device_id", dev.ID()),
 					log.Int("attempt", attempt+1),
 					log.Error(err))
-				attempt++
-				continue
-			}
-			if dev.IsConnected() {
+				// Fall through to LAN. A phone can return to Wi-Fi without a
+				// fresh broadcast, and permanently locking LAN out would leave
+				// the loop redialling Bluetooth for the whole stale window.
+			} else if dev.IsConnected() {
 				logger.Info("auto-reconnect: succeeded over Bluetooth",
 					log.String("device_id", dev.ID()),
 					log.Int("attempts", attempt+1))
 				dev.SetReconnectAttempt(attempt + 1)
 				return
 			}
-			attempt++
-			continue
 		}
 
 		// Reload the dial target every lap: parked sightings record fresher
@@ -173,6 +170,13 @@ func (env *transportEnv) ReconnectWithBackoff(ctx context.Context, dev *device.D
 // Bluetooth reconnect directly and "last" stays on the transport that dropped.
 func bluetoothFallbackReady(prefer string, available bool, address string, elapsed, window time.Duration) bool {
 	return prefer == "lan" && available && address != "" && window > 0 && elapsed >= window
+}
+
+// shouldTryBluetoothFirst decides whether a lap dials Bluetooth before LAN. A
+// sighting always tries LAN first: the phone just proved it is reachable on
+// that network, and Bluetooth may be the stale path.
+func shouldTryBluetoothFirst(triggered bool, prefer string, available bool, address string, elapsed, window time.Duration) bool {
+	return !triggered && bluetoothFallbackReady(prefer, available, address, elapsed, window)
 }
 
 // reconnectPort prefers the authenticated peer port, falling back to local configuration.
