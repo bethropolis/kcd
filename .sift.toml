@@ -1,0 +1,71 @@
+# Sift project configuration for kcd.
+# Primary context: Go daemon/CLI, KCDBar macOS client, tests, protocol schemas,
+# packaging, CI, and only the root README/AGENTS documentation.
+default_profile = "full"
+
+[sift]
+style = "xml"
+output = "codebase.xml"
+budget = 150000
+compress_mode = "full"
+smart_filter = false
+ignore_hidden = false
+ignore_git = true
+secret_scan = true
+fallback_mode = "signatures"
+fallback_threshold = 0.9
+ignore = [
+  # Documentation policy: root README/AGENTS only. Nested docs and working
+  # notes stay out of the normal source context.
+  "**/*.md",
+  "!/README.md",
+  "!/AGENTS.md",
+
+  # Confirmed generated/build artifacts.
+  "**/.build/**",
+  "**/.gotool/**",
+  "bin/**",
+  "dist/**",
+  "/kcd",
+  "codebase.xml",
+  "docs-context.xml",
+  "guidance-context.xml",
+  ".sift.toml",
+]
+
+[profiles.full]
+prompt = """This repository is kcd: a headless Go implementation of KDE Connect protocol v8 with a CLI/daemon and a native macOS KCDBar client. Read AGENTS.md first as the source of project invariants and workflow, then use README.md for the feature and platform overview.
+
+For Go work, trace from cmd/kcd/main.go through command registration, internal/daemon setup, device/transport handshakes, protocol packet framing, the plugin registry, and the specific internal/plugins/<name> handler. Follow IPC requests through internal/ipc and pkg/client, and follow daemon events through internal/events into watch streams and KCDBar's DeviceStore. For KCDBar, start at macos/KCDBar/Sources/KCDBar (app model/status item) and KCDKit (IPC client, models, reducers), then the panel/media/notification views.
+
+Treat build tags and platform variants as evidence, not assumptions: Go files may target Linux, macOS, or other systems, and Swift/KCDBar code is only active on macOS. Respect config toggles and plugin registration when deciding whether code runs.
+
+Pay special attention to security and concurrency: packet and payload sizes are untrusted; TLS identity is pinned by fingerprint; device writes go through dev.Send; payloads must stream; plugin Handle must return promptly; one reader goroutine owns each connection; dispatch is sequential per device; the event bus is non-blocking; and existing kcd.toml, devices.json, IPC clients, and CLI flags must remain compatible.
+
+Use tests, fixtures, docs/schema JSON, protocol definitions, packaging units, CI workflows, and platform-specific files as evidence. Distinguish verified code behavior from inference, and call out missing evidence rather than inventing architecture. Only the root README.md and AGENTS.md are included from Markdown documentation; nested docs and working notes are intentionally excluded from this source dump."""
+
+[[targets]]
+name = "docs"
+profile = "full"
+output = "docs-context.xml"
+style = "xml"
+budget = 80000
+compress_mode = "full"
+extensions = ["md"]
+override_ignore = true
+prompt = """Summarize only the included high-value project documentation: root README.md and AGENTS.md plus the architecture, IPC, CLI, client, container, D-Bus, macOS, performance, and protocol-compatibility documents. Extract documented behavior, interfaces, commands, platform limitations, testing requirements, and contribution constraints. Preserve the documents' terminology. Separate explicit statements from inference, identify gaps, and do not imply that feature/review issue notes or other excluded Markdown were read."""
+ignore = [
+  "**/*.md",
+  "!/README.md",
+  "!/AGENTS.md",
+  "!/docs/ARCHITECTURE.md",
+  "!/docs/CLI.md",
+  "!/docs/CLIENT_GUIDE.md",
+  "!/docs/CONTAINER.md",
+  "!/docs/DBUS.md",
+  "!/docs/IPC_PROTOCOL.md",
+  "!/docs/MACOS_SUPPORT.md",
+  "!/docs/MACOS_TESTING.md",
+  "!/docs/PERFORMANCE.md",
+  "!/docs/PROTOCOL_COMPAT.md",
+]
