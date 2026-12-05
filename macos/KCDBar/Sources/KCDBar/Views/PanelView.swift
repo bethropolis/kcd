@@ -157,32 +157,45 @@ struct PanelView: View {
         .padding(.bottom, 10)
     }
 
-    var body: some View {
+    private var panelRoot: some View {
         VStack(spacing: 0) {
             mediaContainer
             footer
         }
         .frame(width: 320, height: 520)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
-            if reduceTransparency {
-                shape.fill(Color(nsColor: .windowBackgroundColor))
-            } else if #available(macOS 26.0, *) {
-                Color.clear.glassEffect(.regular, in: shape)
-            } else {
-                shape.fill(.ultraThinMaterial)
-            }
+        .background { panelBackground }
+    }
+
+    @ViewBuilder
+    private var panelBackground: some View {
+        let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+        if reduceTransparency {
+            shape.fill(Color(nsColor: .windowBackgroundColor))
+        } else {
+            shape.fill(.ultraThinMaterial)
         }
+    }
+
+    private var stateBehavior: some View {
+        panelRoot
         .task(id: daemonStopped) { await daemonControl.refreshServiceStatus() }
         .onChange(of: mediaChoices.map { $0.device.id }) { _, ids in
             if let selected = selectedMediaDeviceID, !ids.contains(selected) {
                 selectedMediaDeviceID = ids.first
             }
         }
+    }
+
+    private var animatedPanel: some View {
+        stateBehavior
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: expandedDeviceID)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: otherDevicesExpanded)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: moreActionsExpanded)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: selectedMedia?.device.id)
+    }
+
+    private var confirmationPanel: some View {
+        animatedPanel
         .confirmationDialog(confirmationTitle, isPresented: confirmationPresented) {
             switch confirmation {
             case .unpair(let id):
@@ -205,12 +218,20 @@ struct PanelView: View {
             case .failure(let error): quickActions.reportError(error.localizedDescription)
             }
         }
+    }
+
+    private var modalPanel: some View {
+        confirmationPanel
         .onChange(of: isFileImporterPresented) { _, presented in
             modalStateChanged(presented || confirmationPresented.wrappedValue)
         }
         .onChange(of: confirmationPresented.wrappedValue) { _, presented in
             modalStateChanged(presented || isFileImporterPresented)
         }
+    }
+
+    var body: some View {
+        modalPanel
         .task(id: feedbackKey) {
             guard !feedbackKey.isEmpty else { return }
             try? await Task.sleep(for: .seconds(4))
@@ -740,13 +761,8 @@ private struct CollapsingMediaScrollContainer<Player: View, Content: View>: View
 
     @ViewBuilder
     private var playerBackground: some View {
-        if reduceTransparency {
-            Color(nsColor: .windowBackgroundColor)
-        } else if #available(macOS 26.0, *) {
-            Color.clear.glassEffect(.regular, in: Rectangle())
-        } else {
-            Rectangle().fill(.ultraThinMaterial)
-        }
+        if reduceTransparency { Color(nsColor: .windowBackgroundColor) }
+        else { Rectangle().fill(.ultraThinMaterial) }
     }
 }
 
