@@ -9,6 +9,8 @@ import (
 	"github.com/bethropolis/kcd/internal/device"
 )
 
+type nativeMount struct{}
+
 func (p *SftpPlugin) mountNativeDarwin(context.Context, device.Peer, SftpBody, string, bool) (string, error) {
 	return "", errors.New("sftp: native WebDAV mount is only available on macOS")
 }

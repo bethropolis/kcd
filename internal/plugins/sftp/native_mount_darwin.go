@@ -30,6 +30,12 @@ import (
 
 const cfUTF8Encoding = 0x08000100
 
+type nativeMount struct {
+	session  *sftpSession
+	server   *http.Server
+	listener net.Listener
+}
+
 type netFSAPI struct {
 	createString   func(unsafe.Pointer, unsafe.Pointer, uint32) uintptr
 	createURL      func(uintptr, uintptr, uintptr) uintptr

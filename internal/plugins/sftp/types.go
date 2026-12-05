@@ -3,8 +3,6 @@ package sftp
 import (
 	"context"
 	"encoding/json"
-	"net"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -50,12 +48,6 @@ func (p *SftpPlugin) hostKeyPins() *hostKeyStore {
 		p.hostKeys = newHostKeyStore(defaultHostKeyStorePath())
 	}
 	return p.hostKeys
-}
-
-type nativeMount struct {
-	session  *sftpSession
-	server   *http.Server
-	listener net.Listener
 }
 
 // SftpBody matches the body of a kdeconnect.sftp packet sent by the Android app.
