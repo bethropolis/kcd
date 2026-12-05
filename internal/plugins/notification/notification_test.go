@@ -31,7 +31,7 @@ func newPlugin(t *testing.T) *NotificationPlugin {
 	cfg.Defaults()
 	// tlsConfig is nil — icon fetching is skipped in unit tests.
 	p := NewNotificationPlugin(cfg, bus, nil, logger)
-	t.Cleanup(p.Close)
+	t.Cleanup(func() { _ = p.Close() })
 	// Never touch the real notification daemon from tests.
 	p.newExec = func(_ context.Context, name string, args ...string) *exec.Cmd {
 		return exec.CommandContext(context.Background(), "true")
@@ -294,7 +294,7 @@ func newFakePlugin(t *testing.T, replace bool) (*NotificationPlugin, *fakeNotifi
 	cfg.Defaults()
 	cfg.ReplaceNotifications = replace
 	p := NewNotificationPlugin(cfg, bus, nil, logger)
-	t.Cleanup(p.Close)
+	t.Cleanup(func() { _ = p.Close() })
 	p.canCloseNotifs = true
 	f := &fakeNotifier{}
 	p.newExec = func(_ context.Context, name string, args ...string) *exec.Cmd {

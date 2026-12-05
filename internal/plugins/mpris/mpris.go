@@ -3,6 +3,7 @@ package mpris
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"sync"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 )
 
 var _ plugin.Plugin = (*MPRISPlugin)(nil)
+var _ io.Closer = (*MPRISPlugin)(nil)
 
 type trackedPlayer struct {
 	busName     string
@@ -273,13 +275,22 @@ func (p *MPRISPlugin) clearStaleLocked(id string) {
 	}
 }
 
-// Close stops the D-Bus watcher and pending stale timers so no callback runs
-// after daemon shutdown.
+// Close stops the D-Bus watcher, telephony watcher and pollers so no callback
+// runs after daemon shutdown.
 func (p *MPRISPlugin) Close() error {
 	if p.watchCancel != nil {
 		p.watchCancel()
 	}
+	if p.telephonyCancel != nil {
+		p.telephonyCancel()
+		p.telephonyCancel = nil
+	}
 	p.mu.Lock()
+	p.stopPlayingPollerLocked()
+	if p.remotePollCancel != nil {
+		p.remotePollCancel()
+		p.remotePollCancel = nil
+	}
 	for id, timer := range p.staleTimers {
 		timer.Stop()
 		delete(p.staleTimers, id)

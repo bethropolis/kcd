@@ -142,7 +142,9 @@ func (p *MousepadPlugin) worker() {
 
 // Close stops the background worker goroutine and releases resources.
 func (p *MousepadPlugin) Close() error {
-	p.cancel()
+	if p.cancel != nil {
+		p.cancel()
+	}
 	p.xdotoolMu.Lock()
 	if p.xdotoolIn != nil {
 		_ = p.xdotoolIn.Close()
@@ -155,5 +157,13 @@ func (p *MousepadPlugin) Close() error {
 		p.ydotoolConn = nil
 	}
 	p.ydotoolMu.Unlock()
+	if p.mouse != nil {
+		_ = p.mouse.Close()
+		p.mouse = nil
+	}
+	if p.keyboard != nil {
+		_ = p.keyboard.Close()
+		p.keyboard = nil
+	}
 	return nil
 }

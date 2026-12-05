@@ -41,6 +41,8 @@ type MousepadPlugin struct {
 	cancel context.CancelFunc
 }
 
+var _ io.Closer = (*MousepadPlugin)(nil)
+
 func (p *MousepadPlugin) initUinput() error {
 	m, err := uinput.CreateMouse("/dev/uinput", []byte("kcd-mouse"))
 	if err != nil {
