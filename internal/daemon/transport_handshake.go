@@ -33,10 +33,15 @@ func handleNewConnection(ctx context.Context, conn *transport.Conn, identity *pr
 }
 
 func (env *transportEnv) HandleNewConnection(ctx context.Context, conn *transport.Conn, preTLS *protocol.IdentityBody, expectedPeerID string) error {
-	if err := conn.SetReadDeadline(time.Now().Add(config.Duration(env.cfg.Network.HandshakeTimeout))); err != nil {
+	deadline := time.Now().Add(config.Duration(env.cfg.Network.HandshakeTimeout))
+	if err := conn.SetReadDeadline(deadline); err != nil {
 		return fmt.Errorf("set handshake read deadline: %w", err)
 	}
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return fmt.Errorf("set handshake write deadline: %w", err)
+	}
 	defer conn.SetReadDeadline(time.Time{})
+	defer conn.SetWriteDeadline(time.Time{})
 
 	if err := conn.WritePacket(env.identity); err != nil {
 		return fmt.Errorf("failed to send identity: %w", err)
@@ -62,6 +67,9 @@ func (env *transportEnv) HandleNewConnection(ctx context.Context, conn *transpor
 	peerCert := conn.PeerCert()
 	if peerCert == nil {
 		return fmt.Errorf("no peer certificate presented")
+	}
+	if !cert.MatchesDeviceID(peerCert, peerBody.DeviceID) {
+		return fmt.Errorf("certificate CN (%s) doesn't match device ID (%s)", peerCert.Subject.CommonName, peerBody.DeviceID)
 	}
 	return env.finishConnection(ctx, conn, *peerBody, peerCert, false)
 }
@@ -96,6 +104,11 @@ func (env *transportEnv) HandleBluetoothConnection(ctx context.Context, conn *tr
 
 	peerBody, err := readPeerIdentity(conn)
 	if err != nil {
+		// The writer may still be blocked on the mux credit window. Expire
+		// its deadline and join it before the deferred deadline clear runs;
+		// otherwise the goroutine outlives the connection setup.
+		_ = conn.SetWriteDeadline(time.Now())
+		<-writeErr
 		return err
 	}
 	if err := <-writeErr; err != nil {
@@ -109,8 +122,8 @@ func (env *transportEnv) HandleBluetoothConnection(ctx context.Context, conn *tr
 	return env.finishConnection(ctx, conn, *peerBody, peerCert, manual)
 }
 
-// validateBluetoothPeerIdentity authenticates the peer's certificate before
-// the dialer reveals its own identity.
+// validateBluetoothPeerIdentity authenticates the peer's certificate from its
+// identity packet before the link is handed to the connection lifecycle.
 func validateBluetoothPeerIdentity(localID string, peerBody *protocol.IdentityBody, expectedPeerID string) (*x509.Certificate, error) {
 	if !protocol.ValidDeviceID(peerBody.DeviceID) {
 		return nil, fmt.Errorf("invalid bluetooth device ID %q", peerBody.DeviceID)
@@ -168,6 +181,9 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 
 	dev, ok := devices.Get(peerBody.DeviceID)
 	safeDeviceName := protocol.SanitizeDeviceName(peerBody.DeviceName)
+	if safeDeviceName == "" {
+		return fmt.Errorf("empty device name")
+	}
 	if !ok {
 		dev = device.NewDevice(peerBody.DeviceID, safeDeviceName, peerBody.DeviceType, logger)
 		devices.Add(dev)
@@ -201,7 +217,8 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 	}
 	switch dev.State() {
 	case device.StatePaired:
-		if current := dev.CertFingerprint(); current != "" && current != certFP {
+		current := dev.CertFingerprint()
+		if current == "" || current != certFP {
 			return fmt.Errorf("certificate fingerprint mismatch (possible MITM)")
 		}
 	case device.StatePairRequested, device.StatePairRequestedByPeer:

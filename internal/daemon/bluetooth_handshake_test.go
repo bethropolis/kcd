@@ -1,13 +1,16 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"io"
 	"net"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -139,6 +142,88 @@ func TestHandleBluetoothConnectionFailsWithoutReadCredit(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("handshake took %v, want it bounded by the handshake timeout", elapsed)
+	}
+}
+
+// blockingWriteConn returns a non-identity packet immediately and blocks the
+// identity write until the deadline expires, reproducing the early-read path.
+type blockingWriteConn struct {
+	r            *bytes.Reader
+	deadlineHit  chan struct{}
+	deadlineOnce sync.Once
+	release      chan struct{}
+	writeDone    chan struct{}
+	writeOnce    sync.Once
+}
+
+func (c *blockingWriteConn) Read(p []byte) (int, error) { return c.r.Read(p) }
+
+func (c *blockingWriteConn) Write(p []byte) (int, error) {
+	defer c.writeOnce.Do(func() { close(c.writeDone) })
+	select {
+	case <-c.deadlineHit:
+		return 0, os.ErrDeadlineExceeded
+	case <-c.release:
+		return 0, net.ErrClosed
+	}
+}
+
+func (c *blockingWriteConn) Close() error                { return nil }
+func (c *blockingWriteConn) LocalAddr() net.Addr         { return testAddr("local") }
+func (c *blockingWriteConn) RemoteAddr() net.Addr        { return testAddr("remote") }
+func (c *blockingWriteConn) SetDeadline(time.Time) error { return nil }
+func (c *blockingWriteConn) SetReadDeadline(time.Time) error {
+	return nil
+}
+
+func (c *blockingWriteConn) SetWriteDeadline(t time.Time) error {
+	if t.IsZero() || t.After(time.Now()) {
+		return nil
+	}
+	c.deadlineOnce.Do(func() { close(c.deadlineHit) })
+	return nil
+}
+
+type testAddr string
+
+func (a testAddr) Network() string { return "test" }
+func (a testAddr) String() string  { return string(a) }
+
+func TestHandleBluetoothConnectionJoinsWriterOnReadError(t *testing.T) {
+	id := strings.Repeat("a", 32)
+	raw := &blockingWriteConn{
+		r:           bytes.NewReader([]byte(`{"id":0,"type":"kdeconnect.ping","body":{}}` + "\n")),
+		deadlineHit: make(chan struct{}),
+		release:     make(chan struct{}),
+		writeDone:   make(chan struct{}),
+	}
+	defer close(raw.release)
+
+	env := &transportEnv{
+		bluetoothIdentity: bluetoothIdentityFor(t, id),
+		devices:           device.NewRegistry(nil),
+		plugins:           plugin.NewRegistry(log.Nop()),
+		localID:           id,
+		cfg:               config.Defaults(),
+		logger:            log.Nop(),
+	}
+	conn := transport.NewBluetoothConn(raw, "", nil)
+	done := make(chan error, 1)
+	go func() { done <- env.HandleBluetoothConnection(context.Background(), conn, "", false) }()
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected a read error from the non-identity packet")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("handshake did not return after the early read error")
+	}
+
+	select {
+	case <-raw.writeDone:
+	case <-time.After(time.Second):
+		t.Fatal("identity writer still running after handler returned")
 	}
 }
 
