@@ -24,6 +24,74 @@ func TestAlreadyConnectedError(t *testing.T) {
 	}
 }
 
+func TestRouteLinkReplacesStaleInbound(t *testing.T) {
+	const address = "AA:BB:CC:DD:EE:FF"
+	old := &Link{Address: address}
+	m := &Manager{
+		links:     map[string]*Link{address: old},
+		pending:   make(map[string]chan *Link),
+		abandoned: make(map[string]chan *Link),
+		handler:   func(*Link) {},
+	}
+	link := &Link{Address: address}
+	deliverTo, replaced, handler, drop := m.routeLink(address, link, nil, nil)
+	if drop || deliverTo != nil || replaced != old || handler == nil {
+		t.Fatalf("routeLink = (deliverTo=%v, replaced=%v, handler=%v, drop=%v), want inbound replacement",
+			deliverTo, replaced, handler != nil, drop)
+	}
+	if m.links[address] != link {
+		t.Fatal("routeLink did not install the new link")
+	}
+}
+
+func TestRouteLinkDropsLateAttempt(t *testing.T) {
+	const address = "AA:BB:CC:DD:EE:FF"
+	stale := make(chan *Link, 1)
+	current := make(chan *Link, 1)
+	m := &Manager{
+		links:     make(map[string]*Link),
+		pending:   map[string]chan *Link{address: current},
+		abandoned: make(map[string]chan *Link),
+	}
+	link := &Link{Address: address}
+	_, _, _, drop := m.routeLink(address, link, stale, nil)
+	if !drop {
+		t.Fatal("routeLink accepted a late link for a superseded attempt")
+	}
+	if m.links[address] != nil {
+		t.Fatal("routeLink installed a dropped link")
+	}
+}
+
+func TestRouteLinkDeliversAbandonedAttempt(t *testing.T) {
+	const address = "AA:BB:CC:DD:EE:FF"
+	wait := make(chan *Link, 1)
+	m := &Manager{
+		links:     make(map[string]*Link),
+		pending:   make(map[string]chan *Link),
+		abandoned: map[string]chan *Link{address: wait},
+	}
+	link := &Link{Address: address}
+	deliverTo, _, _, drop := m.routeLink(address, link, wait, nil)
+	if drop || deliverTo != wait {
+		t.Fatalf("routeLink = (%v, %v), want the abandoned drain", deliverTo, drop)
+	}
+}
+
+func TestProfileReleaseMarksUnavailable(t *testing.T) {
+	m := &Manager{
+		links:     make(map[string]*Link),
+		pending:   make(map[string]chan *Link),
+		available: true,
+		done:      make(chan struct{}),
+	}
+	p := &profile{manager: m}
+	p.Release()
+	if m.Available() {
+		t.Fatal("manager still reports available after profile release")
+	}
+}
+
 func TestAcquireConnectLockRemovesIdleEntry(t *testing.T) {
 	m := &Manager{connectLocks: make(map[string]*connectLockEntry)}
 	const address = "AA:BB:CC:DD:EE:FF"

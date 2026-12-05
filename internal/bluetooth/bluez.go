@@ -132,7 +132,11 @@ type Manager struct {
 	abandoned    map[string]chan *Link
 	connectLocks map[string]*connectLockEntry
 	closed       bool
-	done         chan struct{}
+	// available reports whether the Profile1 object is registered. A
+	// bluetoothd restart calls Release and leaves the manager alive but
+	// unusable, so reconnect must fall back to LAN until it is registered.
+	available bool
+	done      chan struct{}
 }
 
 // NewManager connects to the system bus. Register must be called before use.
@@ -186,8 +190,18 @@ func (m *Manager) Register(ctx context.Context) error {
 		_ = m.bus.Export(nil, m.profPath, profileInterface)
 		return fmt.Errorf("bluetooth: register profile: %w", call.Err)
 	}
+	m.mu.Lock()
+	m.available = !m.closed
+	m.mu.Unlock()
 	m.logger.Info("bluetooth: profile registered", log.String("service_uuid", ServiceUUID))
 	return nil
+}
+
+// Available reports whether the BlueZ profile is currently registered.
+func (m *Manager) Available() bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return !m.closed && m.available
 }
 
 // Close unregisters the profile and closes all links.
@@ -198,6 +212,7 @@ func (m *Manager) Close() error {
 		return nil
 	}
 	m.closed = true
+	m.available = false
 	links := make([]*Link, 0, len(m.links))
 	for _, link := range m.links {
 		links = append(links, link)
@@ -388,6 +403,19 @@ func (m *Manager) deliver(device dbus.ObjectPath, fd dbus.UnixFD) {
 		m.logger.Warn("bluetooth: invalid device address", log.String("device", string(device)), log.String("error", err.Error()))
 		return
 	}
+	// Capture the owning attempt before the settle delay. If Connect times out
+	// while we wait, this link belongs to its drain channel, not to a newer
+	// attempt that may have started in the meantime.
+	m.mu.Lock()
+	pending := m.pending[address]
+	abandoned := m.abandoned[address]
+	closed := m.closed
+	m.mu.Unlock()
+	if closed {
+		closeUnixFD(fd)
+		return
+	}
+
 	if m.settle > 0 {
 		timer := time.NewTimer(m.settle)
 		select {
@@ -399,15 +427,6 @@ func (m *Manager) deliver(device dbus.ObjectPath, fd dbus.UnixFD) {
 		}
 	}
 
-	m.mu.Lock()
-	pending := m.pending[address]
-	abandoned := m.abandoned[address]
-	closed := m.closed
-	m.mu.Unlock()
-	if closed {
-		closeUnixFD(fd)
-		return
-	}
 	raw := NewFDConn(uintptr(fd), address)
 	if raw == nil {
 		closeUnixFD(fd)
@@ -421,55 +440,58 @@ func (m *Manager) deliver(device dbus.ObjectPath, fd dbus.UnixFD) {
 		return
 	}
 
-	if pending == nil && abandoned != nil {
+	deliverTo, old, handler, drop := m.routeLink(address, link, pending, abandoned)
+	if drop {
+		_ = link.Close()
+		return
+	}
+	if old != nil {
+		_ = old.Close()
+		if deliverTo == nil {
+			m.logger.Info("bluetooth: replaced stale link", log.String("address", address))
+		}
+	}
+	if deliverTo != nil {
 		select {
-		case abandoned <- link:
+		case deliverTo <- link:
 			return
 		default:
 			_ = link.Close()
 			return
 		}
 	}
-
-	if pending != nil {
-		m.mu.Lock()
-		current := m.pending[address]
-		if m.closed || current != pending {
-			delete(m.pending, address)
-			m.mu.Unlock()
-			_ = link.Close()
-			return
-		}
-		delete(m.pending, address)
-		m.links[address] = link
-		m.mu.Unlock()
-		select {
-		case pending <- link:
-			return
-		default:
-			_ = link.Close()
-			return
-		}
-	}
-
-	m.mu.Lock()
-	if m.closed {
-		m.mu.Unlock()
-		_ = link.Close()
-		return
-	}
-	if old := m.links[address]; old != nil {
-		m.mu.Unlock()
-		_ = link.Close()
-		m.logger.Warn("bluetooth: duplicate link", log.String("address", address))
-		return
-	}
-	m.links[address] = link
-	handler := m.handler
-	m.mu.Unlock()
 	if handler != nil {
 		go handler(link)
 	}
+}
+
+// routeLink installs a delivered link. pending and abandoned are the attempt
+// captured before the settle delay. It returns the channel that should receive
+// the link (nil for inbound), the link it replaced, the handler to call, and
+// whether the link is a late delivery that must be dropped.
+func (m *Manager) routeLink(address string, link *Link, pending, abandoned chan *Link) (deliverTo chan *Link, old *Link, handler func(*Link), drop bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.closed {
+		return nil, nil, nil, true
+	}
+	switch {
+	case pending != nil && m.pending[address] == pending:
+		delete(m.pending, address)
+		deliverTo = pending
+	case pending != nil && m.abandoned[address] == pending:
+		deliverTo = pending
+	case pending != nil:
+		// The attempt that owned this link is gone and no drain is waiting.
+		// Do not hand a stale link to a newer Connect or treat it as inbound.
+		return nil, nil, nil, true
+	case abandoned != nil && m.abandoned[address] == abandoned:
+		deliverTo = abandoned
+	}
+	old = m.links[address]
+	m.links[address] = link
+	handler = m.handler
+	return deliverTo, old, handler, false
 }
 
 func (m *Manager) newLink(address string, raw net.Conn, incoming bool) (*Link, error) {

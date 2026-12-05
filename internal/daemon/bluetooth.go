@@ -14,6 +14,13 @@ import (
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
+// bluetoothAvailable reports whether the BlueZ profile is registered. A
+// bluetoothd restart calls Release; the manager stays non-nil but cannot dial,
+// so callers must not let it suppress LAN fallback.
+func (env *transportEnv) bluetoothAvailable() bool {
+	return env.bluetooth != nil && env.bluetooth.Available()
+}
+
 // buildBluetoothIdentity includes the local certificate because Bluetooth has
 // no TLS handshake to carry it.
 func buildBluetoothIdentity(cfg *config.Config, incoming, outgoing []string, certificate string) (*protocol.Packet, error) {
@@ -78,6 +85,9 @@ func (env *transportEnv) DialBluetooth(ctx context.Context, address, expectedPee
 	if env.bluetooth == nil {
 		return fmt.Errorf("bluetooth transport is not enabled")
 	}
+	if !env.bluetooth.Available() {
+		return fmt.Errorf("bluetooth profile is not registered")
+	}
 	normalized, err := bluetooth.NormalizeAddress(address)
 	if err != nil {
 		return err
@@ -121,7 +131,7 @@ func bluetoothReconnectTargets(devs []*device.Device) []*device.Device {
 // daemon restart. Session drops already start the loop; without this, a restart
 // waits for the phone to dial in instead of reconnecting immediately.
 func (env *transportEnv) StartBluetoothReconnects(ctx context.Context) {
-	if env.bluetooth == nil {
+	if !env.bluetoothAvailable() {
 		return
 	}
 	for _, dev := range bluetoothReconnectTargets(env.devices.List()) {
@@ -140,7 +150,7 @@ const reconnectWarnInterval = time.Minute
 // reconnects, is unpaired, the context ends, or stale_after passes.
 func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev *device.Device) {
 	address := dev.BluetoothAddress()
-	if address == "" || env.bluetooth == nil {
+	if address == "" || !env.bluetoothAvailable() {
 		dev.ReconnectDone()
 		return
 	}
