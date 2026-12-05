@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -239,7 +240,7 @@ func TestMuxWaitChannelReportsContextCanceled(t *testing.T) {
 
 func TestPayloadLinkRejectsDefaultChannel(t *testing.T) {
 	a, _ := newMuxPair(t)
-	link := newPayloadLink(a)
+	link := newPayloadLink(a, 0)
 	_, err := link.Receive(context.Background(), &protocol.TransferInfo{UUID: DefaultChannelID.String()}, 1, filepath.Join(t.TempDir(), "dest"), transport.ReceiveOptions{MaxSize: 1})
 	if err == nil {
 		t.Fatal("expected default channel UUID to be rejected")
@@ -440,7 +441,7 @@ func TestParseChannelID(t *testing.T) {
 
 func TestPayloadLinkRoundTrip(t *testing.T) {
 	a, b := newMuxPair(t)
-	la, lb := newPayloadLink(a), newPayloadLink(b)
+	la, lb := newPayloadLink(a, 0), newPayloadLink(b, 0)
 	dir := t.TempDir()
 	src := filepath.Join(dir, "source")
 	data := []byte("bluetooth payload")
@@ -475,9 +476,133 @@ func TestPayloadLinkRoundTrip(t *testing.T) {
 	}
 }
 
+func TestPayloadLinkReceiveUnknownSize(t *testing.T) {
+	a, b := newMuxPair(t)
+	lb := newPayloadLink(b, 0)
+	ch, err := a.OpenChannel()
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	data := []byte(strings.Repeat("kcd", 2000))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	dest := filepath.Join(t.TempDir(), "dest")
+	type result struct {
+		n   int64
+		err error
+	}
+	done := make(chan result, 1)
+	go func() {
+		n, err := lb.Receive(ctx, &protocol.TransferInfo{UUID: ch.ID().String()}, -1, dest, transport.ReceiveOptions{MaxSize: 1 << 20})
+		done <- result{n: n, err: err}
+	}()
+	if _, err := ch.Write(data); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := ch.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	res := <-done
+	if res.err != nil {
+		t.Fatalf("receive: %v", res.err)
+	}
+	if res.n != int64(len(data)) {
+		t.Fatalf("received %d bytes, want %d", res.n, len(data))
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != string(data) {
+		t.Fatalf("received %q, want %q", got, data)
+	}
+}
+
+func TestPayloadLinkReceiveUnknownSizeHonoursMaxSize(t *testing.T) {
+	a, b := newMuxPair(t)
+	lb := newPayloadLink(b, 0)
+	ch, err := a.OpenChannel()
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := lb.Receive(ctx, &protocol.TransferInfo{UUID: ch.ID().String()}, -1,
+			filepath.Join(t.TempDir(), "dest"), transport.ReceiveOptions{MaxSize: 100})
+		done <- err
+	}()
+	go func() {
+		_, _ = ch.Write([]byte(strings.Repeat("x", 1000)))
+		_ = ch.Close()
+	}()
+	if err := <-done; err == nil {
+		t.Fatal("expected unknown-size payload over MaxSize to fail")
+	}
+}
+
+func TestPayloadLinkReceiveIdleTimeout(t *testing.T) {
+	a, b := newMuxPair(t)
+	lb := newPayloadLink(b, 100*time.Millisecond)
+	ch, err := a.OpenChannel()
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := lb.Receive(ctx, &protocol.TransferInfo{UUID: ch.ID().String()}, -1,
+			filepath.Join(t.TempDir(), "dest"), transport.ReceiveOptions{MaxSize: 1 << 20})
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("expected idle receive to time out")
+		}
+		var netErr net.Error
+		if !errors.As(err, &netErr) || !netErr.Timeout() {
+			t.Fatalf("receive error = %v, want a timeout", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("receive did not time out")
+	}
+}
+
+func TestPayloadLinkSendIdleTimeout(t *testing.T) {
+	a, _ := newMuxPair(t)
+	la := newPayloadLink(a, 100*time.Millisecond)
+	src := filepath.Join(t.TempDir(), "src")
+	data := []byte(strings.Repeat("x", 5000))
+	if err := os.WriteFile(src, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	sender, err := la.PrepareSend(ctx, src, int64(len(data)))
+	if err != nil {
+		t.Fatalf("prepare: %v", err)
+	}
+	defer sender.Close()
+	start := time.Now()
+	err = sender.Send(ctx, nil)
+	if err == nil {
+		t.Fatal("expected idle send to time out")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("send took %v, want the idle timeout", elapsed)
+	}
+	var netErr net.Error
+	if !errors.As(err, &netErr) || !netErr.Timeout() {
+		t.Fatalf("send error = %v, want a timeout", err)
+	}
+}
+
 func TestPayloadLinkRejectsTruncatedPayload(t *testing.T) {
 	a, b := newMuxPair(t)
-	lb := newPayloadLink(b)
+	lb := newPayloadLink(b, 0)
 	ch, err := a.OpenChannel()
 	if err != nil {
 		t.Fatalf("open: %v", err)

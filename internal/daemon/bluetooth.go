@@ -33,7 +33,12 @@ func startBluetooth(ctx context.Context, env *transportEnv, certificate string) 
 	if !env.cfg.Bluetooth.Enabled {
 		return nil
 	}
-	mgr, err := bluetooth.NewManager(env.cfg.Bluetooth.Adapter, config.Duration(env.cfg.Bluetooth.SettleDelay), env.logger)
+	mgr, err := bluetooth.NewManager(
+		env.cfg.Bluetooth.Adapter,
+		config.Duration(env.cfg.Bluetooth.SettleDelay),
+		config.Duration(env.cfg.Network.TransferIdleTimeout),
+		env.logger,
+	)
 	if err != nil {
 		return err
 	}

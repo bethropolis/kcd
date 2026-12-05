@@ -116,13 +116,15 @@ type connectLockEntry struct {
 }
 
 type Manager struct {
-	bus      *dbus.Conn
-	logger   log.Logger
-	adapter  string
-	settle   time.Duration
-	handler  func(*Link)
-	profile  *profile
-	profPath dbus.ObjectPath
+	bus     *dbus.Conn
+	logger  log.Logger
+	adapter string
+	settle  time.Duration
+	// payloadIdle bounds silence on mux payload channels; zero disables it.
+	payloadIdle time.Duration
+	handler     func(*Link)
+	profile     *profile
+	profPath    dbus.ObjectPath
 
 	mu           sync.Mutex
 	links        map[string]*Link
@@ -134,7 +136,7 @@ type Manager struct {
 }
 
 // NewManager connects to the system bus. Register must be called before use.
-func NewManager(adapter string, settle time.Duration, logger log.Logger) (*Manager, error) {
+func NewManager(adapter string, settle, payloadIdle time.Duration, logger log.Logger) (*Manager, error) {
 	bus, err := dbus.SystemBus()
 	if err != nil {
 		return nil, fmt.Errorf("bluetooth: system bus: %w", err)
@@ -150,6 +152,7 @@ func NewManager(adapter string, settle time.Duration, logger log.Logger) (*Manag
 		logger:       logger,
 		adapter:      strings.TrimSpace(adapter),
 		settle:       settle,
+		payloadIdle:  payloadIdle,
 		links:        make(map[string]*Link),
 		pending:      make(map[string]chan *Link),
 		abandoned:    make(map[string]chan *Link),
@@ -506,7 +509,7 @@ func (m *Manager) newLink(address string, raw net.Conn, incoming bool) (*Link, e
 	if err := mux.Err(); err != nil {
 		return nil, fmt.Errorf("bluetooth: link failed during setup: %w", err)
 	}
-	link.Payload = newPayloadLink(mux)
+	link.Payload = newPayloadLink(mux, m.payloadIdle)
 	return link, nil
 }
 
