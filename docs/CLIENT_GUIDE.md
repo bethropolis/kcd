@@ -77,9 +77,11 @@ ipc_request(sock, "connect", {"bluetooth": "AA:BB:CC:DD:EE:FF"})
 ```
 
 Bluetooth is opt-in (`[bluetooth] enabled = true`) and requires the phone to be
-paired/bonded with BlueZ. The command is asynchronous; watch
-`device.connected` or re-read `devices`. Device summaries include
-`transport` (`tcp` or `bluetooth`) and `bluetoothAddress` when applicable.
+paired/bonded with BlueZ. The IP path is asynchronous; watch
+`device.connected` or re-read `devices`. The Bluetooth path is synchronous and
+returns `data.deviceId` after the identity handshake, so it can be paired
+immediately. Device summaries include `transport` (`tcp` or `bluetooth`) and
+`bluetoothAddress` when applicable.
 
 ---
 

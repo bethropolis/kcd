@@ -60,7 +60,7 @@ complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a devices     -d 'List all known and reachable devices'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
-    -a connect     -d 'Manually connect to a device by IP address'
+    -a connect     -d 'Manually connect to a device by IP or Bluetooth address'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a pair        -d 'Initiate pairing with a remote device'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
@@ -117,11 +117,15 @@ complete -c kcd -n "__fish_seen_subcommand_from devices" \
     -l watch -s w -d 'Stream device changes in real time'
 complete -c kcd -n "__fish_seen_subcommand_from devices" \
     -l connected -d 'Only show paired devices (including offline)'
+complete -c kcd -n "__fish_seen_subcommand_from devices" \
+    -l bluetooth -d 'Only show devices using Bluetooth'
 
 # ---------------------------------------------------------------------------
-# connect  <ip-address>
+# connect  <ip-or-bluetooth-address>
 # ---------------------------------------------------------------------------
-# No special completions — IP addresses aren't discoverable
+# Addresses aren't discoverable, but the transport flag is.
+complete -c kcd -n "__fish_seen_subcommand_from connect" \
+    -l bluetooth -d 'Bluetooth MAC address'
 
 # ---------------------------------------------------------------------------
 # pair / unpair / ping / battery / findmyphone / lock / unlock / clipboard
@@ -130,6 +134,8 @@ complete -c kcd -n "__fish_seen_subcommand_from devices" \
 # pair — uses all devices (including unpaired discovered ones)
 complete -c kcd -n "__fish_seen_subcommand_from pair && __kcd_at_arg 2" \
     -a '(__kcd_devices)' -d 'Device ID'
+complete -c kcd -n "__fish_seen_subcommand_from pair" \
+    -l bluetooth -d 'Connect to this Bluetooth MAC address first'
 
 # unpair — completes ALL known devices, not just connected ones: removing
 # a device that is offline or broken is the main reason to unpair.

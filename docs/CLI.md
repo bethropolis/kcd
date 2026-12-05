@@ -298,138 +298,86 @@ mandatory, so the remaining arguments stay unambiguous.
 
 ---
 
-## bluetooth
+## Bluetooth
 
-> **Experimental:** native Bluetooth is opt-in and can drop/reconnect on some
-> adapter/phone combinations. Keep LAN available as a fallback. For diagnostics,
-> run the daemon with `--log-level debug` and capture `btmon` on the host.
+> **Experimental:** native Bluetooth is opt-in and can drop or reconnect on
+> some adapter/phone combinations. Keep LAN available as a fallback. For
+> diagnostics, run the daemon with `--log-level debug` and capture `btmon` on
+> the host.
 
-Bluetooth commands operate at three layers:
-
-1. **BlueZ scan and OS pairing** — discover nearby devices and create the
-   Bluetooth bond.
-2. **Transport connection** — ask the daemon to open the KDE Connect RFCOMM
-   service.
-3. **KDE Connect pairing** — exchange and pin the KDE Connect certificate.
-
-Scan and OS-level pairing talk to the system D-Bus directly. `connect` uses the
-running daemon, and the existing `kcd pair <device-id>` command performs the
-KDE Connect pairing after the transport is connected.
-
-```
-kcd bluetooth scan [--adapter <name>] [--timeout <duration>] [--kcd] [--json]
-kcd bluetooth pair <address> [--adapter <name>] [--timeout <duration>] [--trust] [--json]
-kcd bluetooth connect <address>
-```
-
-**Scan**
-
-```bash
-kcd bluetooth scan
-kcd bluetooth scan --kcd
-kcd bluetooth scan --json | jq .
-```
-
-`scan` starts BlueZ discovery for the configured adapter, or the first powered
-adapter. It lists nearby BR/EDR devices and marks whether BlueZ has resolved
-the KDE Connect service UUID:
+kcd does not own the BlueZ bond. Pair and trust the phone with your desktop's
+Bluetooth settings or `bluetoothctl`, then enable the Bluetooth backend in the
+KDE Connect app:
 
 ```text
-ADDRESS             NAME                     PAIRED  CONNECTED  KCD   RSSI
---------------------------------------------------------------------------------
-AA:BB:CC:DD:EE:FF   Pixel 8 Pro              true    false      yes   -42
-11:22:33:44:55:66   Headphones               true    true       no    -70
+bluetoothctl power on
+bluetoothctl agent on
+bluetoothctl default-agent
+bluetoothctl scan on
+bluetoothctl pair AA:BB:CC:DD:EE:FF
+bluetoothctl trust AA:BB:CC:DD:EE:FF
 ```
 
-`KCD` is `yes` when the device advertises
-`185f3df4-3268-4e3f-9fca-d4d5059915bd`, `no` when its services are resolved
-without that UUID, and `?` while BlueZ has not resolved its services yet.
-Android only connects to **bonded** devices, so an Android phone normally
-appears in the scan only after it is paired at the OS level.
-
-**OS pairing**
+The daemon must run with `[bluetooth] enabled = true`. Connect and pair with
+the normal commands:
 
 ```bash
-kcd bluetooth pair AA:BB:CC:DD:EE:FF
-kcd bluetooth pair --trust AA:BB:CC:DD:EE:FF
+kcd connect AA:BB:CC:DD:EE:FF           # a MAC address selects Bluetooth
+kcd connect --bluetooth AA:BB:CC:DD:EE:FF
+kcd pair --bluetooth AA:BB:CC:DD:EE:FF  # connect, then pair the peer
 ```
 
-`pair` registers a temporary interactive BlueZ agent, asks for confirmation or
-a passkey in the terminal, and calls `Device1.Pair`. It does not auto-accept
-pairing and does not leave an agent running. `--trust` also marks the device
-Trusted in BlueZ.
+`kcd connect` reports the device ID returned by the handshake; `kcd devices`
+shows `transport: "bluetooth"` and the `bt:` address. `kcd pair --bluetooth`
+performs the same connect and then sends the KDE Connect pair request, so you
+do not need to copy the ID.
 
-If the system requires a desktop agent or the phone rejects the bond, use
-`bluetoothctl` instead:
-
-```text
-power on
-agent on
-default-agent
-scan on
-pair AA:BB:CC:DD:EE:FF
-trust AA:BB:CC:DD:EE:FF
-```
-
-**Transport connection**
-
-```bash
-kcd bluetooth connect AA:BB:CC:DD:EE:FF
-```
-
-The daemon must be running with `[bluetooth] enabled = true`. The command
-returns after the connection request is queued; check `kcd devices` for the
-device and `kcd status` for the `bt:` address.
-
-**KDE Connect pairing**
-
-```bash
-kcd devices
-kcd pair <device-id>
-```
-
-The device ID is available only after the RFCOMM identity handshake. If the
-phone initiates KDE Connect pairing, accept it from the phone instead.
+LAN is preferred by default: once the phone is visible on the LAN, kcd switches
+to it and keeps Bluetooth as the fallback (see `bluetooth.prefer`). Set
+`bluetooth.prefer = "bluetooth"` to keep a working Bluetooth link, or `"last"`
+to reconnect whichever transport dropped.
 
 ---
 
 ## connect
 
-Manually connect to a device by IP address, or by Bluetooth address when the
-Bluetooth transport is enabled. Use the IP form when UDP broadcast and mDNS are
-blocked (corporate Wi-Fi, Docker, university networks).
+Manually connect to a device by IP address or Bluetooth MAC address. Use the
+IP form when UDP broadcast and mDNS are blocked (corporate Wi-Fi, Docker,
+university networks).
 
 ```
-kcd connect <ip-address>
+kcd connect <ip-or-bluetooth-address>
 kcd connect --bluetooth <address>
 ```
+
+A positional argument that parses as a MAC address selects Bluetooth; an IP
+selects LAN. Use `--bluetooth` when a value could be read either way.
 
 **Examples**
 
 ```bash
 kcd connect 192.168.1.50
+kcd connect AA:BB:CC:DD:EE:FF
 kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 ```
 
 > On the Android side, open KDE Connect → ⋮ → "Add device by IP address" and enter your PC's IP if the phone isn't finding the PC either.
 
-> **Bluetooth:** use `kcd bluetooth scan` and `kcd bluetooth pair` for
-> discovery and OS-level bonding, then `kcd connect --bluetooth` or
-> `kcd bluetooth connect` for the transport. See [bluetooth](#bluetooth).
-> kcd registers the KDE Connect RFCOMM service and uses the persisted
-> certificate fingerprint to authenticate the device. The `--bluetooth` form
-> requires `[bluetooth] enabled = true` and a restart after changing that
-> setting.
+> **Bluetooth:** bond the phone with `bluetoothctl` first, then use the MAC
+> form. The daemon must run with `[bluetooth] enabled = true`. See
+> [Bluetooth](#bluetooth).
 
 > **Auto-reconnect:** paired devices reconnect automatically after a
 > connection drop. The daemon dials the last known IP with exponential
-> backoff up to 5 minutes. A device whose last successful transport was
-> Bluetooth reconnects through BlueZ instead; the first attempt is immediate.
+> backoff up to 5 minutes, and falls back to the remembered Bluetooth address
+> when the LAN dial fails. A LAN sighting replaces a Bluetooth session once it
+> is older than `reconnect.flap_threshold` (default 15s); set
+> `bluetooth.prefer = "bluetooth"` to keep the working Bluetooth link instead.
 > If BlueZ reports a stale already-connected profile, kcd resets it and retries
 > once. When Bluetooth is disabled or unavailable, it falls back to the last
-> LAN address and the UDP reconnect broadcast. For unexplained drops, run `kcd --log-level debug daemon` and capture
-> `btmon`; link-close logs now include the multiplexer cause. To stop
-> reconnection, unpair the device.
+> LAN address and the UDP reconnect broadcast. For unexplained drops, run
+> `kcd --log-level debug daemon` and capture `btmon`; link-close logs include
+> the multiplexer cause. To stop reconnection, unpair the device.
 
 ---
 

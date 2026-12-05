@@ -45,6 +45,10 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 			Name:  "advertise-only",
 			Usage: "Make the daemon discoverable for pairing, then wait. Accepts nothing (headless mode)",
 		},
+		&cli.StringFlag{
+			Name:  "bluetooth",
+			Usage: "connect to this Bluetooth address, then send the pair request to the peer that answers",
+		},
 		&cli.BoolFlag{
 			Name:  "json",
 			Usage: "With --advertise-only: print a machine-readable line when advertising starts",
@@ -57,24 +61,31 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 		}
 
 		if cmd.Bool("advertise-only") {
+			if strings.TrimSpace(cmd.String("bluetooth")) != "" {
+				return fmt.Errorf("--bluetooth cannot be combined with --advertise-only")
+			}
 			if err := checkAdvertiseOnly(cmd); err != nil {
 				return err
 			}
 			return advertiseOnly(cmd, cl)
 		}
 
-		if cmd.NArg() >= 1 {
-			targetID := cmd.Args().First()
-			verificationKey, err := cl.Pair(targetID)
+		if btAddr := strings.TrimSpace(cmd.String("bluetooth")); btAddr != "" {
+			if cmd.NArg() > 0 {
+				return fmt.Errorf("use either a device ID or --bluetooth, not both")
+			}
+			deviceID, err := cl.ConnectBluetoothResult(btAddr)
 			if err != nil {
 				return err
 			}
-			fmt.Printf("Pair request sent / accepted for %s\n", targetID)
-			if verificationKey != "" {
-				fmt.Printf("Verification code: %s\n", verificationKey)
-				fmt.Println("Compare it with the code shown on the device. If they differ, cancel and unpair.")
+			if deviceID == "" {
+				return fmt.Errorf("bluetooth connected but the peer device ID was not reported")
 			}
-			return nil
+			return pairDevice(cl, deviceID)
+		}
+
+		if cmd.NArg() >= 1 {
+			return pairDevice(cl, cmd.Args().First())
 		}
 
 		// Listen mode — wait for any incoming pair request
@@ -184,6 +195,21 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 
 // checkAdvertiseOnly rejects flag combinations that contradict the mode's
 // one guarantee: it never accepts, so --yes and device IDs are refused.
+// pairDevice sends a pair request to an already-known device and reports the
+// verification code when the peer supplies one.
+func pairDevice(cl *client.Client, targetID string) error {
+	verificationKey, err := cl.Pair(targetID)
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Pair request sent / accepted for %s\n", targetID)
+	if verificationKey != "" {
+		fmt.Printf("Verification code: %s\n", verificationKey)
+		fmt.Println("Compare it with the code shown on the device. If they differ, cancel and unpair.")
+	}
+	return nil
+}
+
 func checkAdvertiseOnly(cmd *cli.Command) error {
 	if cmd.NArg() >= 1 {
 		return fmt.Errorf("pair: --advertise-only takes no device ID")

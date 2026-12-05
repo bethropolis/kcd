@@ -306,11 +306,19 @@ device is on a different subnet.
 
 Exactly one of `ip` and `bluetooth` must be present. The Bluetooth address must
 be a device already known to BlueZ (paired/bonded); kcd resolves it to the
-`org.bluez.Device1` object and calls `ConnectProfile`. The response only
-acknowledges the request; the connection and identity exchange happen
-asynchronously, so watch `device.connected` or poll `devices`.
+`org.bluez.Device1` object and calls `ConnectProfile`. The Bluetooth path is
+synchronous: the response arrives after the RFCOMM identity handshake and
+carries the peer device ID.
 
-**Response data:** none
+**Response data (Bluetooth):**
+
+```json
+{"deviceId": "0123456789abcdef0123456789abcdef"}
+```
+
+The IP path only acknowledges the request; the dial and identity exchange
+happen asynchronously, so watch `device.connected` or poll `devices`. Its
+response data is empty.
 
 #### `broadcast_start` / `broadcast_stop`
 

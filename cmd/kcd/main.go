@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -30,11 +29,38 @@ func getClient(cmd *cli.Command) (*client.Client, error) {
 		return nil, err
 	}
 	return &client.Client{
-		SocketPath:        cfg.SocketPath,
-		Timeout:           5 * time.Second,
-		PairListenTimeout: pairListenDeadline(config.Duration(cfg.Pairing.ListenTimeout)),
-		SftpTimeout:       sftpCredentialDeadline(cfg.SFTP.CredentialsTimeoutSecs),
+		SocketPath:              cfg.SocketPath,
+		Timeout:                 5 * time.Second,
+		PairListenTimeout:       pairListenDeadline(config.Duration(cfg.Pairing.ListenTimeout)),
+		SftpTimeout:             sftpCredentialDeadline(cfg.SFTP.CredentialsTimeoutSecs),
+		BluetoothConnectTimeout: bluetoothConnectDeadline(cfg),
 	}, nil
+}
+
+// bluetoothConnectDeadline outlasts the daemon's BlueZ connect and identity
+// handshake so a configured timeout is not cut short by the client default.
+func bluetoothConnectDeadline(cfg *config.Config) time.Duration {
+	const maxDuration = time.Duration(1<<63 - 1)
+	const overhead = 5 * time.Second
+	total := config.Duration(cfg.Bluetooth.ConnectTimeout)
+	handshake := config.Duration(cfg.Network.HandshakeTimeout)
+	if total > maxDuration-handshake {
+		return maxDuration
+	}
+	total += handshake
+	if total > maxDuration-overhead {
+		return maxDuration
+	}
+	return total + overhead
+}
+
+func loadConfig(cmd *cli.Command) (*config.Config, error) {
+	cfg, err := config.Load(configPathFor(cmd))
+	if err != nil {
+		return nil, fmt.Errorf("failed to load config: %w", err)
+	}
+	reportConfigWarnings(cfg)
+	return cfg, nil
 }
 
 func configPathFor(cmd *cli.Command) string {
@@ -188,42 +214,7 @@ func main() {
 				},
 			},
 			devicesCmd,
-			bluetoothCmd,
-			{
-
-				Name:      "connect",
-				Usage:     "Manually connect to a device by IP address or Bluetooth address",
-				ArgsUsage: "[ip-address] [--bluetooth <address>]",
-				Flags: []cli.Flag{
-					&cli.StringFlag{Name: "bluetooth", Usage: "connect to a known BlueZ device MAC address instead"},
-				},
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					bluetoothAddress := strings.TrimSpace(cmd.String("bluetooth"))
-					if bluetoothAddress != "" && cmd.NArg() > 0 {
-						return fmt.Errorf("use either an IP address or --bluetooth, not both")
-					}
-					if bluetoothAddress == "" && cmd.NArg() < 1 {
-						return fmt.Errorf("missing IP address or --bluetooth <address>")
-					}
-					cl, err := getClient(cmd)
-					if err != nil {
-						return err
-					}
-					if bluetoothAddress != "" {
-						if err := cl.ConnectBluetooth(bluetoothAddress); err != nil {
-							return err
-						}
-						fmt.Printf("Bluetooth connected to %s.\n", bluetoothAddress)
-						fmt.Println("Check `kcd devices` for the paired identity.")
-						return nil
-					}
-					if err := cl.Connect(cmd.Args().First()); err != nil {
-						return err
-					}
-					fmt.Println("Connection request sent to daemon.")
-					return nil
-				},
-			},
+			connectCmd,
 			pairCmd,
 			unpairCmd,
 			pingCmd,

@@ -42,9 +42,10 @@
 # EXPERIMENTAL: optional RFCOMM transport using BlueZ's Profile1 API. Bluetooth
 # can drop and reconnect under some adapters/phones; keep LAN enabled as the
 # fallback while evaluating it. The phone must be
-# paired with the host at the OS level before kcd can use it; `kcd bluetooth
-# scan` discovers devices and `kcd bluetooth pair` creates the bond. kcd still
-# performs its own certificate pinning on top.
+# paired with the host at the OS level before kcd can use it; use
+# `bluetoothctl` or the desktop's Bluetooth settings for the bond, then
+# `kcd connect <mac>` or `kcd pair --bluetooth <mac>`. kcd still performs its
+# own certificate pinning on top.
 #
 # Bluetooth links do not use TLS: confidentiality depends on the Bluetooth
 # link. SFTP is not supported over the native Bluetooth transport. If the link
