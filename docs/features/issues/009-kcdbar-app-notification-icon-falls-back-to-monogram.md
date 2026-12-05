@@ -1,0 +1,95 @@
+# Issue 009: App notification icon falls back to a monogram
+
+Status: open  
+Priority: medium  
+Area: KCDBar notification icon delivery and rendering
+
+## User-observed behavior
+
+After installing the latest KCDBar build, the user received a Snapchat
+notification. The card displayed a gray rounded tile with the letter **S**
+instead of Snapchat's application icon. The supplied screenshot confirms the
+monogram fallback is still being used. The user wants the actual app icon from
+the phone when it is available.
+
+## Investigation and fix plan
+
+The implementation report says Android notification icon bytes are fetched
+through the bounded side channel, cached by the daemon, and passed to KCDBar as
+`iconPath`/`iconUpdate`. Determine why that path did not produce a visible icon:
+
+1. Capture sanitized metadata for a real Snapchat notification: whether the
+   packet declares an icon, its bounded size/port/hash, and whether the side
+   channel fetch succeeds. Do not log notification body or credentials.
+2. Trace the exact icon through daemon fetch/cache, emitted initial/follow-up
+   event, IPC decoding, DeviceStore update, path validation, file read, image
+   decoding, and SwiftUI rendering. Identify the first stage where it is absent
+   or invalid.
+3. Confirm whether the cached daemon path is accessible to the KCDBar process
+   under the actual launch/install configuration. Do not treat a path as valid
+   merely because it exists in the daemon's filesystem namespace.
+4. Fix the actual failure. If the phone omits icon data for Snapchat, document
+   that source limitation and determine whether the protocol offers another
+   trustworthy device-provided representation. Do not scrape or guess icons by
+   app display name. Preserve the monogram only for genuinely absent/unusable
+   icon data.
+5. Add coverage for the discovered failure path (event ordering, unavailable
+   daemon path, invalid image, or missing source icon as applicable), update the
+   notification review report, and list the real-device retest.
+
+## Acceptance checks
+
+- When a phone notification carries a valid app icon, KCDBar displays that
+  exact image rather than a letter fallback.
+- Icon delivery works with the installed app and daemon process, not only in a
+  test or developer launch environment.
+- Missing or invalid icon bytes still produce a graceful fallback.
+- Icon-only follow-up updates do not duplicate native notification banners or
+  reset card age/order.
+- No hardcoded display-name mapping, network scraping, private payload logging,
+  or unrelated UI changes.
+
+## Verification boundary
+
+The reported Snapchat case needs a live Android phone and installed macOS app.
+Keep this issue open until the user confirms the actual icon appears.
+
+## Investigation and code change (native verification pending)
+
+Source inspection found two state-loss paths that explain a monogram on an
+otherwise icon-capable notification:
+
+1. The daemon keyed the icon cache only by the current `payloadHash` (or
+   `appName + notificationID` when no hash). A later update that omitted both
+   the payload and hash could not find the icon already downloaded for that
+   stable notification identity, so no `iconUpdate` was emitted.
+2. KCDBar replaced a same-ID notification with the update event. If that event
+   omitted `iconPath`/`payloadHash`, the card lost the previously resolved icon.
+
+Changes:
+
+- The daemon remembers the last validated icon path per
+  `deviceID|notificationID`, reuses it for payload-less updates, and forgets it
+  on cancellation. The file stays bounded (regular, 1–1 MiB).
+- KCDBar preserves the existing same-ID card's icon fields when an update omits
+  them; a supplied path/hash still wins.
+- Added sanitized debug logs at the source/fetch/path/decode stages and
+  regression tests for update reuse, device isolation, cancel cleanup, and card
+  icon retention.
+- No guessed app-name mapping, scraping, or synthetic logo was added.
+
+If the next native test still shows the monogram, the remaining evidence to
+collect is: Android KDE Connect version, Snapchat's per-app image/notification
+privacy setting, daemon debug lines for `has_payload_hash`/`payload_size`/fetch
+failure, and KCDBar path/decode diagnostics. Do not include message text.
+
+The issue remains open until the actual Snapchat icon is visible in the
+installed app.
+
+### Checks run
+
+`gofmt`, `go vet ./...`, `go build ./...`, focused notification icon tests,
+full `CGO_ENABLED=0 go test ./...`, Darwin arm64 cross-build, notification test
+compilation, and `git diff --check` passed. `-race` was unavailable (no C
+compiler). KCDBar/Swift was not compiled here; the native Snapchat icon test is
+still required.

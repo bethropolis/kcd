@@ -197,6 +197,20 @@ struct DeviceStoreTests {
         #expect(state.notifications.map(\.notificationID) == ["n2"])
     }
 
+    @Test func notificationUpdateKeepsPreviouslyResolvedIcon() throws {
+        var state = DeviceStoreState()
+        let first = try decodeEvent(#"{"type":"notification","deviceId":"phone","timestamp":"2026-12-05T10:00:00Z","payload":{"id":"n1","appName":"Snapchat","title":"Ada","text":"Hello","iconPath":"/tmp/snap.png","payloadHash":"0123456789abcdef0123456789abcdef"}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(first))
+
+        let update = try decodeEvent(#"{"type":"notification","deviceId":"phone","timestamp":"2026-12-05T10:00:05Z","payload":{"id":"n1","appName":"Snapchat","title":"Ada","text":"Updated"}}"#)
+        state = DeviceStoreReducer.reduce(state, item: .event(update))
+
+        let card = try #require(state.notifications.first { $0.notificationID == "n1" })
+        #expect(card.text == "Updated")
+        #expect(card.appIconPath == "/tmp/snap.png")
+        #expect(card.payloadHash == "0123456789abcdef0123456789abcdef")
+    }
+
     @Test func sftpStateClearsOnDisconnectAndSnapshotDecidesReconnect() throws {
         var state = DeviceStoreState()
         let mounted = try decodeEvent(#"{"type":"state.snapshot","payload":{"devices":[{"id":"phone","name":"Phone","type":"phone","state":"PAIRED","connected":true,"sftp":{"mounted":true,"mountPoint":"/Volumes/phone-kcd-0123456789abcdef.localhost"}}]}}"#)

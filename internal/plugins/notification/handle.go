@@ -51,6 +51,7 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 				}
 			}
 		}
+		p.forgetIcon(p.notifKey(dev.ID(), body.ID))
 		if p.bus != nil {
 			p.bus.Publish(events.TypeNotificationCanceled, dev.ID(), map[string]string{"id": body.ID})
 		}
@@ -179,7 +180,7 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		if wantEventIcon || (showPopup && p.cfg.ShowIcons) {
 			dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
-			iconPath = p.fetchIcon(dlCtx, appName, body.ID, remoteIP, payloadPort, payloadSize, hasIcon, expectedFP, body.PayloadHash)
+			iconPath = p.fetchIcon(dlCtx, dev.ID(), appName, body.ID, remoteIP, payloadPort, payloadSize, hasIcon, expectedFP, body.PayloadHash)
 		}
 		if wantEventIcon && iconPath != "" && publish != nil {
 			publish(iconPath, true)

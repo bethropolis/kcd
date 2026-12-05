@@ -68,7 +68,7 @@ func (p *NotificationPlugin) iconCachePath(appName, notifID, payloadHash string)
 // saved file, or an empty string if unavailable.
 func (p *NotificationPlugin) fetchIcon(
 	ctx context.Context,
-	appName, notifID string,
+	deviceID, appName, notifID string,
 	remoteIP net.IP,
 	port int,
 	size int64,
@@ -87,25 +87,75 @@ func (p *NotificationPlugin) fetchIcon(
 	}
 	iconPath, ok := p.iconCachePath(appName, notifID, hash)
 	if !ok {
+		p.logger.Debug("notification: no valid icon cache path",
+			log.String("device_id", deviceID),
+			log.Bool("has_payload_hash", hash != ""),
+		)
 		return ""
 	}
 
+	key := p.notifKey(deviceID, notifID)
 	// Android sends icon bytes only when the hash changes; a matching cached
 	// file can be reused when the packet carries metadata without a payload.
 	if !hasIcon {
-		if _, err := os.Stat(iconPath); err == nil {
+		if fileUsable(iconPath) {
+			p.rememberIcon(key, iconPath)
 			return iconPath
 		}
+		// Older Android builds omit payloadHash on update packets. The icon
+		// downloaded for this notification identity is still the correct one.
+		p.mu.RLock()
+		previous := p.iconPaths[key]
+		p.mu.RUnlock()
+		if fileUsable(previous) {
+			p.rememberIcon(key, previous)
+			return previous
+		}
+		p.forgetIcon(key)
+		p.logger.Debug("notification: no icon payload or cached icon",
+			log.String("device_id", deviceID),
+			log.Bool("has_payload_hash", hash != ""),
+		)
 		return ""
 	}
 	if size <= 0 || size > 1024*1024 {
+		p.logger.Debug("notification: icon payload size out of range",
+			log.String("device_id", deviceID),
+			log.Int64("payload_size", size),
+		)
 		return ""
 	}
 
 	if _, err := transport.ReceiveToFile(ctx, remoteIP, port, size, iconPath, p.tlsConfig, expectedFP, p.logger, transport.ReceiveOptions{MaxSize: 1024 * 1024, Sidechannel: p.sidechannel}); err != nil {
-		p.logger.Debug("notification: icon download failed", log.Error(err))
+		p.logger.Debug("notification: icon download failed",
+			log.String("device_id", deviceID),
+			log.Error(err),
+		)
 		return ""
 	}
-
+	p.rememberIcon(key, iconPath)
 	return iconPath
+}
+
+func fileUsable(path string) bool {
+	if path == "" {
+		return false
+	}
+	info, err := os.Stat(path)
+	return err == nil && info.Mode().IsRegular() && info.Size() > 0 && info.Size() <= 1024*1024
+}
+
+func (p *NotificationPlugin) rememberIcon(key, path string) {
+	p.mu.Lock()
+	if p.iconPaths == nil {
+		p.iconPaths = make(map[string]string)
+	}
+	p.iconPaths[key] = path
+	p.mu.Unlock()
+}
+
+func (p *NotificationPlugin) forgetIcon(key string) {
+	p.mu.Lock()
+	delete(p.iconPaths, key)
+	p.mu.Unlock()
 }

@@ -7,7 +7,7 @@ struct NotificationDismissalStateTests {
         #expect(state.begin("n1"))
         #expect(state.contains("n1"))
         #expect(!state.begin("n1"))
-        #expect(state.ids == ["n1"])
+        #expect(state.ids == Set(["n1"]))
     }
 
     @Test func failedDismissReleasesTheCard() {

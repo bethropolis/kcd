@@ -22,9 +22,10 @@ type NotificationPlugin struct {
 	bus            *events.Bus
 	tlsConfig      *tls.Config
 	logger         log.Logger
-	notifIDs       sync.Map // maps deviceID|body.ID -> desktop notify-send ID (string)
-	pendingCloses  sync.Map // maps deviceID|body.ID -> *time.Timer (deferred close for cancel-grace)
-	iconDir        string   // temp dir for cached notification icons
+	notifIDs       sync.Map          // maps deviceID|body.ID -> desktop notify-send ID (string)
+	pendingCloses  sync.Map          // maps deviceID|body.ID -> *time.Timer (deferred close for cancel-grace)
+	iconDir        string            // temp dir for cached notification icons
+	iconPaths      map[string]string // deviceID|notificationID -> last cached icon path
 	cfg            config.NotificationPluginConfig
 	canCloseNotifs bool // whether notify-send supports --print-id
 	mu             sync.RWMutex
