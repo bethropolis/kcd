@@ -1137,3 +1137,18 @@ main; it has been fast-forwarded locally to `8caf862` so it now includes the
 cleanup. Push that feature branch first, then fast-forward/push `main` to any
 new branch commit. Keep the uncommitted logo deletion and screenshot/logo
 artwork out of commits.
+
+## Completion — release and branch sync (2026-12-05)
+
+KCDBar versioned DMG release `v0.1.0` is published in its private repository;
+main run [47567005405](https://github.com/faw7an/kcdbar/actions/runs/47567005405)
+and tagged release run
+[47567305482](https://github.com/faw7an/kcdbar/actions/runs/47567305482) passed
+arm64 and x86_64 packaging.
+
+Pushed daemon `feat/macos-support` at `589197e`, then fast-forwarded and pushed
+daemon `main` to the same commit. The old `macos/KCDBar` tree is absent from
+both. Daemon workflow run
+[47567152284](https://github.com/faw7an/kcd/actions/runs/47567152284) passed.
+The user's logo deletion and untracked screenshot/logo artwork remain
+untouched.

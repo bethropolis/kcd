@@ -40,6 +40,9 @@ signature, installs and opens KCDBar, and does not install or start `kcd`.
   [47565382930](https://github.com/faw7an/kcdbar/actions/runs/47565382930).
   Private `main-latest` contains `KCDBar-macos-arm64.zip`,
   `KCDBar-macos-x86_64.zip`, and `checksums.txt`.
+- The follow-up DMG workflow and `v0.1.0` release are documented in the
+  [KCDBar DMG report](https://github.com/faw7an/kcdbar/blob/main/docs/review/kcdbar-versioned-dmg-releases/IMPLEMENTATION.md).
+  Its main and tagged workflows passed on arm64 and x86_64.
 - Daemon split commit
   [`3d11627`](https://github.com/faw7an/kcd/commit/3d116277305bda0ba322cc62db8b011e05170cf9)
   passed CI run
