@@ -64,13 +64,11 @@ run 47563637979 on native arm64 and Intel macOS runners. CI published both
 architecture archives and `checksums.txt` to private `main-latest`. Local Swift
 tests (67), app bundle build, and strict signature verification also passed.
 
-The daemon repo cleanup is in the current working tree: remove the duplicate
-app tree/installer/app-only docs and release job, retain daemon and SFTP code,
-and update README/support docs. Do not include the user's logo deletion or
-untracked screenshots/logo artwork in the daemon commit. Check both repository
-working trees before continuing, then commit/push the daemon-only change and
-wait for its own CI run. The detailed reports are in each repo's
-`docs/review/kcdbar-standalone-repository/IMPLEMENTATION.md`.
+Daemon commit `3d116277305bda0ba322cc62db8b011e05170cf9` is pushed to `main`.
+CI run 47564339245 and main release run 47564339191 passed; the daemon release
+contains only daemon assets after removing the old KCDBar zips. Both repos have
+implementation reports and current handoffs. The user's logo deletion and
+untracked screenshots/logo artwork remain untouched in the daemon working tree.
 
 ## Current implementation handoff — KCDBar media follow-up
 

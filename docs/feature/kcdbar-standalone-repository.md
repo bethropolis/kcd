@@ -97,17 +97,17 @@ brief/report instead of silently diverging copies.
 
 ## Acceptance checklist
 
-- [ ] Private `faw7an/kcdbar` repo exists and contains the complete app package,
+- [x] Private `faw7an/kcdbar` repo exists and contains the complete app package,
       tests, icon, installer, docs, and KCDBar-only release workflow.
-- [ ] Standalone Swift tests and app bundle build pass; arm64 and Intel archives
+- [x] Standalone Swift tests and app bundle build pass; arm64 and Intel archives
       are produced by CI.
-- [ ] Installer uses the standalone repo's release assets and does not install
+- [x] Installer uses the standalone repo's release assets and does not install
       or start the daemon.
-- [ ] README states users install `kcd` separately and explains the IPC
+- [x] README states users install `kcd` separately and explains the IPC
       relationship.
-- [ ] App-specific handoff/bridge instructions work from a clean checkout on
+- [x] App-specific handoff/bridge instructions work from a clean checkout on
       another machine.
-- [ ] `faw7an/kcd` retains daemon-side macOS support and Go tests, removes
+- [x] `faw7an/kcd` retains daemon-side macOS support and Go tests, removes
       duplicate KCDBar app/release files, and links to `faw7an/kcdbar`.
-- [ ] Both repositories have current handoff and bridge notes with tested
+- [x] Both repositories have current handoff and bridge notes with tested
       commands and remaining native verification.
