@@ -30,9 +30,17 @@ signature, installs and opens KCDBar, and does not install or start `kcd`.
   passed on native macOS arm64 and x86_64 runners, including Swift tests and app
   packaging. The publish job created `main-latest` with both architecture
   archives and `checksums.txt`.
-- The daemon-only workflow and documentation changes in this repository are
-  pending commit/push and a daemon CI run; do not describe those as validated
-  until that run completes.
+- Follow-up app documentation push commit `33ff8ca` also passed both native
+  architecture jobs and republished the private `main-latest` release.
+- Daemon split commit
+  [`3d11627`](https://github.com/faw7an/kcd/commit/3d116277305bda0ba322cc62db8b011e05170cf9)
+  passed CI run
+  [47564339245](https://github.com/faw7an/kcd/actions/runs/47564339245) and
+  main release run
+  [47564339191](https://github.com/faw7an/kcd/actions/runs/47564339191): Go
+  tests, lint, GoReleaser config validation, Darwin tests, integration tests,
+  and static builds passed. The daemon `main-latest` release now contains only
+  daemon archives and checksums; the two stale KCDBar zip assets were removed.
 - Physical phone, menu bar, Login Item, Accessibility, and notification
   presentation checks remain in the KCDBar repository's `docs/MACOS_TESTING.md`
   and issue queue.

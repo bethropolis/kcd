@@ -74,6 +74,7 @@ and the SFTP feature/review docs. Do not move SFTP implementation into KCDBar.
   locally.
 - Standalone GitHub Actions run 47563637979 passed both architecture test/build
   jobs and published `main-latest`; see the report linked above.
-- Run Go tests, lint, integration tests, and release workflow checks after the
-  daemon-only changes are complete. Do not report the new daemon workflow as
-  green until its actual GitHub run passes.
+- Daemon commit 3d11627 is pushed. CI run 47564339245 and release run 47564339191
+  passed Go tests, lint, GoReleaser validation, Darwin tests, integration tests,
+  and all static daemon builds. The daemon rolling release has only daemon
+  archives; stale KCDBar assets were deleted.
