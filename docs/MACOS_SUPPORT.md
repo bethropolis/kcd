@@ -3,7 +3,10 @@
 **Status:** Core macOS support and native SFTP mounting are implemented. A
 read-only mount was browsed on an iTel RS4 without macFUSE or SSHFS. Native
 WebDAV write operations are implemented but remain opt-in pending broader
-device testing. See [MACOS_TESTING.md](MACOS_TESTING.md) for results.
+device testing. The menu bar client is maintained separately in the private
+[`faw7an/kcdbar`](https://github.com/faw7an/kcdbar) repository; this document
+covers the daemon only. See [MACOS_TESTING.md](MACOS_TESTING.md) for daemon
+results.
 
 ## Rules
 

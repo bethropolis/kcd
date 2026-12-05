@@ -97,29 +97,12 @@ and load the LaunchAgent automatically.
 
 ### KCDBar menu bar app
 
-KCDBar provides a native macOS menu bar interface for a running `kcd` daemon.
-Build and install it from a source checkout with:
-
-```bash
-cd macos/KCDBar
-./scripts/install-app.sh
-```
-
-The app is installed to `~/Applications/KCDBar.app` and opened. To choose a
-different destination, pass its `.app` path to the script. Open Settings from
-the panel’s gear button to configure launch at login, the preferred phone, and
-the daemon socket path. The app requires macOS 14 or newer; its panel uses
-Liquid Glass on macOS 26 and a material fallback on earlier supported versions.
-
-Install the latest build produced from `main` without a source checkout:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/faw7an/kcd/main/scripts/install-kcdbar.sh | bash
-```
-
-Each push to `main` updates the rolling `main-latest` prerelease with KCDBar
-archives for Apple Silicon and Intel Macs. The app is ad-hoc signed; Developer
-ID signing and notarization are not configured by this repository yet.
+KCDBar is maintained separately at the private
+[`faw7an/kcdbar`](https://github.com/faw7an/kcdbar) repository. It is an
+optional native client for the daemon installed from this project; it uses
+Unix-socket IPC and does not include or install `kcd`. Access to the app source
+and rolling releases must be granted in GitHub. Its README contains the
+authenticated install instructions.
 
 ### Binary releases
 

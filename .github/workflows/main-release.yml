@@ -97,40 +97,9 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
-  build-kcdbar:
-    name: Build KCDBar ${{ matrix.arch }}
-    needs: go-tests
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            arch: arm64
-          - runner: macos-15-intel
-            arch: x86_64
-    runs-on: ${{ matrix.runner }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Run KCDKit tests
-        run: swift test --package-path macos/KCDBar -c release
-      - name: Build and package KCDBar
-        run: |
-          app="$RUNNER_TEMP/KCDBar.app"
-          macos/KCDBar/scripts/build-app.sh "$app"
-          codesign --verify --deep --strict "$app"
-          test -f "$app/Contents/Resources/AppIcon.icns"
-          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist"
-          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/KCDBar-macos-${{ matrix.arch }}.zip"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: release-kcdbar-macos-${{ matrix.arch }}
-          path: ${{ runner.temp }}/KCDBar-macos-${{ matrix.arch }}.zip
-          if-no-files-found: error
-          retention-days: 3
-
   publish:
     name: Publish rolling main release
-    needs: [macos-go-tests, build-kcd, build-kcdbar]
+    needs: [macos-go-tests, build-kcd]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -153,7 +122,7 @@ jobs:
           git tag -f "$tag" "$GITHUB_SHA"
           git push --force origin "refs/tags/$tag"
           title="Main build ${GITHUB_SHA::12}"
-          notes="Automated installable build from commit ${GITHUB_SHA}. This rolling prerelease is updated after every push to main."
+          notes="Automated kcd daemon/CLI build from commit ${GITHUB_SHA}. KCDBar is maintained separately at github.com/faw7an/kcdbar. This rolling prerelease is updated after every push to main."
           if gh release view "$tag" >/dev/null 2>&1; then
             gh release edit "$tag" --title "$title" --notes "$notes" --prerelease
           else
