@@ -31,6 +31,49 @@ The source split brief is
 The app uses the daemon's Unix-socket IPC. Full IPC schemas remain in this repo;
 app compatibility notes live in the standalone repo.
 
+## Current checkpoint and next steps
+
+The extraction is implemented and pushed to both `main` branches:
+
+- `faw7an/kcdbar`: app source/history, tests, resources, installer, app docs,
+  and app-only release workflow. Latest docs commit is `d9b9106`.
+- `faw7an/kcd`: daemon-only boundary, README/support docs, daemon release
+  workflow, and the extraction report. Latest docs commit is `fcbff44`; the
+  code/removal split is `3d11627`.
+- The old KCDBar zip assets were removed from the daemon's `main-latest`. That
+  release now contains only `kcd` archives and checksums. The app's private
+  `main-latest` contains arm64 and x86_64 app archives plus checksums.
+- `CI` and `Main build and rolling release` passed on daemon commit `3d11627`
+  (run IDs `47564339245` and `47564339191`). App workflow passed on `33ff8ca`
+  (run `47564263164`).
+- Docs-only latest commits triggered required workflows that were still
+  running at handoff: daemon main release run
+  [47564935684](https://github.com/faw7an/kcd/actions/runs/47564935684) for
+  `fcbff44`, and app workflow run
+  [47564949485](https://github.com/faw7an/kcdbar/actions/runs/47564949485) for
+  `d9b9106`.
+
+Next, a fresh Codex/OpenCode session should:
+
+1. Read this handoff and the newest entries in both repositories' `bridge.md`.
+2. Check those two in-progress Actions runs. If green, record the final result
+   in the reports/handoffs. If either fails, inspect the failing step and fix
+   only that issue, then let the required workflow run finish.
+3. Confirm the private app release has both architecture assets and checksums,
+   and the daemon release contains no `KCDBar-*` assets.
+4. Leave native phone/UI checks as manual follow-up in the KCDBar issue queue;
+   the current task is the repository split and release pipeline.
+5. Preserve the remaining local user files. At this checkpoint only the
+   daemon checkout has an uncommitted deletion of `docs/design/kcd logo .png`
+   and untracked screenshot/logo files; do not stage or discard them.
+
+Do not make another push simply to refresh documentation until the pending
+workflows have finished; this repo rebuilds on every push to `main`.
+
+The handoff update itself is being pushed as a documentation commit and will
+start another workflow run. Query the newest run for each repository before
+assuming the two run IDs above are still current.
+
 The standalone repository's first release run succeeded on arm64 and x86_64 and
 published both archives with SHA-256 checksums. Current changes remove the
 duplicate Swift package, app installer, KCDBar feature/review/issue copies, and
