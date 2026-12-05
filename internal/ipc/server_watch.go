@@ -23,6 +23,47 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 		return
 	}
 
+	// An empty filter matches everything except the opt-in types, which
+	// Subscriber.matches handles — see events.OptInOnly.
+	var filters []events.EventType
+	for _, e := range p.Events {
+		filters = append(filters, events.EventType(e))
+	}
+	handlesNotifications := false
+	for _, capability := range p.Handles {
+		if capability == "notifications" {
+			handlesNotifications = true
+			break
+		}
+	}
+	if handlesNotifications {
+		for _, wanted := range []events.EventType{events.TypeNotification, events.TypeNotificationCanceled} {
+			found := false
+			for _, filter := range filters {
+				if filter == wanted {
+					found = true
+					break
+				}
+			}
+			if !found {
+				filters = append(filters, wanted)
+			}
+		}
+	}
+
+	// Subscribe before the snapshot. The snapshot is built after this point,
+	// so any connection event during the initial write is queued rather than
+	// lost. The event ring replay below de-duplicates queued events by seq.
+	sub := bus.Subscribe(events.WatchSubscriberCap, filters...)
+	defer sub.Close()
+	if handlesNotifications && s.handler.plugins != nil {
+		for _, pl := range s.handler.plugins.All() {
+			if supplier, ok := pl.(plugin.NotificationHandlerSupplier); ok {
+				defer supplier.AcquireNotificationHandler()()
+			}
+		}
+	}
+
 	s.writeResponse(conn, Response{OK: true})
 
 	// Full-state snapshot first so clients boot complete from this connection
@@ -100,43 +141,7 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 		}
 	}
 
-	// An empty filter matches everything except the opt-in types, which
-	// Subscriber.matches handles — see events.OptInOnly.
-	var filters []events.EventType
-	for _, e := range p.Events {
-		filters = append(filters, events.EventType(e))
-	}
-	handlesNotifications := false
-	for _, capability := range p.Handles {
-		if capability == "notifications" {
-			handlesNotifications = true
-			break
-		}
-	}
-	if handlesNotifications {
-		for _, wanted := range []events.EventType{events.TypeNotification, events.TypeNotificationCanceled} {
-			found := false
-			for _, filter := range filters {
-				if filter == wanted {
-					found = true
-					break
-				}
-			}
-			if !found {
-				filters = append(filters, wanted)
-			}
-		}
-	}
-
-	sub := bus.Subscribe(events.WatchSubscriberCap, filters...)
-	defer sub.Close()
-	if handlesNotifications && s.handler.plugins != nil {
-		for _, pl := range s.handler.plugins.All() {
-			if supplier, ok := pl.(plugin.NotificationHandlerSupplier); ok {
-				defer supplier.AcquireNotificationHandler()()
-			}
-		}
-	}
+	sentSeq := p.Since
 	if p.Since > 0 {
 		replay, gap := bus.EventsSince(p.Since, filters...)
 		if gap {
@@ -150,10 +155,18 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 			if _, err := conn.Write(append(data, '\n')); err != nil {
 				return
 			}
+			if ev.Seq > sentSeq {
+				sentSeq = ev.Seq
+			}
 		}
 	}
 
 	for ev := range sub.C {
+		// Events published between Subscribe and the replay may be both in
+		// the ring and the subscriber channel; send each sequence once.
+		if ev.Seq != 0 && ev.Seq <= sentSeq {
+			continue
+		}
 		data, err := json.Marshal(ev)
 		if err != nil {
 			continue
@@ -161,6 +174,9 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 		data = append(data, '\n')
 		if _, err := conn.Write(data); err != nil {
 			return // connection likely closed
+		}
+		if ev.Seq > sentSeq {
+			sentSeq = ev.Seq
 		}
 	}
 }

@@ -323,3 +323,12 @@ With the installed app and a paired Android phone:
 
 See `docs/review/kcdbar-authentic-notification-icons/IMPLEMENTATION.md` and
 [issue 009](features/issues/009-kcdbar-app-notification-icon-falls-back-to-monogram.md).
+
+## KCDBar stale connected state (issue 010)
+
+Start KCDBar while the paired phone is connecting, and repeat with a phone
+disconnect/reconnect while KCDBar's watch reconnects. The menu-bar icon and the
+panel must both show connected without restarting KCDBar. Ring the Mac from the
+phone as an independent proof of the daemon connection, then compare with
+`kcd devices`. Confirm notification banners are not duplicated by watch replay.
+See [issue 010](features/issues/010-kcdbar-connected-state-stale-watch-race.md).

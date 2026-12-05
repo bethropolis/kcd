@@ -50,6 +50,11 @@ list removal, and an open reply composer is no longer collapsed during the
 dismiss. `KCDNotificationDismissalState` has KCDKit tests; native visual
 verification remains.
 
+Issue 010 (KCDBar shows offline while the phone can ring the Mac) is code-fixed
+in the daemon watch setup: it now subscribes before writing the snapshot and
+de-duplicates replay/live events by sequence, closing the lost-device.connected
+race. Native reconnect verification remains.
+
 Issue 009's authentic icon follow-up is code-fixed at the update path: the
 daemon remembers the last validated icon per `deviceID|notificationID` and
 reuses it when Android omits the payload/hash; KCDBar preserves icon fields on

@@ -596,3 +596,22 @@ banner-free.
 The leading banner icon remains KCDBar's app icon; the attachment carries the
 phone image. Native macOS verification remains, including whether the source
 image is the notification status glyph or a launcher-style large icon.
+
+## OpenCode update — 2026-12-05 (stale connected state)
+
+The user reports the phone is connected and can ring the Mac, but KCDBar shows
+the offline slash icon and the panel says offline. Ring works via the command
+connection, so this is stale watch-derived state.
+
+Found a daemon race in `internal/ipc/server_watch.go`: the state snapshot and
+initial device events were written before `bus.Subscribe`. A `device.connected`
+published in that window was lost, leaving the client permanently offline until
+another state refresh.
+
+Fix: subscribe before the snapshot/initial writes, and de-duplicate replayed
+versus queued live events by sequence number so notification banners are not
+duplicated. Recorded in
+`docs/features/issues/010-kcdbar-connected-state-stale-watch-race.md`.
+Go checks pass (`gofmt`, vet, build, IPC tests, full suite, Darwin arm64
+cross-build/IPC test compile, `git diff --check`); `-race` unavailable. Native
+macOS reconnect retest remains.
