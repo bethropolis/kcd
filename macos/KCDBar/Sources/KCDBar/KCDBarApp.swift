@@ -356,13 +356,14 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         let showBattery = !model.isDropTargeted && model.preferences.showBatteryPercentage &&
             presentation.symbolName != "iphone.slash"
         let battery = showBattery ? connectedDevices.first?.battery : nil
+        let isCharging = battery?.charging == true
         let batteryText = battery.map { String(format: "%3d%%", $0.charge) } ?? "   "
         let titleAttributes: [NSAttributedString.Key: Any] = [
             .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .medium),
-            .foregroundColor: NSColor.labelColor,
+            .foregroundColor: isCharging ? NSColor.systemGreen : NSColor.labelColor,
         ]
         let title = NSMutableAttributedString(string: batteryText, attributes: titleAttributes)
-        if battery?.charging == true {
+        if isCharging {
             let symbol = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Charging")
             let configuration = NSImage.SymbolConfiguration(paletteColors: [.systemGreen])
             if let bolt = symbol?.withSymbolConfiguration(configuration) {
