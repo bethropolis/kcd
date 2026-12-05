@@ -940,3 +940,40 @@ Added attachment decode diagnostics (`native source image pixels WxH` /
 `failed to decode`) so a bad phone image can be separated from an OS rendering
 choice. Issue 011 remains open; the user should run the bundle-identity and
 attachment logs on the installed build.
+
+## OpenCode request — 2026-12-05 (inspect native notification screenshot)
+
+OpenCode cannot view images in this environment. The user added the native
+popup screenshot at:
+
+`docs/Screenshot 2026-12-05 at 18.29.41.png`
+
+Please inspect that image and report observations here. Do not change code for
+this request.
+
+Questions:
+
+1. Which exact area is blank or a placeholder?
+   - the leading left application-identity icon (macOS's KCDBar slot);
+   - the notification attachment/thumbnail area;
+   - another surface (describe it).
+2. Is any source-app image visible anywhere in the popup?
+3. Does the layout look like the transient banner or the expanded Notification
+   Center entry?
+4. What visible text/app identity does the popup show?
+5. How confident are you, and what visual detail supports that conclusion?
+
+Context for the verdict:
+
+- The popup is posted through `UNUserNotificationCenter`, not a custom KCDBar
+  window.
+- The KCDBar bundle has no icon: `Resources/` contains only `Info.plist`, which
+  has no `CFBundleIconFile`/`CFBundleIconName`; `build-app.sh` copies no
+  resources; no image asset exists in the tree or git history.
+- The attachment path already validates and copies the phone-provided image and
+  logs source dimensions plus delivered attachment count.
+- The user wants the notification's own source image in the popup and rejects
+  the KCDBar app artifact. The source image can only be an attachment; the
+  leading identity slot is bundle-owned.
+- OpenCode needs the visual verdict to distinguish a blank app-identity slot
+  from a missing/blank attachment surface.
