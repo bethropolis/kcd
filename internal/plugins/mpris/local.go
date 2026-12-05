@@ -1,6 +1,7 @@
 package mpris
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -54,18 +55,14 @@ func (p *MPRISPlugin) sendPlayerListBroadcast() {
 		displayNames = []string{}
 	}
 
-	pkt, _ := protocol.NewPacket("kdeconnect.mpris", map[string]interface{}{
+	body, err := json.Marshal(map[string]interface{}{
 		"playerList":             displayNames,
 		"supportAlbumArtPayload": true,
 	})
-
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	for _, dev := range p.devices {
-		if dev.IsConnected() {
-			_ = dev.Send(pkt)
-		}
+	if err != nil {
+		return
 	}
+	p.sendToConnected("kdeconnect.mpris", body)
 }
 
 func (p *MPRISPlugin) broadcast(state *NowPlaying) {
@@ -76,17 +73,33 @@ func (p *MPRISPlugin) broadcast(state *NowPlaying) {
 	snapshot := *state
 	p.mu.Unlock()
 
-	pkt, err := protocol.NewPacket("kdeconnect.mpris", &snapshot)
+	body, err := json.Marshal(&snapshot)
 	if err != nil {
 		return
 	}
+	p.sendToConnected("kdeconnect.mpris", body)
+}
 
+// sendToConnected gives every connected peer its own packet. Device.Send takes
+// ownership and releases to the pool, so sharing one packet corrupts the wire
+// payload and races with the writer.
+func (p *MPRISPlugin) sendToConnected(typ string, body []byte) {
 	p.mu.RLock()
-	defer p.mu.RUnlock()
+	devices := make([]device.Peer, 0, len(p.devices))
 	for _, dev := range p.devices {
 		if dev.IsConnected() {
-			_ = dev.Send(pkt)
+			devices = append(devices, dev)
 		}
+	}
+	p.mu.RUnlock()
+
+	id := time.Now().UnixMilli()
+	for _, dev := range devices {
+		pkt := protocol.AcquirePacket()
+		pkt.ID = id
+		pkt.Type = typ
+		pkt.Body = append([]byte(nil), body...)
+		_ = dev.Send(pkt)
 	}
 }
 
