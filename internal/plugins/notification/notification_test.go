@@ -31,7 +31,7 @@ func newPlugin(t *testing.T) *NotificationPlugin {
 	cfg.Defaults()
 	// tlsConfig is nil — icon fetching is skipped in unit tests.
 	p := NewNotificationPlugin(cfg, bus, nil, logger)
-	t.Cleanup(p.Close)
+	t.Cleanup(func() { _ = p.Close() })
 	// Never touch the real notification daemon from tests.
 	p.newExec = func(_ context.Context, name string, args ...string) *exec.Cmd {
 		return exec.CommandContext(context.Background(), "true")
@@ -294,7 +294,7 @@ func newFakePlugin(t *testing.T, replace bool) (*NotificationPlugin, *fakeNotifi
 	cfg.Defaults()
 	cfg.ReplaceNotifications = replace
 	p := NewNotificationPlugin(cfg, bus, nil, logger)
-	t.Cleanup(p.Close)
+	t.Cleanup(func() { _ = p.Close() })
 	p.canCloseNotifs = true
 	f := &fakeNotifier{}
 	p.newExec = func(_ context.Context, name string, args ...string) *exec.Cmd {
@@ -381,13 +381,13 @@ func TestNotificationPlugin_FetchIconReusesCacheOnRepost(t *testing.T) {
 
 	// Re-post without an icon payload must reuse the cached file so the
 	// popup keeps the real app icon instead of a placeholder.
-	got := p.fetchIcon(context.Background(), app, id, nil, 0, 0, false, "")
+	got := p.cachedIcon(app, id)
 	if got != cachedPath {
 		t.Fatalf("expected cached icon reuse %q, got %q", cachedPath, got)
 	}
 
 	// Unknown id, no payload, no cache → empty (theme fallback downstream).
-	if got := p.fetchIcon(context.Background(), app, "unknown-id", nil, 0, 0, false, ""); got != "" {
+	if got := p.cachedIcon(app, "unknown-id"); got != "" {
 		t.Fatalf("expected empty icon for uncached payload-less repost, got %q", got)
 	}
 }
@@ -401,10 +401,10 @@ func TestFetchIconUsesValidatedPayloadHash(t *testing.T) {
 	if err := os.WriteFile(path, []byte("cached"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.fetchIcon(context.Background(), "App", "id", nil, 0, 0, false, "", hash); got != path {
+	if got := p.cachedIcon("App", "id", hash); got != path {
 		t.Fatalf("hash cache path = %q, want %q", got, path)
 	}
-	if got := p.fetchIcon(context.Background(), "App", "id", nil, 0, 0, false, "", "../bad"); got != "" {
+	if got := p.cachedIcon("App", "id", "../bad"); got != "" {
 		t.Fatalf("malformed hash accepted: %q", got)
 	}
 }
@@ -438,7 +438,7 @@ func TestFetchIconRefusesTraversal(t *testing.T) {
 	canary := filepath.Join(filepath.Dir(p.iconDir), "kcd-traversal-canary.png")
 	_ = os.Remove(canary)
 	traversal := "../" + filepath.Base(canary)
-	if got := p.fetchIcon(context.Background(), "App", traversal, nil, 0, 0, false, ""); got != "" {
+	if got := p.cachedIcon("App", traversal); got != "" {
 		t.Fatalf("expected empty icon for traversal id, got %q", got)
 	}
 	if _, err := os.Stat(canary); !os.IsNotExist(err) {

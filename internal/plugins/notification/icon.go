@@ -3,13 +3,15 @@ package notification
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 
+	"github.com/bethropolis/kcd/internal/cert"
+	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
@@ -33,25 +35,12 @@ func (p *NotificationPlugin) notifKey(devID, id string) string {
 	return devID + "|" + id
 }
 
-// fetchIcon downloads the notification icon payload and returns the path to the
-// saved file, or an empty string if unavailable.
-func (p *NotificationPlugin) fetchIcon(
-	ctx context.Context,
-	appName, notifID string,
-	remoteIP net.IP,
-	port int,
-	size int64,
-	hasIcon bool,
-	expectedFP string,
-	payloadHash ...string,
-) string {
-	if !p.cfg.FetchIcons || p.tlsConfig == nil || p.iconDir == "" {
-		// Fall back to icon name derived from app name.
+// iconPath resolves the cache path for an icon, or "" when icon caching is
+// unavailable or the derived name escapes the cache directory.
+func (p *NotificationPlugin) iconPath(appName, notifID string, payloadHash ...string) string {
+	if !p.cfg.FetchIcons || p.iconDir == "" {
 		return ""
 	}
-
-	// Use the notification ID as the filename, restricted to safe chars:
-	// ../ in a phone-supplied ID would otherwise escape the icon dir.
 	safeName := nonAlphaNumeric.ReplaceAllString(appName, "_")
 	safeID := sanitizeNotifID(notifID)
 	cacheName := fmt.Sprintf("%s-%s", safeName, safeID)
@@ -70,23 +59,58 @@ func (p *NotificationPlugin) fetchIcon(
 			log.String("id", notifID))
 		return ""
 	}
+	return iconPath
+}
 
-	// Android sends icon bytes only when the hash changes; a matching cached
-	// file can be reused when the packet carries metadata without a payload.
-	if !hasIcon {
-		if _, err := os.Stat(iconPath); err == nil {
-			return iconPath
-		}
+// cachedIcon returns an existing cached icon, or "" when none is available.
+func (p *NotificationPlugin) cachedIcon(appName, notifID string, payloadHash ...string) string {
+	iconPath := p.iconPath(appName, notifID, payloadHash...)
+	if iconPath == "" {
 		return ""
+	}
+	if _, err := os.Stat(iconPath); err == nil {
+		return iconPath
+	}
+	return ""
+}
+
+// fetchIconFor downloads an icon through the device's transport-neutral
+// payload link, falling back to the LAN side-channel for legacy peers.
+func (p *NotificationPlugin) fetchIconFor(
+	ctx context.Context,
+	dev device.Peer,
+	appName, notifID string,
+	info protocol.TransferInfo,
+	size int64,
+	hasIcon bool,
+	payloadHash ...string,
+) string {
+	iconPath := p.iconPath(appName, notifID, payloadHash...)
+	if iconPath == "" {
+		return ""
+	}
+	if !hasIcon {
+		return p.cachedIcon(appName, notifID, payloadHash...)
 	}
 	if size <= 0 || size > 1024*1024 {
 		return ""
 	}
 
-	if _, err := transport.ReceiveToFile(ctx, remoteIP, port, size, iconPath, p.tlsConfig, expectedFP, p.logger, transport.ReceiveOptions{MaxSize: 1024 * 1024, Sidechannel: p.sidechannel}); err != nil {
+	if peer, ok := device.AsPayloadPeer(dev); ok {
+		if _, err := peer.ReceivePayload(ctx, &info, size, iconPath, transport.ReceiveOptions{MaxSize: 1024 * 1024, Sidechannel: p.sidechannel}); err != nil {
+			p.logger.Debug("notification: icon download failed", log.Error(err))
+			return ""
+		}
+		return iconPath
+	}
+
+	remoteIP := dev.RemoteIP()
+	if p.tlsConfig == nil || remoteIP == nil {
+		return ""
+	}
+	if _, err := transport.ReceiveToFile(ctx, remoteIP, info.Port, size, iconPath, p.tlsConfig, cert.PinnedFingerprint(dev.PeerCert()), p.logger, transport.ReceiveOptions{MaxSize: 1024 * 1024, Sidechannel: p.sidechannel}); err != nil {
 		p.logger.Debug("notification: icon download failed", log.Error(err))
 		return ""
 	}
-
 	return iconPath
 }

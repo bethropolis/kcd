@@ -18,16 +18,26 @@ const reconnectCooldown = 1 * time.Second
 
 // Connect establishes the device connection, replacing any existing one:
 // the old socket closes, its readLoop exits, and disconnectConn ignores it.
-func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch func(context.Context, *Device, *protocol.Packet) bool, onConnect func(*Device), onDisconnect func(*Device)) {
+func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch func(context.Context, *Device, *protocol.Packet) bool, onConnect func(*Device), onDisconnect func(*Device, uint64)) {
+	kind := conn.Kind()
+	bluetoothAddress := conn.BluetoothAddress()
+	var tcpIP net.IP
+	if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+		tcpIP = tcpAddr.IP
+	}
+
+	d.sendMu.Lock()
 	d.mu.Lock()
 	d.pluginDispatch = dispatch
 	d.onConnect = onConnect
 	d.onDisconnect = onDisconnect
 
 	var oldConn *transport.Conn
+	var oldSendChan chan *protocol.Packet
 	var oldAddr, newAddr string
 	if d.conn != nil {
 		oldConn = d.conn
+		oldSendChan = d.sendChan
 		oldDone := d.done
 		oldAddr = oldConn.RemoteAddr().String()
 		newAddr = conn.RemoteAddr().String()
@@ -40,16 +50,37 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	}
 
 	d.conn = conn
+	d.sessionGen++
 
 	// Renew the send channel on (re)connect in case it was closed during disconnect.
 	d.sendChan = make(chan *protocol.Packet, 32)
 	d.done = make(chan struct{})
 	d.closeOnce = sync.Once{}
+
+	// Cache the transport before callbacks: plugins use TransportKind during
+	// OnConnect and must see the session that is actually active.
+	d.transportKind = kind
+	if kind == transport.KindBluetooth && bluetoothAddress != "" {
+		d.bluetoothAddress = bluetoothAddress
+	}
+	// A LAN session no longer erases the Bluetooth address: both are dial
+	// targets, symmetric with lastIP, and transportKind records which one is
+	// active. Wiping it made Bluetooth unrecoverable after a single LAN
+	// reconnect.
+	if tcpIP != nil {
+		d.lastIP = tcpIP
+	}
+	// connectStarted distinguishes quick drops from stable connections,
+	// and doubles as the duplicate-cooldown clock (see InCooldown).
+	d.connectStarted = time.Now()
+	d.lastConnect = d.connectStarted
 	bus := d.bus
 	d.mu.Unlock()
+	d.sendMu.Unlock()
 
 	if oldConn != nil {
 		_ = oldConn.Close()
+		releaseQueuedPackets(oldSendChan)
 		d.logger.Debug("replacing superseded connection",
 			log.String("old_addr", oldAddr),
 			log.String("new_addr", newAddr))
@@ -63,36 +94,55 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 		})
 	}
 
-	if d.onConnect != nil {
-		d.onConnect(d)
-	}
+	// The writer must be running before OnConnect: handlers may enqueue their
+	// first packet there, and a blocked callback must not stall the socket.
+	go d.writerLoop(ctx)
 
-	// Cache the remote IP before the loops start so it is available
-	// after Disconnect() sets d.conn to nil (used by auto-reconnect).
-	if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
-		d.mu.Lock()
-		d.lastIP = tcpAddr.IP
-		d.mu.Unlock()
-	}
-
-	// connectStarted distinguishes quick drops from stable connections,
-	// and doubles as the duplicate-cooldown clock (see InCooldown).
-	d.mu.Lock()
-	d.connectStarted = time.Now()
-	d.lastConnect = d.connectStarted
-	d.mu.Unlock()
+	d.runLifecycle(d.onConnect)
 
 	go d.readLoop(ctx, conn)
-	go d.writerLoop(ctx)
+}
+
+// runLifecycle invokes a plugin lifecycle callback with panic recovery. Connect
+// still runs OnConnect before reads begin so plugins see setup before packets;
+// Disconnect runs it in a goroutine so slow cleanup cannot delay reconnect.
+func (d *Device) runLifecycle(cb func(*Device)) {
+	if cb == nil {
+		return
+	}
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			d.logger.Error("plugin lifecycle callback panic", log.Any("error", recovered))
+		}
+	}()
+	cb(d)
+}
+
+// releaseQueuedPackets drops packets left on a superseded session's queue.
+// The old writer may already have exited, so nobody else will release them.
+func releaseQueuedPackets(ch chan *protocol.Packet) {
+	if ch == nil {
+		return
+	}
+	for {
+		select {
+		case pkt := <-ch:
+			protocol.ReleasePacket(pkt)
+		default:
+			return
+		}
+	}
 }
 
 // Disconnect terminates the session and stops the loops.
 func (d *Device) Disconnect() {
+	d.sendMu.Lock()
 	d.mu.Lock()
 	d.lastSeen = time.Now()
 
 	if d.conn == nil {
 		d.mu.Unlock()
+		d.sendMu.Unlock()
 		return
 	}
 
@@ -103,6 +153,7 @@ func (d *Device) Disconnect() {
 
 	// Capture these to call outside the lock to prevent deadlocks!
 	onDisc := d.onDisconnect
+	gen := d.sessionGen
 	bus := d.bus
 
 	d.closeOnce.Do(func() {
@@ -111,13 +162,15 @@ func (d *Device) Disconnect() {
 		}
 	})
 	d.mu.Unlock()
+	d.sendMu.Unlock()
 
-	// External calls must happen outside the mutex
-	if onDisc != nil {
-		onDisc(d)
-	}
+	// Publish state before plugin cleanup: reconnect and watchers must not
+	// wait for a slow OnDisconnect handler.
 	if bus != nil {
 		bus.Publish(events.TypeDeviceDisconnected, d.id, nil)
+	}
+	if onDisc != nil {
+		go d.runLifecycle(func(dev *Device) { onDisc(dev, gen) })
 	}
 }
 
@@ -131,10 +184,12 @@ func (d *Device) IsConnected() bool {
 // disconnectConn handles a session's death, ignoring conns superseded by a
 // newer authenticated one; only the current session triggers disconnect.
 func (d *Device) disconnectConn(conn *transport.Conn) {
+	d.sendMu.Lock()
 	d.mu.Lock()
 
 	if d.conn != conn {
 		d.mu.Unlock()
+		d.sendMu.Unlock()
 		d.logger.Debug("ignoring disconnect from superseded connection")
 		return
 	}
@@ -147,6 +202,7 @@ func (d *Device) disconnectConn(conn *transport.Conn) {
 
 	// Capture callbacks to execute outside the lock
 	onDisc := d.onDisconnect
+	gen := d.sessionGen
 	bus := d.bus
 
 	d.closeOnce.Do(func() {
@@ -155,12 +211,14 @@ func (d *Device) disconnectConn(conn *transport.Conn) {
 		}
 	})
 	d.mu.Unlock()
+	d.sendMu.Unlock()
 
-	// External calls must happen outside the mutex to prevent deadlocks
-	if onDisc != nil {
-		onDisc(d)
-	}
+	// Publish state before plugin cleanup; OnDisconnect may perform blocking
+	// work and must not hold up reconnect or event watchers.
 	if bus != nil {
 		bus.Publish(events.TypeDeviceDisconnected, d.id, nil)
+	}
+	if onDisc != nil {
+		go d.runLifecycle(func(dev *Device) { onDisc(dev, gen) })
 	}
 }

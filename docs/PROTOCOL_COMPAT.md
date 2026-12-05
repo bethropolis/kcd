@@ -10,14 +10,14 @@ and documented intentional protocol deviations.
 
 | Packet Type | Inbound | Outbound | Plugin | Notes |
 |---|:---:|:---:|---|---|
-| `kdeconnect.identity` | ✓ | ✓ | Core | Pre-TLS discovery and post-TLS full capability exchange. |
+| `kdeconnect.identity` | ✓ | ✓ | Core | LAN: pre-TLS discovery and post-TLS capability exchange. Bluetooth: identity carries the certificate PEM because there is no TLS. |
 | `kdeconnect.pair` | ✓ | ✓ | `pair` | SHA-256 certificate fingerprint verification and pairing requests. |
 | `kdeconnect.ping` | ✓ | ✓ | `ping` | Ping connectivity check and notification display. |
 | `kdeconnect.battery` | ✓ | ✗ | `battery` | Battery charge and charging status updates from phone. |
 | `kdeconnect.battery.request` | ✗ | ✓ | `battery` | Requests current battery status from remote peer. |
 | `kdeconnect.clipboard` | ✓ | ✓ | `clipboard` | Bi-directional clipboard synchronisation. |
 | `kdeconnect.clipboard.connect` | ✓ | ✓ | `clipboard` | Requests remote clipboard state immediately upon connection. |
-| `kdeconnect.clipboard.file` | ✓ | ✓ | `clipboard` | File-backed clipboard transfers over TLS side-channel. |
+| `kdeconnect.clipboard.file` | ✓ | ✓ | `clipboard` | File-backed clipboard transfers over the transport payload channel (TLS side-channel on LAN, mux channel on Bluetooth). |
 | `kdeconnect.connectivity_report` | ✓ | ✗ | `connectivity` | Cellular signal strength and network type reporting. |
 | `kdeconnect.connectivity_report.request` | ✗ | ✓ | `connectivity` | Requests remote network connectivity status. |
 | `kdeconnect.contacts.request_uids_timestamps` | ✗ | ✓ | `contacts` | Requests list of contact IDs and modification timestamps. |
@@ -43,7 +43,7 @@ and documented intentional protocol deviations.
 | `kdeconnect.runcommand` | ✓ | ✓ | `runcommand` | Advertises configured commands to phone; receives remote commands. |
 | `kdeconnect.runcommand.request` | ✓ | ✓ | `runcommand` | Requests command list or execution of a remote command. |
 | `kdeconnect.runcommand.output` | ✓ | ✓ | `runcommand` | Streams command stdout/stderr output batches and exit code. |
-| `kdeconnect.sftp` | ✓ | ✗ | `sftp` | Receives SFTP mount credentials and multi-path storage roots. |
+| `kdeconnect.sftp` | ✓ | ✗ | `sftp` | Receives SFTP mount credentials and multi-path storage roots. Rejected over Bluetooth because the phone-provided IP/port is not reachable on that transport. |
 | `kdeconnect.sftp.request` | ✗ | ✓ | `sftp` | Requests phone to start SFTP server. |
 | `kdeconnect.share.request` | ✓ | ✓ | `share` | Streams file transfers and shares plain text or URLs. |
 | `kdeconnect.share.request.update` | ✗ | ✓ | `share` | Optional file transfer progress updates. |
@@ -52,7 +52,7 @@ and documented intentional protocol deviations.
 | `kdeconnect.sms.request_conversations` | ✗ | ✓ | `sms` | Requests list of message conversation threads. |
 | `kdeconnect.sms.request_conversation` | ✗ | ✓ | `sms` | Requests messages within a single conversation thread. |
 | `kdeconnect.sms.request_attachment` | ✗ | ✓ | `sms` | Requests MMS attachment binary stream. |
-| `kdeconnect.sms.attachment_file` | ✓ | ✗ | `sms` | Receives MMS attachment file over side-channel. |
+| `kdeconnect.sms.attachment_file` | ✓ | ✗ | `sms` | Receives MMS attachment over the transport payload channel (TLS side-channel on LAN, mux channel on Bluetooth). |
 | `kdeconnect.systemvolume` | ✓ | ✓ | `systemvolume` | Controls and observes system audio sink volumes and mute state. |
 | `kdeconnect.systemvolume.request` | ✓ | ✓ | `systemvolume` | Adjusts volume or mute state on remote peer. |
 | `kdeconnect.telephony` | ✓ | ✗ | `telephony` | Receives incoming call ringing, missed, or canceled events. |

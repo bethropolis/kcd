@@ -24,18 +24,43 @@ var (
 )
 
 func getClient(cmd *cli.Command) (*client.Client, error) {
-	cfgPath := configPathFor(cmd)
-	cfg, err := config.Load(cfgPath)
+	cfg, err := loadConfig(cmd)
+	if err != nil {
+		return nil, err
+	}
+	return &client.Client{
+		SocketPath:              cfg.SocketPath,
+		Timeout:                 5 * time.Second,
+		PairListenTimeout:       pairListenDeadline(config.Duration(cfg.Pairing.ListenTimeout)),
+		SftpTimeout:             sftpCredentialDeadline(cfg.SFTP.CredentialsTimeoutSecs),
+		BluetoothConnectTimeout: bluetoothConnectDeadline(cfg),
+	}, nil
+}
+
+// bluetoothConnectDeadline outlasts the daemon's BlueZ connect and identity
+// handshake so a configured timeout is not cut short by the client default.
+func bluetoothConnectDeadline(cfg *config.Config) time.Duration {
+	const maxDuration = time.Duration(1<<63 - 1)
+	const overhead = 5 * time.Second
+	total := config.Duration(cfg.Bluetooth.ConnectTimeout)
+	handshake := config.Duration(cfg.Network.HandshakeTimeout)
+	if total > maxDuration-handshake {
+		return maxDuration
+	}
+	total += handshake
+	if total > maxDuration-overhead {
+		return maxDuration
+	}
+	return total + overhead
+}
+
+func loadConfig(cmd *cli.Command) (*config.Config, error) {
+	cfg, err := config.Load(configPathFor(cmd))
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
 	reportConfigWarnings(cfg)
-	return &client.Client{
-		SocketPath:        cfg.SocketPath,
-		Timeout:           5 * time.Second,
-		PairListenTimeout: pairListenDeadline(config.Duration(cfg.Pairing.ListenTimeout)),
-		SftpTimeout:       sftpCredentialDeadline(cfg.SFTP.CredentialsTimeoutSecs),
-	}, nil
+	return cfg, nil
 }
 
 func configPathFor(cmd *cli.Command) string {
@@ -136,12 +161,16 @@ func main() {
 					for _, command := range rootCmd.Commands {
 						commands = append(commands, command.Name)
 					}
+					optInEvents := make([]string, 0, len(events.OptInOnly()))
+					for _, ev := range events.OptInOnly() {
+						optInEvents = append(optInEvents, string(ev))
+					}
 					data, err := json.MarshalIndent(ipc.HelloResponse{
 						APIVersion:    ipc.APIVersion,
 						DaemonVersion: version,
 						Commands:      commands,
 						Events:        events.AllTypes(),
-						OptInEvents:   []string{string(events.TypeSMSIncoming), string(events.TypeSMSAttachment)},
+						OptInEvents:   optInEvents,
 						Plugins:       pluginState,
 						Features:      []string{"errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas"},
 					}, "", "  ")
@@ -189,26 +218,7 @@ func main() {
 				},
 			},
 			devicesCmd,
-			{
-
-				Name:      "connect",
-				Usage:     "Manually connect to a device by IP address (bypasses UDP discovery)",
-				ArgsUsage: "<ip-address>",
-				Action: func(ctx context.Context, cmd *cli.Command) error {
-					if cmd.NArg() < 1 {
-						return fmt.Errorf("missing IP address")
-					}
-					cl, err := getClient(cmd)
-					if err != nil {
-						return err
-					}
-					if err := cl.Connect(cmd.Args().First()); err != nil {
-						return err
-					}
-					fmt.Println("Connection request sent to daemon.")
-					return nil
-				},
-			},
+			connectCmd,
 			pairCmd,
 			unpairCmd,
 			pingCmd,

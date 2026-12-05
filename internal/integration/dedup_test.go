@@ -79,8 +79,11 @@ func TestDuplicateSessionFailoverIntegration(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("XDG_STATE_HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_CACHE_HOME", dir)
 
 	cfg := config.Defaults()
+	cfg.TCPPort = daemonstart.FreeTCPPort(t)
 	cfg.SocketPath = dir + "/kcd.sock"
 	cfg.CertFile = dir + "/cert.pem"
 	cfg.KeyFile = dir + "/key.pem"
@@ -118,7 +121,7 @@ func TestDuplicateSessionFailoverIntegration(t *testing.T) {
 	peer := testutil.NewMockPeer(t, cert.TLSConfig(peerCertPair))
 
 	// First session: full handshake + pair accept.
-	connA := peer.Dial("127.0.0.1:1716")
+	connA := peer.Dial(daemonstart.TCPAddr(cfg))
 	defer connA.Close()
 	if _, err := peer.ReadPacket(connA); err != nil {
 		t.Fatalf("read daemon identity: %v", err)
@@ -143,7 +146,7 @@ func TestDuplicateSessionFailoverIntegration(t *testing.T) {
 	}
 
 	// Immediate duplicate handshake: refused inside the cooldown, no events.
-	if _, err := peer.TryDial("127.0.0.1:1716"); err == nil {
+	if _, err := peer.TryDial(daemonstart.TCPAddr(cfg)); err == nil {
 		t.Fatal("expected duplicate handshake refused inside cooldown")
 	}
 	expectNoFor(t, evCh, testutil.DefaultMockPeerID, 500*time.Millisecond, "duplicate connect/disconnect")
@@ -151,7 +154,7 @@ func TestDuplicateSessionFailoverIntegration(t *testing.T) {
 	// Past the cooldown (1s, matching upstream Android) the same handshake
 	// replaces the live session.
 	time.Sleep(2 * time.Second)
-	connC := peer.Dial("127.0.0.1:1716")
+	connC := peer.Dial(daemonstart.TCPAddr(cfg))
 	defer connC.Close()
 	if _, err := peer.ReadPacket(connC); err != nil {
 		t.Fatalf("read daemon identity (C): %v", err)

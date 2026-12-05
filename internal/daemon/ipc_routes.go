@@ -83,7 +83,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 			}
 		}
 		pluginState := make(map[string]bool)
-		for _, name := range []string{"Pair", "Battery", "Clipboard", "Notification", "Share", "RunCommand", "MPRIS", "Ping", "Telephony", "Connectivity", "Mousepad", "SFTP", "FindMyPhone", "LockDevice", "SystemVolume", "SMS", "Contacts", "Presenter", "FindThisDevice", "RemoteSystemVolume"} {
+		for _, name := range []string{"Pair", "Battery", "Clipboard", "Notification", "Share", "RunCommand", "MPRIS", "Ping", "Telephony", "Connectivity", "Mousepad", "SFTP", "FindMyPhone", "LockDevice", "SystemVolume", "SMS", "Contacts", "Presenter", "FindThisDevice", "RemoteSystemVolume", "Digitizer"} {
 			pluginState[name] = cfg.PluginEnabledForDevice("", name)
 		}
 		for _, p := range plugins.All() {
@@ -139,6 +139,33 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 		if err := json.Unmarshal(req.Payload, &p); err != nil {
 			return ipc.Response{OK: false, Error: "invalid payload"}
 		}
+		if (p.IP == "") == (p.Bluetooth == "") {
+			return ipc.Response{OK: false, Error: "exactly one of ip or bluetooth is required"}
+		}
+		if p.Bluetooth != "" {
+			if err := env.DialBluetooth(ctx, p.Bluetooth, "", true); err != nil {
+				logger.Warn("bluetooth: manual connect failed",
+					log.String("address", p.Bluetooth),
+					log.Error(err))
+				return ipc.Response{OK: false, Error: err.Error()}
+			}
+			// The Bluetooth handshake is synchronous, so report which device
+			// answered. This lets `kcd pair --bluetooth` pair without a
+			// second lookup or asking the user to run `kcd devices`.
+			var result ipc.ConnectResult
+			for _, dev := range devices.List() {
+				if dev.UsesBluetooth() && strings.EqualFold(dev.BluetoothAddress(), p.Bluetooth) {
+					result.DeviceID = dev.ID()
+					break
+				}
+			}
+			data, err := json.Marshal(result)
+			if err != nil {
+				return ipc.Response{OK: false, Error: "encode connect result"}
+			}
+			return ipc.Response{OK: true, Data: data}
+		}
+
 		addr := net.ParseIP(p.IP)
 		if addr == nil {
 			return ipc.Response{OK: false, Error: "invalid IP address"}
@@ -193,13 +220,17 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 				connected++
 			}
 			info := ipc.StatusDevice{
-				ID:        d.ID(),
-				Name:      d.Name(),
-				Type:      d.Type,
-				State:     d.State().String(),
-				Connected: isConnected,
+				ID:               d.ID(),
+				Name:             d.Name(),
+				Type:             d.Type,
+				State:            d.State().String(),
+				Connected:        isConnected,
+				Transport:        string(d.TransportKind()),
+				BluetoothAddress: d.BluetoothAddress(),
 			}
-			if ip := d.RemoteIP(); ip != nil && isConnected {
+			if d.UsesBluetooth() {
+				info.Addr = "bt:" + d.BluetoothAddress()
+			} else if ip := d.RemoteIP(); ip != nil && isConnected {
 				info.Addr = ip.String()
 				if port := d.LastPort(); port > 0 {
 					info.Addr += fmt.Sprintf(":%d", port)

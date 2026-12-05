@@ -180,9 +180,9 @@ Show daemon runtime information.
     Listen:   tcp :1716
 
     Devices:  2 known, 1 connected
-    NAME       ID        TYPE    STATE     ADDR                BATTERY  LAST SEEN
-    BETHRÖ     9a5c23ea  phone   PAIRED    192.168.1.134:1716  78%+     3s ago
-    Old Laptop deadbeef  laptop  UNPAIRED  —                   —        never
+    NAME         ID        TYPE    STATE     ADDR                BATTERY  LAST SEEN
+    Pixel 8 Pro  a1b2c3d4  phone   PAIRED    192.0.2.10:1716     78%+     3s ago
+    Old Laptop   deadbeef  laptop  UNPAIRED  —                   —        never
 
     Plugins (20): Pair, Battery, Clipboard, Notification, Share, ...
 
@@ -232,31 +232,39 @@ kcd devices [--json]
 | `--watch`, `-w` | Stream device changes live (clears screen on each change) |
 | `--connected` | Only show paired devices that are currently connected |
 | `--paired` | Only show paired devices, including offline ones (unpaired strangers are hidden; check the `CONNECTED` column for liveness) |
+| `--bluetooth` | Only show devices whose last successful transport was Bluetooth |
 
 **Example output**
 
 ```
-DEVICE ID                            NAME              TYPE       STATE      CONNECTED
----------------------------------------------------------------------------------------------------
-a1b2c3d4_e5f6_7890_abcd_ef1234567890 Pixel 8 Pro       phone      Paired     true
-b9e1f234_0000_1111_2222_333344445555 Galaxy Tab S9     tablet     Unpaired   false
+DEVICE ID                            NAME              TYPE     STATE      CONNECTED  TRANSPORT  ADDRESS
+------------------------------------------------------------------------------------------------------------------------------
+a1b2c3d4_e5f6_7890_abcd_ef1234567890 Pixel 8 Pro       phone    Paired     true       bluetooth  bt:AA:BB:CC:DD:EE:FF
+b9e1f234_0000_1111_2222_333344445555 Galaxy Tab S9     tablet   Unpaired   false      —          —
 ```
+
+`TRANSPORT` is the last successful transport (`tcp` or `bluetooth`).
+Bluetooth addresses are prefixed with `bt:` so they cannot be mistaken for
+IPv6 literals. Offline devices retain the transport and address from their
+last successful connection.
 
 **JSON output** (enriched with cached battery/media/signal; sections omitted
 when the device never reported them):
 
 ```bash
-kcd devices --json | jq '.[0] | {name, battery: .battery.charge}'
+kcd devices --json | jq '.[0] | {name, transport, bluetooth_address, battery: .battery.charge}'
 ```
 
 ```json
 [
   {
-    "ID": "a1b2c3d4_e5f6_7890_abcd_ef1234567890",
-    "Name": "Pixel 8 Pro",
-    "Type": "phone",
-    "State": "Paired",
-    "Connected": true
+    "id": "a1b2c3d4_e5f6_7890_abcd_ef1234567890",
+    "name": "Pixel 8 Pro",
+    "type": "phone",
+    "state": "PAIRED",
+    "connected": true,
+    "transport": "bluetooth",
+    "bluetooth_address": "AA:BB:CC:DD:EE:FF"
   }
 ]
 ```
@@ -290,25 +298,89 @@ mandatory, so the remaining arguments stay unambiguous.
 
 ---
 
+## Bluetooth
+
+> **Experimental:** native Bluetooth is opt-in and can drop or reconnect on
+> some adapter/phone combinations. Keep LAN available as a fallback. For
+> diagnostics, run the daemon with `--log-level debug` and capture `btmon` on
+> the host.
+
+kcd does not own the BlueZ bond. Pair and trust the phone with your desktop's
+Bluetooth settings or `bluetoothctl`, then enable the Bluetooth backend in the
+KDE Connect app:
+
+```text
+bluetoothctl power on
+bluetoothctl agent on
+bluetoothctl default-agent
+bluetoothctl scan on
+bluetoothctl pair AA:BB:CC:DD:EE:FF
+bluetoothctl trust AA:BB:CC:DD:EE:FF
+```
+
+The daemon must run with `[bluetooth] enabled = true`. Connect and pair with
+the normal commands:
+
+```bash
+kcd connect AA:BB:CC:DD:EE:FF           # a MAC address selects Bluetooth
+kcd connect --bluetooth AA:BB:CC:DD:EE:FF
+kcd pair --bluetooth AA:BB:CC:DD:EE:FF  # connect, then pair the peer
+```
+
+`kcd connect` reports the device ID returned by the handshake; `kcd devices`
+shows `transport: "bluetooth"` and the `bt:` address. `kcd pair --bluetooth`
+performs the same connect and then sends the KDE Connect pair request, so you
+do not need to copy the ID.
+
+LAN is preferred by default: once the phone is visible on the LAN, kcd switches
+to it and keeps Bluetooth as the fallback (see `bluetooth.prefer`). After a
+Bluetooth session connects, kcd makes one LAN attempt once the link settles, so
+a reconnect that arrives after Android's Wi-Fi join broadcast can still switch.
+An explicit `kcd connect --bluetooth` skips that probe for the session. Set
+`bluetooth.prefer = "bluetooth"` to keep a working Bluetooth link, or `"last"`
+to reconnect whichever transport dropped.
+
+---
+
 ## connect
 
-Manually connect to a device by IP address. Use this when UDP broadcast and mDNS are blocked (corporate Wi-Fi, Docker, university networks).
+Manually connect to a device by IP address or Bluetooth MAC address. Use the
+IP form when UDP broadcast and mDNS are blocked (corporate Wi-Fi, Docker,
+university networks).
 
 ```
-kcd connect <ip-address>
+kcd connect <ip-or-bluetooth-address>
+kcd connect --bluetooth <address>
 ```
 
-**Example**
+A positional argument that parses as a MAC address selects Bluetooth; an IP
+selects LAN. Use `--bluetooth` when a value could be read either way.
+
+**Examples**
 
 ```bash
 kcd connect 192.168.1.50
+kcd connect AA:BB:CC:DD:EE:FF
+kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 ```
 
 > On the Android side, open KDE Connect → ⋮ → "Add device by IP address" and enter your PC's IP if the phone isn't finding the PC either.
 
+> **Bluetooth:** bond the phone with `bluetoothctl` first, then use the MAC
+> form. The daemon must run with `[bluetooth] enabled = true`. See
+> [Bluetooth](#bluetooth).
+
 > **Auto-reconnect:** paired devices reconnect automatically after a
 > connection drop. The daemon dials the last known IP with exponential
-> backoff up to 5 minutes. To stop reconnection, unpair the device.
+> backoff up to 5 minutes, and falls back to the remembered Bluetooth address
+> when the LAN dial fails. A LAN sighting replaces a Bluetooth session once it
+> is older than `reconnect.flap_threshold` (default 15s); set
+> `bluetooth.prefer = "bluetooth"` to keep the working Bluetooth link instead.
+> If BlueZ reports a stale already-connected profile, kcd resets it and retries
+> once. When Bluetooth is disabled or unavailable, it falls back to the last
+> LAN address and the UDP reconnect broadcast. For unexplained drops, run
+> `kcd --log-level debug daemon` and capture `btmon`; link-close logs include
+> the multiplexer cause. To stop reconnection, unpair the device.
 
 ---
 
@@ -519,6 +591,11 @@ Control media playback on remote devices (phones) and show their now-playing sta
 
 All action subcommands (`play`, `pause`, `toggle`, `next`, `prev`, `stop`, `volume`, `seek`) support **auto-device** and **auto-player** — omit `--device` and `--player` and they automatically target the first connected phone with cached MPRIS state.
 
+The first query after a connect may wait up to 1.5 seconds for a fresh reply.
+During a short disconnect the last state is retained for up to 30 seconds and
+marked `(stale)` in human output / `"stale": true` in JSON; a fresh update
+clears it.
+
 ### mpris list
 
 List active media players on remote devices. Refreshes state by sending `requestPlayerList` to all connected phones.
@@ -705,7 +782,9 @@ Send a local file to a device.
 kcd share <device-id> <file-path>
 ```
 
-The file is transferred over a dedicated TCP side-channel (ports 1739–1764) and saved to the phone's Downloads folder.
+The file is transferred over a dedicated payload channel (a TCP side-channel on
+LAN, a multiplexed RFCOMM channel on Bluetooth) and saved to the phone's
+Downloads folder.
 
 **Example**
 

@@ -37,6 +37,44 @@
 # device is offline, and mDNS advertises always at negligible cost. Paired
 # phones reconnect via their last known address.
 
+# ─── Bluetooth ────────────────────────────────────────────────────────────────
+
+# EXPERIMENTAL: optional RFCOMM transport using BlueZ's Profile1 API. Bluetooth
+# can drop and reconnect under some adapters/phones; keep LAN enabled as the
+# fallback while evaluating it. The phone must be
+# paired with the host at the OS level before kcd can use it; use
+# `bluetoothctl` or the desktop's Bluetooth settings for the bond, then
+# `kcd connect <mac>` or `kcd pair --bluetooth <mac>`. kcd still performs its
+# own certificate pinning on top.
+#
+# Bluetooth links do not use TLS: confidentiality depends on the Bluetooth
+# link. SFTP is not supported over the native Bluetooth transport. If the link
+# drops, run the daemon with --log-level debug and capture btmon on the host.
+# Changing this section requires a daemon restart.
+# Default: false
+# bluetooth.enabled = false
+# Restrict to one adapter (for example "hci0"). Empty uses the first powered
+# adapter.
+# bluetooth.adapter = ""
+# Delay before constructing the multiplexer; matches KDE Connect's ordering.
+# Default: "500ms"
+# bluetooth.settle_delay = "500ms"
+# Timeout for BlueZ service discovery and the outgoing profile connection.
+# Default: "15s"
+# bluetooth.connect_timeout = "15s"
+# Automatic transport preference: "lan" (default) lets a LAN sighting replace
+# Bluetooth after the flap threshold, "bluetooth" keeps a working Bluetooth
+# link, and "last" reconnects whichever transport dropped. Under "lan", kcd
+# also makes one LAN attempt after a Bluetooth session connects, covering a
+# reconnect that arrives after the phone's Wi-Fi join broadcast.
+# Default: "lan"
+# bluetooth.prefer = "lan"
+# Under "lan", how long a dropped LAN session is retried before falling back
+# to Bluetooth. Keep it above the dial and handshake budgets so a slow but
+# healthy LAN reconnect is not pre-empted.
+# Default: "20s"
+# bluetooth.lan_fallback_after = "20s"
+
 # ─── Pairing ──────────────────────────────────────────────────────────────────
 
 # Pairing is interactive. Run `kcd pair` (no arguments) to enter listen mode:
@@ -53,6 +91,10 @@
 # prune_stale_threshold = "15m"
 
 # ─── Paths ────────────────────────────────────────────────────────────────────
+
+# A leading ~ or ~/ in a path is expanded to your home directory. `~user`
+# and $VARS are not expanded; the computed defaults already point at your
+# home directory.
 
 # Directory where files received from paired devices are saved.
 # Default: ~/Downloads/kcd

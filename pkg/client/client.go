@@ -26,6 +26,10 @@ type Client struct {
 	// daemon's own deadline, or failures misreport as connection timeouts.
 	// Zero defaults to 60s.
 	SftpTimeout time.Duration
+	// BluetoothConnectTimeout covers a manual Bluetooth connect. It must
+	// exceed BlueZ connect (default 15s) plus the identity handshake
+	// (default 10s); zero defaults to 30s.
+	BluetoothConnectTimeout time.Duration
 }
 
 // New creates a client for the daemon listening at socketPath.

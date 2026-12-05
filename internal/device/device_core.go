@@ -16,6 +16,27 @@ import (
 var _ Sender = (*Device)(nil)
 var _ Peer = (*Device)(nil)
 
+// CertFingerprint returns the pinned peer certificate fingerprint.
+func (d *Device) CertFingerprint() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.certFP
+}
+
+// SetCertFingerprint records the pinned peer certificate fingerprint.
+func (d *Device) SetCertFingerprint(fp string) {
+	d.mu.Lock()
+	d.certFP = fp
+	d.mu.Unlock()
+}
+
+// SessionGeneration returns the generation of the installed connection.
+func (d *Device) SessionGeneration() uint64 {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.sessionGen
+}
+
 // Device represents an active KDE Connect remote device.
 type Device struct {
 	id   string
@@ -26,14 +47,17 @@ type Device struct {
 	OutgoingCaps []string
 
 	state               PairingState
-	CertFP              string
+	certFP              string
 	peerProtocolVersion int
+	// sessionGen identifies the installed connection. Lifecycle callbacks
+	// capture it so a late OnDisconnect cannot tear down a newer session.
+	sessionGen uint64
 
-	lastSeen time.Time
-	lastIP   net.IP // cached from last successful connection; survives Disconnect
-	// lastPort pairs with lastIP as the dial target, from the authenticated
-	// exchange: unauthenticated packets can never redirect a paired auto-dial.
-	lastPort int
+	lastSeen         time.Time
+	lastIP           net.IP // cached from last successful connection; survives Disconnect
+	lastPort         int
+	transportKind    transport.Kind
+	bluetoothAddress string
 
 	// discoveryIP/discoveryPort is the last announcement source, kept without
 	// any connection so explicit pair requests can dial without auto-dial.
@@ -60,6 +84,11 @@ type Device struct {
 	sendChan  chan *protocol.Packet // buffered 32
 	done      chan struct{}
 	closeOnce sync.Once
+
+	// sendMu serializes enqueueing against session replacement/teardown.
+	// It is always taken before mu so Send cannot observe a closed done and
+	// then enqueue into the superseded channel.
+	sendMu sync.Mutex
 
 	// lastConnect marks the last completed handshake; handshakes inside
 	// reconnectCooldown are refused so duplicate bursts cannot starve a retry.
@@ -98,7 +127,7 @@ type Device struct {
 	// pluginDispatch routes incoming packets to registered plugins
 	pluginDispatch func(ctx context.Context, dev *Device, pkt *protocol.Packet) bool
 	onConnect      func(dev *Device)
-	onDisconnect   func(dev *Device)
+	onDisconnect   func(dev *Device, sessionGen uint64)
 
 	logger log.Logger
 	bus    *events.Bus

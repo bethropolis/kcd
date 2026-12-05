@@ -12,6 +12,7 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
@@ -78,6 +79,44 @@ func TestBuildSnapshotCoversOfflineDevices(t *testing.T) {
 			if _, ok := d["battery"]; ok {
 				t.Errorf("unseen device must serialize without a battery key: %v", d)
 			}
+		}
+	}
+}
+
+func TestSummarizeDevicePreservesBluetoothTransport(t *testing.T) {
+	logger := log.NewTest(t)
+	dev := device.NewDevice("dev-bt", "Bluetooth Phone", "phone", logger)
+	dev.SetCertFingerprint("sha256:test-cert")
+	left, right := net.Pipe()
+	defer right.Close()
+	conn := transport.NewBluetoothConn(left, "AA:BB:CC:DD:EE:FF", nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dev.Connect(ctx, conn, nil, nil, nil)
+	defer dev.Disconnect()
+
+	sum := ipc.SummarizeDevice(dev, nil)
+	if sum.Transport != string(transport.KindBluetooth) {
+		t.Errorf("transport = %q, want %q", sum.Transport, transport.KindBluetooth)
+	}
+	if sum.BluetoothAddress != "AA:BB:CC:DD:EE:FF" {
+		t.Errorf("bluetooth address = %q", sum.BluetoothAddress)
+	}
+	if sum.CertFP != "sha256:test-cert" {
+		t.Errorf("cert_fp = %q, want stored fingerprint", sum.CertFP)
+	}
+
+	raw, err := json.Marshal(sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded map[string]interface{}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"transport", "bluetooth_address"} {
+		if _, ok := decoded[key]; !ok {
+			t.Errorf("summary missing %q: %s", key, raw)
 		}
 	}
 }
@@ -173,4 +212,61 @@ func TestSummarizeDeviceConnectedMeansSeenNow(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	online.Disconnect()
+}
+
+type staleMediaPlugin struct {
+	state any
+}
+
+func (p *staleMediaPlugin) Name() string             { return "Stale Media" }
+func (p *staleMediaPlugin) IncomingTypes() []string  { return nil }
+func (p *staleMediaPlugin) OutgoingTypes() []string  { return nil }
+func (p *staleMediaPlugin) Timeout() time.Duration   { return 0 }
+func (p *staleMediaPlugin) OnConnect(device.Peer)    {}
+func (p *staleMediaPlugin) OnDisconnect(device.Peer) {}
+func (p *staleMediaPlugin) Handle(context.Context, device.Peer, *protocol.Packet) error {
+	return nil
+}
+func (p *staleMediaPlugin) MediaSummary(string) (any, time.Duration, bool) {
+	return p.state, 3 * time.Second, true
+}
+
+// A disconnected device keeps its last track for the MPRIS stale grace. The
+// snapshot is the state source for late-joining clients, so it must carry the
+// same stale marker as the mpris command instead of silently dropping it.
+func TestSummarizeDevicePreservesStaleMedia(t *testing.T) {
+	logger := log.NewTest(t)
+	dev := device.NewDevice("dev-stale", "Stale Phone", "phone", logger)
+	dev.SetState(device.StatePaired)
+	reg := plugin.NewRegistry(logger)
+	reg.Register(&staleMediaPlugin{state: ipc.NowPlaying{
+		Player: "YouTube Music",
+		Title:  "Last Track",
+		Stale:  true,
+	}})
+
+	sum := ipc.SummarizeDevice(dev, reg)
+	if sum.Media == nil {
+		t.Fatal("expected retained media in summary")
+	}
+	if !sum.Media.Stale {
+		t.Error("summary must preserve the stale marker")
+	}
+	if sum.Media.Title != "Last Track" {
+		t.Errorf("title = %q, want retained track", sum.Media.Title)
+	}
+
+	raw, err := json.Marshal(sum)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Media map[string]any `json:"media"`
+	}
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if decoded.Media["stale"] != true {
+		t.Errorf("serialized media missing stale=true: %s", raw)
+	}
 }

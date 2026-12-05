@@ -31,9 +31,10 @@ type Plugin interface {
 	// OnDisconnect is called when the device disconnects.
 	OnDisconnect(dev device.Peer)
 
-	// Handle processes a packet in the device read loop. Its context is cancelled
-	// when Handle returns, so work that outlives the call needs its own context.
-	// Blocking work must run asynchronously and return immediately.
+	// Handle runs on a bounded per-device, per-plugin worker, never on the
+	// connection read loop. Its context is cancelled when Handle returns, so
+	// work that outlives the call needs its own context. Blocking work must
+	// run asynchronously and return immediately.
 	Handle(ctx context.Context, dev device.Peer, pkt *protocol.Packet) error
 }
 

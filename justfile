@@ -2,6 +2,9 @@
 
 binary_daemon := "kcd"
 bin_dir := "bin"
+version := `git describe --tags --always --dirty 2>/dev/null || echo dev`
+commit := `git rev-parse --short HEAD 2>/dev/null || echo none`
+date := `date -u +%Y-%m-%dT%H:%M:%SZ`
 
 default: all
 
@@ -11,12 +14,20 @@ default: all
 # Build the daemon
 @build:
     mkdir -p {{ bin_dir }}
-    CGO_ENABLED=0 go build -ldflags="-s -w" -o {{ bin_dir }}/{{ binary_daemon }} ./cmd/kcd
+    CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version={{version}} -X main.commit={{commit}} -X main.date={{date}}" -o {{ bin_dir }}/{{ binary_daemon }} ./cmd/kcd
     echo "Build complete: {{ bin_dir }}/{{ binary_daemon }}"
 
 # Run tests
 test:
     CGO_ENABLED=0 go test -p 1 ./...
+
+# Run the protocol and Bluetooth mux benchmarks
+bench:
+    TMPDIR=/tmp CGO_ENABLED=0 go test ./internal/protocol ./internal/bluetooth -run '^$' -bench 'Benchmark' -benchmem -count=1
+
+# Compare benchmarks against the documented thresholds
+bench-check:
+    scripts/bench-check.sh
 
 # Clean build artifacts. Only generated output: packaging/ holds tracked
 # sources (systemd units, completions, example config) that goreleaser and

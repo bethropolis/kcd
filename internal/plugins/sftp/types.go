@@ -29,7 +29,11 @@ type SftpPlugin struct {
 	// already fired for, so it is logged once per location per run.
 	warnedDirs map[string]bool
 	mountPIDs  map[string]int // deviceID -> sshfs PID for graceful shutdown
-	runSSHFS   func(ctx context.Context, args []string, password, mountPoint, deviceID string) error
+	// bluetoothNotified suppresses repeated debug chatter for the unsupported
+	// native-Bluetooth transport; Android can send negotiation packets during
+	// every connect even though SFTP cannot work there.
+	bluetoothNotified map[string]bool
+	runSSHFS          func(ctx context.Context, args []string, password, mountPoint, deviceID string) error
 }
 
 // SftpBody matches the body of a kdeconnect.sftp packet sent by the Android app.

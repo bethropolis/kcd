@@ -30,6 +30,7 @@ func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors .
 		queueWake: make(chan struct{}, 1),
 		ctx:       ctx,
 		cancel:    cancel,
+		done:      make(chan struct{}),
 	}
 
 	// Try uinput first if auto or explicit

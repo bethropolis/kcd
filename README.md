@@ -19,7 +19,7 @@ which is how the [projects in Community](#community) are built.
 
 | Plugin / Feature | What it does |
 |---|---|
-| **Battery** | Monitor remote device charge and charging state |
+| **Battery** | Monitor the phone's charge and charging state, and report this machine's battery to the phone |
 | **Clipboard** | Bi-directional sync (Wayland via `wl-copy`, X11 via `xclip`) |
 | **Notifications** | Forward phone notifications to the desktop via `notify-send`<br>> Desktop notification icons require `libnotify ≥ 0.8.0` (Ubuntu 22.04+, Fedora 36+). Older versions receive text-only notifications. |
 | **Share** | Receive files and URLs from the phone; send local files to it |
@@ -27,11 +27,11 @@ which is how the [projects in Community](#community) are built.
 | **MPRIS** | Control desktop media players via D-Bus **and** control phone music (play/pause/next/prev/volume/seek) from the desktop CLI |
 | **Mousepad** | Use the phone as a wireless trackpad and keyboard |
 | **Find My Phone** | Ring the phone to locate it |
-| **Telephony** | Get call and SMS notifications on the desktop |
-| **SMS** | Send SMS messages via the phone |
+| **Telephony** | Report incoming, ongoing, missed and cancelled calls from the phone |
+| **SMS** | Send and receive SMS/MMS, browse conversations and download attachments |
 | **Contacts** | Sync and browse the phone address book |
 | **SFTP** | Browse the phone's filesystem |
-| **Lock / Unlock** | Lock and unlock the desktop session |
+| **Lock / Unlock** | Lock the desktop session; remote unlock is refused unless explicitly enabled |
 | **Ping** | Simple connectivity check |
 | **Connectivity** | Phone signal strength and network type reporting |
 | **System Volume** | Control desktop audio volume from the phone |
@@ -41,12 +41,13 @@ which is how the [projects in Community](#community) are built.
 | **Digitizer** | Virtual drawing tablet and stylus input emulation via uinput |
 | **Event Hooks** | Run direct commands on daemon events without external watchers |
 | **D-Bus Adapter** | Optional compatibility bridge (`kcd dbus`) for KDE Plasma widgets |
+| **Bluetooth** | Experimental RFCOMM transport (opt-in) when LAN is unavailable |
 | **Auto-reconnect** | Paired devices reconnect automatically after dropping |
 
 Discovery is dual-mode: **UDP broadcast** (port 1716) and **mDNS/Zeroconf** (`_kdeconnect._udp`), so `kcd` works on both simple home networks and restricted environments (corporate Wi-Fi, Docker, university networks) where broadcast packets are dropped.
 
 > [!NOTE]
-> Broadcast is off by default. It only runs during `kcd pair` (listen mode) and stops immediately after. The UDP/mDNS **listener** stays always-on, so paired devices reconnect automatically via remembered IPs at 0.0% idle CPU.
+> Broadcast is on demand: it runs during `kcd pair` (listen mode) and while a paired device is offline so it can find the host again, then stops. The UDP/mDNS **listener** and mDNS advertisement stay always-on, so paired devices reconnect automatically via remembered addresses at ~0% idle CPU.
 
 ---
 
@@ -115,7 +116,7 @@ sudo ufw allow 1739:1764/tcp
 ### 1. Start the daemon
 
 If you installed via the script, `.deb`, `.rpm`, or AUR, the systemd user service
-is already set up, you need to enable the socket and the daemon starts on first use:
+is already set up. Enable the socket so the daemon starts on first use:
 
 ```bash
 systemctl --user enable --now kcd.socket
@@ -146,9 +147,9 @@ kcd devices
 ```
 
 ```
-DEVICE ID                            NAME              TYPE       STATE      CONNECTED
----------------------------------------------------------------------------------------------------
-a1b2c3d4_e5f6_7890_abcd_ef1234567890 Pixel 8 Pro       phone      Unpaired   true
+DEVICE ID                            NAME                 TYPE     STATE      CONNECTED  TRANSPORT  ADDRESS
+------------------------------------------------------------------------------------------------------------------------------
+a1b2c3d4_e5f6_7890_abcd_ef1234567890 Pixel 8 Pro          phone    UNPAIRED   false      —          —
 ```
 
 ### 3. Pair
@@ -160,15 +161,15 @@ Two ways to pair:
 kcd pair a1b2c3d4_e5f6_7890_abcd_ef1234567890
 ```
 
-you can accept the pair request on your phone
+Then accept the pair request on your phone and verify the code matches on both screens.
 
 
-**B. Listen mode — accept any incoming request (headless/server):**
+**B. Listen mode — receive an incoming request (headless/server):**
 ```bash
 kcd pair
 ```
 
-Broadcast starts automatically so the phone can find the PC. Accept on the phone, the CLI confirms and exits. Broadcast stops immediately. Press Ctrl+C to cancel.
+Broadcast starts automatically so the phone can find the PC. Start pairing from the phone; kcd prints the verification code and asks `Accept pairing? [y/N]` on the PC. Use `--yes` to auto-accept without prompting (only on a trusted network). Broadcast stops after the attempt. Press Ctrl+C to cancel.
 
 
 ### 4. Use it
@@ -216,9 +217,11 @@ tcp_port    = 1716
 log_level   = "info"           # debug | info | warn | error | quiet
 
 # Directory where received files are saved.
+# A leading ~ or ~/ is expanded to your home directory.
 download_dir = "~/Downloads/kcd"
 
-# Reload [commands] and log_level without restarting: kill -HUP $(pidof kcd)
+# Reload [commands], [notifications] filters and log_level without restarting:
+# systemctl --user reload kcd
 
 [plugins]
 # battery      = true
@@ -264,14 +267,14 @@ See [`packaging/kcd.example.toml`](packaging/kcd.example.toml) for the full anno
 
 ### Nautilus / GNOME Files
 
-Most of the installation methods, add the [kcd nautilus plugin](packaging/nautilus-kcd.py) which allows you to right-click any file in Nautilus to send it directly to a paired device.
+Most of the installation methods add the [kcd nautilus plugin](packaging/nautilus-kcd.py), which allows you to right-click any file in Nautilus to send it directly to a paired device.
 
 ### Waybar (phone battery widget)
 
 Add to `~/.config/waybar/config`:
 ```json
 "custom/phone-battery": {
-    "exec": "kcd watch --events=battery.update | jq -r 'select(.type==\"battery.update\") | \"\\(.payload.charge)%\" + (if .payload.charging then \" \" else \"\" end)'",
+    "exec": "kcd watch --json --events=battery.update | jq -r 'select(.type==\"battery.update\") | \"\\(.payload.charge)%\" + (if .payload.charging then \" \" else \"\" end)'",
     "restart-interval": 0,
     "format": "󰏚 {}",
     "return-type": ""
@@ -342,7 +345,7 @@ For the full catalog of event types, payload schemas, and watch filter options, 
 
 ## Security
 
-- **TLS everywhere** — all traffic is encrypted. Plaintext is only used for the initial identity exchange before the TLS upgrade.
+- **TLS on the LAN** — LAN traffic is encrypted. Plaintext is only used for the initial identity exchange before the TLS upgrade. The experimental Bluetooth transport relies on the BlueZ link encryption instead, with certificate pinning on top.
 - **Certificate fingerprinting** — trust is established by comparing the SHA-256 fingerprint of each peer's self-signed certificate during pairing. No CA required.
 - **Path sanitisation** — filenames received via the Share plugin are strictly sanitised to prevent path traversal attacks.
 - **Memory-safe transfers** — large file transfers stream directly to disk to prevent OOM conditions.
@@ -353,7 +356,7 @@ See [SECURITY.md](SECURITY.md) for the threat model, what a paired device can do
 
 ## Performance
 
-`kcd` is optimised for extremely low resource usage. Broadcast is off by default (only enabled during `kcd pair` listen mode for discovery), so the daemon sits at **0.0% idle CPU** in normal operation. Paired phones reconnect automatically via the last known IP without any broadcast chatter.
+`kcd` is optimised for extremely low resource usage. UDP broadcast runs only while pairing or while a paired device is offline, and stops once every paired device is connected; mDNS advertisement is responder-only. The daemon sits at **~0.0% idle CPU** in normal operation. Paired phones reconnect automatically via the last known address without permanent broadcast chatter.
 
 ---
 
@@ -367,6 +370,36 @@ On networks that block broadcast packets (corporate Wi-Fi, Docker bridges, unive
 kcd connect 192.168.1.100
 ```
 
+Bluetooth is opt-in and experimental. Bond the phone with BlueZ first (use
+`bluetoothctl` or your desktop's Bluetooth settings), then either dial it or
+pair over it:
+
+```bash
+kcd connect AA:BB:CC:DD:EE:FF          # converted to a Bluetooth dial
+kcd pair --bluetooth AA:BB:CC:DD:EE:FF # connect, then pair
+```
+
+LAN remains preferred by default (`bluetooth.prefer = "lan"`), with Bluetooth
+as the fallback. See `packaging/kcd.example.toml` for the full settings.
+
+---
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Device not discovered | Firewall blocks UDP 1716 | `ufw allow 1716/udp`; check with `nc -ulvp 1716` |
+| Discovered but can't connect | Firewall blocks TCP 1716 | `ufw allow 1716/tcp` |
+| File transfer stalls | Firewall blocks side-channel ports | `ufw allow 1739:1764/tcp` |
+| Plugin receives no packets | Plugin not registered or disabled | Check `kcd status` and the capabilities logged at `--log-level=debug` |
+| `kcd devices` returns nothing | Daemon not running, or socket path mismatch | `systemctl --user status kcd`; compare `socket_path` |
+| Binary dynamically linked | cgo leaked in | Build with `CGO_ENABLED=0`; check with `file` |
+| Fingerprint mismatch loop | Phone reinstalled or cert regenerated | Unpair (`kcd unpair <id>`) and pair again |
+| MPRIS silently disabled | No D-Bus session bus | Expected: MPRIS logs a warning and continues |
+| Desktop notifications without icons | libnotify < 0.8 | Upgrade libnotify |
+| Paired device never auto-reconnects | No cached address and no sighting | `kcd connect <ip>` once to prime the last address |
+| Bluetooth device not found | No BlueZ bond, or adapter absent | Bond in `bluetoothctl`/desktop settings; check `kcd doctor` |
+
 ---
 
 ## Further Reading
@@ -378,11 +411,9 @@ kcd connect 192.168.1.100
 | [`docs/IPC_PROTOCOL.md`](docs/IPC_PROTOCOL.md) | Daemon socket protocol: commands, events, packet reference |
 | [`docs/CLIENT_GUIDE.md`](docs/CLIENT_GUIDE.md) | Building clients over the IPC socket (Python and Go examples) |
 | [`docs/PROTOCOL_COMPAT.md`](docs/PROTOCOL_COMPAT.md) | KDE Connect v8 protocol matrix and intentional deviations |
-| [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) | Real-world continuous profiling dossiers and resource benchmarks |
 | [`docs/DBUS.md`](docs/DBUS.md) | D-Bus compatibility adapter guide |
 | [`docs/CONTAINER.md`](docs/CONTAINER.md) | Running kcd in Docker / Podman |
 | [`packaging/kcd.example.toml`](packaging/kcd.example.toml) | Annotated configuration reference |
-| [`CHANGELOG.md`](CHANGELOG.md) | Release notes and version history |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | Development setup, checks, commit and PR conventions |
 | [`SECURITY.md`](SECURITY.md) | Threat model, hardening, private vulnerability reporting |
 

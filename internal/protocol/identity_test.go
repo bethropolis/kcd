@@ -124,6 +124,23 @@ func TestIdentityTargetProtocolVersionAcceptsAndroidString(t *testing.T) {
 	}
 }
 
+func TestIdentityCertificateRoundTrip(t *testing.T) {
+	pkt, err := NewIdentityPacketWithCertificate("device123", "name", "desktop", 0, nil, nil, "-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n")
+	if err != nil {
+		t.Fatalf("NewIdentityPacketWithCertificate: %v", err)
+	}
+	var body IdentityBody
+	if err := json.Unmarshal(pkt.Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Certificate == "" {
+		t.Fatal("certificate missing from identity body")
+	}
+	if body.TCPPort != 0 {
+		t.Fatalf("tcpPort = %d, want 0", body.TCPPort)
+	}
+}
+
 func TestValidDeviceID(t *testing.T) {
 	valid := []string{
 		"740bd4b9b4184ee497d6caf1da8151be",

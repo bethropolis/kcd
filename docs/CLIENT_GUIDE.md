@@ -68,6 +68,21 @@ if resp["ok"]:
         print(f'{dev["name"]} ({dev["id"]}) — {dev["state"]}')
 ```
 
+Manual connections use the `connect` command with either a LAN address or a
+Bluetooth address:
+
+```python
+ipc_request(sock, "connect", {"ip": "192.168.1.42"})
+ipc_request(sock, "connect", {"bluetooth": "AA:BB:CC:DD:EE:FF"})
+```
+
+Bluetooth is opt-in (`[bluetooth] enabled = true`) and requires the phone to be
+paired/bonded with BlueZ. The IP path is asynchronous; watch
+`device.connected` or re-read `devices`. The Bluetooth path is synchronous and
+returns `data.deviceId` after the identity handshake, so it can be paired
+immediately. Device summaries include `transport` (`tcp` or `bluetooth`) and
+`bluetoothAddress` when applicable.
+
 ---
 
 ## 3. Device Lifecycle
@@ -119,8 +134,8 @@ for dev in resp["data"]:
 
 States: `UNPAIRED`, `PAIR_REQUESTED`, `PAIR_REQUESTED_BY_PEER`, `PAIRED`.
 
-> **Auto-device selection:** `connected: true` only means a raw TCP socket
-> is open — unpaired strangers on the LAN also appear connected. Never
+> **Auto-device selection:** `connected: true` only means a raw transport
+> socket is open — unpaired strangers on the LAN also appear connected. Never
 > auto-select the first entry with `connected == true`. Always prefer a
 > device with `connected and state == "PAIRED"`, falling back to any
 > `state == "PAIRED"` device, and to nothing otherwise:
@@ -315,8 +330,8 @@ except KeyboardInterrupt:
 | Filter string | When it fires |
 |---|---|
 | `state.snapshot` | Once per watch connection, right after the ack — full state for all known devices (online and offline); sent regardless of filters |
-| `device.connected` | TCP connection established |
-| `device.disconnected` | TCP connection lost |
+| `device.connected` | Transport connection established |
+| `device.disconnected` | Transport connection lost |
 | `battery.update` | Battery level or charging state changed |
 | `notification` | Push notification from device |
 | `share.progress` | File transfer progress update |

@@ -175,6 +175,69 @@ func TestSendTextAndURL(t *testing.T) {
 	}
 }
 
+func sharePacket(t *testing.T, filename string) *protocol.Packet {
+	t.Helper()
+	pkt, err := protocol.NewPacket("kdeconnect.share.request", map[string]string{"filename": filename})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt.PayloadSize = 1
+	pkt.PayloadTransferInfo = &protocol.TransferInfo{Port: 1}
+	return pkt
+}
+
+func TestOverwriteDoesNotCreatePlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	p := NewSharePlugin(dir, config.ShareConfig{Overwrite: true, MaxFileSize: 1 << 20}, nil, nil, log.Nop())
+	dev := testutil.NewFakeSender("phone")
+
+	if err := p.Handle(context.Background(), dev, sharePacket(t, "photo.jpg")); err == nil {
+		t.Fatal("expected the missing remote IP error")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("overwrite left files behind: %v", entries)
+	}
+}
+
+func TestFailedReceiveRemovesPlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	p := NewSharePlugin(dir, config.ShareConfig{MaxFileSize: 1 << 20}, nil, nil, log.Nop())
+	dev := testutil.NewFakeSender("phone")
+
+	if err := p.Handle(context.Background(), dev, sharePacket(t, "photo.jpg")); err == nil {
+		t.Fatal("expected the missing remote IP error")
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("failed receive left files behind: %v", entries)
+	}
+}
+
+func TestSharedTextIsNotLogged(t *testing.T) {
+	logger, logs := log.Observe()
+	p := NewSharePlugin(t.TempDir(), config.ShareConfig{MaxFileSize: 1 << 20}, nil, nil, logger)
+	dev := testutil.NewFakeSender("phone")
+	pkt, err := protocol.NewPacket("kdeconnect.share.request", map[string]string{"text": "private clipboard text"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range logs() {
+		if strings.Contains(line, "private clipboard text") {
+			t.Fatalf("shared text leaked into logs: %q", line)
+		}
+	}
+}
+
 func TestHandleShareUpdate(t *testing.T) {
 	p := NewSharePlugin(t.TempDir(), config.ShareConfig{}, nil, nil, log.Nop())
 	dev := testutil.NewFakeSender("dev1")

@@ -67,11 +67,34 @@ func TestAndroidTargetProtocolVersionStillAppliesReconnectCooldown(t *testing.T)
 	if err := json.Unmarshal([]byte(`{"deviceId":"phone-id","targetProtocolVersion":"8"}`), &identity); err != nil {
 		t.Fatalf("decode Android pre-TLS identity: %v", err)
 	}
-	if !shouldRefuseInboundCooldown(identity, registry, false) {
+	if !shouldRefuseInboundCooldown(identity, registry, false, "lan", 15*time.Second) {
 		t.Fatal("Android-shaped duplicate identity bypassed reconnect cooldown")
 	}
-	if shouldRefuseInboundCooldown(identity, registry, true) {
+	if shouldRefuseInboundCooldown(identity, registry, true, "lan", 15*time.Second) {
 		t.Fatal("pairing mode should permit the inbound handshake")
+	}
+}
+
+func TestBluetoothTakesPrecedence(t *testing.T) {
+	cases := []struct {
+		name   string
+		prefer string
+		age    time.Duration
+		flap   time.Duration
+		want   bool
+	}{
+		{"lan protects fresh", "lan", 5 * time.Second, 15 * time.Second, true},
+		{"lan yields after flap", "lan", 20 * time.Second, 15 * time.Second, false},
+		{"bluetooth keeps link", "bluetooth", 20 * time.Second, 15 * time.Second, true},
+		{"last keeps link", "last", 20 * time.Second, 15 * time.Second, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := bluetoothTakesPrecedence(tc.prefer, tc.age, tc.flap); got != tc.want {
+				t.Fatalf("bluetoothTakesPrecedence(%q, %v, %v) = %v, want %v",
+					tc.prefer, tc.age, tc.flap, got, tc.want)
+			}
+		})
 	}
 }
 
@@ -390,5 +413,42 @@ func TestInboundTargetDeviceIDMismatchDropped(t *testing.T) {
 	n, err := conn.Read(buf)
 	if err == nil && n > 0 {
 		t.Fatalf("expected connection to be closed, read %d bytes: %q", n, string(buf[:n]))
+	}
+}
+
+func TestSyncReconnectBroadcastFallsBackWhenBluetoothUnavailable(t *testing.T) {
+	logger := log.Nop()
+	ctx := context.Background()
+	identity, err := newTestIdentity()
+	if err != nil {
+		t.Fatalf("identity: %v", err)
+	}
+	bc := discovery.NewBroadcasterController(identity, protocol.DefaultDiscoveryPort, time.Hour, logger, nil)
+	defer func() {
+		bc.StopOwned(discovery.OwnerReconnect)
+		bc.Stop()
+	}()
+
+	reg := device.NewRegistry(nil)
+	dev := device.NewDevice("bt-fallback", "Phone", "phone", logger)
+	dev.SetState(device.StatePaired)
+
+	left, right := net.Pipe()
+	defer right.Close()
+	dev.Connect(ctx, transport.NewBluetoothConn(left, "AA:BB:CC:DD:EE:FF", nil), nil, nil, nil)
+	dev.Disconnect()
+	if !dev.UsesBluetooth() || dev.IsConnected() {
+		t.Fatalf("test device not in offline Bluetooth state: uses=%v connected=%v", dev.UsesBluetooth(), dev.IsConnected())
+	}
+	reg.Add(dev)
+
+	syncReconnectBroadcastUntil(ctx, reg, bc, 0, true)
+	if bc.IsRunning() {
+		t.Error("Bluetooth device must not start the LAN broadcaster while Bluetooth is available")
+	}
+
+	syncReconnectBroadcastUntil(ctx, reg, bc, 0, false)
+	if !bc.IsRunning() {
+		t.Error("Bluetooth device must fall back to the LAN broadcaster when Bluetooth is unavailable")
 	}
 }

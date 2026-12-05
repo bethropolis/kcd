@@ -9,3 +9,4 @@ hk = "2.4.0"
 golangci-lint = "2.11"
 # go.mod declares go 1.26.0 and CI uses go-version-file, so track that.
 go = "1.26.10"
+

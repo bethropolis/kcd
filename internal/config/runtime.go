@@ -33,6 +33,22 @@ type DiscoveryConfig struct {
 	BroadcastIdleInterval string `toml:"broadcast_idle_interval"`
 }
 
+// BluetoothConfig controls the optional RFCOMM transport. It is off by
+// default because Bluetooth requires OS-level pairing and BlueZ on the host.
+type BluetoothConfig struct {
+	Enabled        bool   `toml:"enabled"`
+	Adapter        string `toml:"adapter"`
+	SettleDelay    string `toml:"settle_delay"`
+	ConnectTimeout string `toml:"connect_timeout"`
+	// Prefer selects the automatic transport: "lan" lets a LAN sighting
+	// replace Bluetooth, "bluetooth" keeps a working Bluetooth link, and
+	// "last" reconnects whichever transport dropped.
+	Prefer string `toml:"prefer"`
+	// LANFallbackAfter is how long a dropped LAN session is retried before
+	// falling back to Bluetooth under the "lan" preference.
+	LANFallbackAfter string `toml:"lan_fallback_after"`
+}
+
 // MPRISConfig controls local media polling. The D-Bus watcher itself is
 // event-driven; the position poller only runs while music plays.
 type MPRISConfig struct {
@@ -74,6 +90,9 @@ func (c *Config) validateDurations() error {
 		{"pairing.intent_ttl", c.Pairing.IntentTTL},
 		{"pairing.listen_timeout", c.Pairing.ListenTimeout},
 		{"mpris.position_interval", c.MPRIS.PositionInterval},
+		{"bluetooth.settle_delay", c.Bluetooth.SettleDelay},
+		{"bluetooth.connect_timeout", c.Bluetooth.ConnectTimeout},
+		{"bluetooth.lan_fallback_after", c.Bluetooth.LANFallbackAfter},
 	} {
 		d, err := time.ParseDuration(setting.value)
 		if err != nil {
@@ -94,6 +113,11 @@ func (c *Config) validateDurations() error {
 	}
 	if Duration(c.Discovery.BroadcastIdleInterval) < Duration(c.Discovery.BroadcastInterval) {
 		return fmt.Errorf("config: discovery.broadcast_idle_interval must be >= discovery.broadcast_interval")
+	}
+	switch c.Bluetooth.Prefer {
+	case "", "lan", "bluetooth", "last":
+	default:
+		return fmt.Errorf("config: bluetooth.prefer must be one of lan, bluetooth, last")
 	}
 	return nil
 }

@@ -59,9 +59,17 @@ const (
 	CmdPromptRespond        = "prompt_respond"
 )
 
-// ConnectPayload carries the target IP for the CmdConnect command.
+// ConnectPayload carries the target address for the CmdConnect command.
+// Exactly one of IP or Bluetooth must be set.
 type ConnectPayload struct {
-	IP string `json:"ip"`
+	IP        string `json:"ip,omitempty"`
+	Bluetooth string `json:"bluetooth,omitempty"`
+}
+
+// ConnectResult identifies the device that completed a synchronous connect.
+// It is empty for the asynchronous IP path.
+type ConnectResult struct {
+	DeviceID string `json:"deviceId,omitempty"`
 }
 
 // Request is sent from the client to the local daemon.
@@ -244,14 +252,16 @@ type StatusBattery struct {
 
 // StatusDevice describes one known device in CmdStatus output.
 type StatusDevice struct {
-	ID        string         `json:"id"`
-	Name      string         `json:"name"`
-	Type      string         `json:"type"`
-	State     string         `json:"state"`
-	Connected bool           `json:"connected"`
-	Addr      string         `json:"addr,omitempty"`
-	Battery   *StatusBattery `json:"battery,omitempty"`
-	LastSeen  string         `json:"lastSeen,omitempty"`
+	ID               string         `json:"id"`
+	Name             string         `json:"name"`
+	Type             string         `json:"type"`
+	State            string         `json:"state"`
+	Connected        bool           `json:"connected"`
+	Transport        string         `json:"transport,omitempty"`
+	BluetoothAddress string         `json:"bluetoothAddress,omitempty"`
+	Addr             string         `json:"addr,omitempty"`
+	Battery          *StatusBattery `json:"battery,omitempty"`
+	LastSeen         string         `json:"lastSeen,omitempty"`
 }
 
 // StatusResponse is returned by CmdStatus.
@@ -373,6 +383,8 @@ type MprisRemotePlayer struct {
 	CanPlay        bool   `json:"canPlay"`
 	CanPause       bool   `json:"canPause"`
 	CanControl     bool   `json:"canControl"`
+	// Stale marks a retained last-known state during a short reconnect.
+	Stale bool `json:"stale,omitempty"`
 }
 
 type MprisRemoteResponse struct {

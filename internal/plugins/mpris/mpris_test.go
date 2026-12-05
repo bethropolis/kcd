@@ -594,3 +594,32 @@ func TestBroadcastAnchorStampRace(t *testing.T) {
 		t.Error("expected broadcast to stamp PosAnchorMs")
 	}
 }
+
+func TestCloseStopsWatchersAndStaleTimers(t *testing.T) {
+	timer := time.AfterFunc(time.Hour, func() {})
+	p := &MPRISPlugin{
+		staleTimers:     map[string]*time.Timer{"dev": timer},
+		staleGen:        map[string]uint64{"dev": 1},
+		discoveryCancel: make(map[string]context.CancelFunc),
+	}
+	watchDone := make(chan struct{})
+	p.watchCancel = func() { close(watchDone) }
+
+	if err := p.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if len(p.staleTimers) != 0 {
+		t.Fatalf("stale timers after Close = %d, want 0", len(p.staleTimers))
+	}
+	if p.staleGen["dev"] != 2 {
+		t.Fatalf("stale generation = %d, want 2", p.staleGen["dev"])
+	}
+	if timer.Stop() {
+		t.Fatal("stale timer still armed after Close")
+	}
+	select {
+	case <-watchDone:
+	default:
+		t.Fatal("watch context was not cancelled")
+	}
+}

@@ -37,6 +37,7 @@ type Config struct {
 	Network             NetworkConfig                `toml:"network"`
 	Reconnect           ReconnectConfig              `toml:"reconnect"`
 	Discovery           DiscoveryConfig              `toml:"discovery"`
+	Bluetooth           BluetoothConfig              `toml:"bluetooth"`
 	Cache               CacheConfig                  `toml:"cache"`
 	Plugins             PluginConfig                 `toml:"plugins"`
 	Commands            map[string]string            `toml:"commands"`
@@ -96,6 +97,7 @@ func Defaults() *Config {
 	c.Network = NetworkConfig{DialTimeout: "5s", HandshakeTimeout: "10s", SidechannelTimeout: "15s", TransferIdleTimeout: "60s", KeepAliveIdle: "30s"}
 	c.Reconnect = ReconnectConfig{InitialBackoff: "2s", MaxBackoff: "5m", FlapThreshold: "15s", SightingDriven: true, FallbackMax: "1h", StaleAfter: "24h"}
 	c.Discovery = DiscoveryConfig{BroadcastInterval: "30s", BroadcastIdleInterval: "60s"}
+	c.Bluetooth = BluetoothConfig{Enabled: false, SettleDelay: "500ms", ConnectTimeout: "15s", Prefer: "lan", LANFallbackAfter: "20s"}
 	c.Plugins.Defaults()
 	c.Commands = make(map[string]string)
 	c.CommandsPerDevice = make(map[string]map[string]string)
@@ -149,6 +151,7 @@ func globalPluginEnabled(p PluginConfig, name string) bool {
 
 // Load reads a TOML config file and merges it with defaults.
 func Load(path string) (*Config, error) {
+	path = expandUserPath(path)
 	cfg := Defaults()
 	cfg.ConfigPath = path
 	for _, candidate := range configFiles(path) {
@@ -169,6 +172,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	cfg.normalizeDurationAliases()
+	cfg.expandPaths()
 
 	if data, err := os.ReadFile(deviceIDPath(path)); err == nil {
 		fileID := strings.TrimSpace(string(data))

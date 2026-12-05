@@ -86,11 +86,17 @@ func (env *transportEnv) Dial(ctx context.Context, targetIP net.IP, targetPort i
 	}
 	preTlsPkt, _ := protocol.NewPacket(protocol.TypeIdentity, preTlsId)
 
+	handshakeDeadline := time.Now().Add(config.Duration(env.cfg.Network.HandshakeTimeout))
+	if err := conn.SetWriteDeadline(handshakeDeadline); err != nil {
+		conn.Close()
+		return
+	}
 	if err := transport.WritePlaintextPacket(conn, preTlsPkt); err != nil {
 		conn.Close()
 		return
 	}
-	_ = conn.SetReadDeadline(time.Now().Add(config.Duration(env.cfg.Network.HandshakeTimeout)))
+	_ = conn.SetWriteDeadline(time.Time{})
+	_ = conn.SetReadDeadline(handshakeDeadline)
 
 	// KDE Connect inverts TLS roles: TCP client acts as TLS server
 	tlsConn := tls.Server(conn, env.tls)
