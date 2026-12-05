@@ -925,3 +925,18 @@ custom-window, card, action, scrollbar, media, or layout behavior changed.
 Issue 011 stays open. Report:
 `docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`.
 Swift was not compiled and no native macOS/phone check ran here.
+
+### User direction and constraint — native notification icon
+
+The user asked to use the notification's own image in the popup. The
+`UNNotificationAttachment` path already does that, but it is a content
+attachment; macOS takes the leading application-identity square from the
+KCDBar bundle and offers no per-notification override. Filling that square with
+the remote image would require a custom popup (out of scope, and no longer a
+native notification). The blank square is fixed only by a KCDBar bundle icon,
+which does not exist in the project; do not fabricate one without approval.
+
+Added attachment decode diagnostics (`native source image pixels WxH` /
+`failed to decode`) so a bad phone image can be separated from an OS rendering
+choice. Issue 011 remains open; the user should run the bundle-identity and
+attachment logs on the installed build.

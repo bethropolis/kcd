@@ -177,3 +177,18 @@ is verified.
 
 Report:
 [`docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`](../../review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md).
+
+### User direction and OS constraint — 2026-12-05
+
+The user asked for the notification's own image to be used in the popup. That is
+already what `UNNotificationAttachment` does, but the attachment is a separate
+content surface. macOS chooses the leading application-identity icon from the
+posting bundle and exposes no per-notification override, so the source image
+cannot occupy that square without replacing the native notification with a
+custom window, which the brief forbids.
+
+The leading blank square is therefore fixed only by supplying a KCDBar bundle
+icon, not by the notification image. The source-image attachment remains the
+supported surface for the remote app artwork. Native logs now also report the
+decoded attachment pixel dimensions to distinguish a bad source image from an
+OS presentation choice.
