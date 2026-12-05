@@ -17,16 +17,32 @@ func (c *Client) Connect(ip string) error {
 
 // ConnectBluetooth requests the daemon to connect to a known BlueZ device.
 func (c *Client) ConnectBluetooth(address string) error {
+	_, err := c.ConnectBluetoothResult(address)
+	return err
+}
+
+// ConnectBluetoothResult connects to a known BlueZ device and returns the
+// peer device ID learned during the synchronous handshake.
+func (c *Client) ConnectBluetoothResult(address string) (string, error) {
 	connectClient := *c
 	if connectClient.BluetoothConnectTimeout <= 0 {
 		connectClient.BluetoothConnectTimeout = 30 * time.Second
 	}
-	_, err := connectClient.callWithTimeout(
+	res, err := connectClient.callWithTimeout(
 		ipc.CmdConnect,
 		ipc.ConnectPayload{Bluetooth: address},
 		connectClient.BluetoothConnectTimeout,
 	)
-	return err
+	if err != nil {
+		return "", err
+	}
+	var result ipc.ConnectResult
+	if len(res.Data) > 0 {
+		if err := json.Unmarshal(res.Data, &result); err != nil {
+			return "", fmt.Errorf("decode connect result: %w", err)
+		}
+	}
+	return result.DeviceID, nil
 }
 
 // Devices queries the daemon for all known devices.

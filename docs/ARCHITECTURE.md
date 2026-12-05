@@ -170,10 +170,11 @@ enabled as the fallback: when Bluetooth is disabled or unavailable, a device
 whose last transport was Bluetooth falls back to its last LAN address and to
 the UDP reconnect broadcast. kcd registers the KDE Connect RFCOMM
 service UUID (`185f3df4-3268-4e3f-9fca-d4d5059915bd`) for both incoming and
-outgoing connections. The phone must be paired at the OS level; `kcd bluetooth
-scan` and `kcd bluetooth pair` drive BlueZ discovery and bonding directly from
-the CLI, while the daemon owns the profile connection. kcd's certificate
-pinning is an additional application-level check.
+outgoing connections. The phone must be paired at the OS level; use
+`bluetoothctl` or the desktop's Bluetooth settings for the bond, then
+`kcd connect <mac>` or `kcd pair --bluetooth <mac>` for the transport and
+KDE Connect pairing. The daemon owns the profile connection, and kcd's
+certificate pinning is an additional application-level check.
 
 The RFCOMM stream is multiplexed using KDE Connect's protocol v1: a 19-byte
 header (type, big-endian length, 16-byte UUID), a version frame, and

@@ -66,6 +66,12 @@ type ConnectPayload struct {
 	Bluetooth string `json:"bluetooth,omitempty"`
 }
 
+// ConnectResult identifies the device that completed a synchronous connect.
+// It is empty for the asynchronous IP path.
+type ConnectResult struct {
+	DeviceID string `json:"deviceId,omitempty"`
+}
+
 // Request is sent from the client to the local daemon.
 type Request struct {
 	Command string          `json:"cmd"`

@@ -149,7 +149,21 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 					log.Error(err))
 				return ipc.Response{OK: false, Error: err.Error()}
 			}
-			return ipc.Response{OK: true}
+			// The Bluetooth handshake is synchronous, so report which device
+			// answered. This lets `kcd pair --bluetooth` pair without a
+			// second lookup or asking the user to run `kcd devices`.
+			var result ipc.ConnectResult
+			for _, dev := range devices.List() {
+				if dev.UsesBluetooth() && strings.EqualFold(dev.BluetoothAddress(), p.Bluetooth) {
+					result.DeviceID = dev.ID()
+					break
+				}
+			}
+			data, err := json.Marshal(result)
+			if err != nil {
+				return ipc.Response{OK: false, Error: "encode connect result"}
+			}
+			return ipc.Response{OK: true, Data: data}
 		}
 
 		addr := net.ParseIP(p.IP)
