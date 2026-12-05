@@ -111,43 +111,55 @@ struct PanelView: View {
         return MediaCardView.expandedHeight(for: media, hasError: quickActions.error != nil)
     }
 
-    var body: some View {
-        VStack(spacing: 0) {
-            CollapsingMediaScrollContainer(expandedHeight: mediaExpandedHeight,
-                                           hasPlayer: selectedMedia != nil,
-                                           isPanelOpen: isPanelOpen,
-                                           reduceTransparency: reduceTransparency) { progress in
-                ZStack {
-                    if let media = selectedMedia {
-                        MediaCardView(media: media.media, deviceID: media.device.id,
-                                      connected: true, pluginEnabled: capabilities?.plugins["MPRIS"] != false,
-                                      isPanelOpen: isPanelOpen, actions: quickActions, layout: .featured,
-                                      collapseProgress: Double(progress), deviceName: media.device.name,
-                                      pageIndex: selectedMediaIndex, pageCount: mediaChoices.count,
-                                      onMediaPage: pageMedia)
-                            .id(media.device.id)
-                            .transition(.asymmetric(
-                                insertion: .move(edge: mediaPageDirection >= 0 ? .trailing : .leading)
-                                    .combined(with: .opacity),
-                                removal: .move(edge: mediaPageDirection >= 0 ? .leading : .trailing)
-                                    .combined(with: .opacity)
-                            ))
-                    }
-                }
+    private var mediaContainer: some View {
+        CollapsingMediaScrollContainer(expandedHeight: mediaExpandedHeight,
+                                       hasPlayer: selectedMedia != nil,
+                                       isPanelOpen: isPanelOpen,
+                                       reduceTransparency: reduceTransparency) { progress in
+            selectedMediaCard(progress: progress)
+        } content: {
+            panelContent
+        }
+    }
+
+    @ViewBuilder
+    private func selectedMediaCard(progress: CGFloat) -> some View {
+        if let media = selectedMedia {
+            MediaCardView(media: media.media, deviceID: media.device.id,
+                          connected: true, pluginEnabled: capabilities?.plugins["MPRIS"] != false,
+                          isPanelOpen: isPanelOpen, actions: quickActions, layout: .featured,
+                          collapseProgress: Double(progress), deviceName: media.device.name,
+                          pageIndex: selectedMediaIndex, pageCount: mediaChoices.count,
+                          onMediaPage: pageMedia)
+                .id(media.device.id)
+                .transition(mediaTransition)
                 .frame(maxWidth: .infinity, alignment: .top)
                 .animation(reduceMotion ? nil : .easeInOut(duration: 0.26), value: selectedMedia?.device.id)
-            } content: {
-                VStack(alignment: .leading, spacing: 0) {
-                    deviceList
-                    divider
-                    quickActionsSection
-                    if !transfers.isEmpty { activitySection }
-                    if !selectedDeviceNotifications.isEmpty { notificationSection }
-                }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 10)
-            }
+        }
+    }
 
+    private var mediaTransition: AnyTransition {
+        .asymmetric(
+            insertion: .move(edge: mediaPageDirection >= 0 ? .trailing : .leading).combined(with: .opacity),
+            removal: .move(edge: mediaPageDirection >= 0 ? .leading : .trailing).combined(with: .opacity)
+        )
+    }
+
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            deviceList
+            divider
+            quickActionsSection
+            if !transfers.isEmpty { activitySection }
+            if !selectedDeviceNotifications.isEmpty { notificationSection }
+        }
+        .padding(.horizontal, 14)
+        .padding(.bottom, 10)
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            mediaContainer
             footer
         }
         .frame(width: 320, height: 520)
@@ -703,18 +715,7 @@ private struct CollapsingMediaScrollContainer<Player: View, Content: View>: View
                             .padding(.top, interpolate(8, 4, progress))
                             .padding(.horizontal, 14)
                             .frame(height: interpolate(headerExpandedHeight, 80, progress), alignment: .top)
-                            .background {
-                                Group {
-                                    if reduceTransparency {
-                                        Color(nsColor: .windowBackgroundColor)
-                                    } else if #available(macOS 26.0, *) {
-                                        Color.clear.glassEffect(.regular, in: Rectangle())
-                                    } else {
-                                        Rectangle().fill(.ultraThinMaterial)
-                                    }
-                                }
-                                .opacity(progress)
-                            }
+                            .background { playerBackground.opacity(progress) }
                             .overlay(alignment: .bottom) {
                                 Divider().padding(.horizontal, 14).opacity(progress)
                             }
@@ -735,6 +736,17 @@ private struct CollapsingMediaScrollContainer<Player: View, Content: View>: View
 
     private func interpolate(_ expanded: CGFloat, _ compact: CGFloat, _ progress: CGFloat) -> CGFloat {
         expanded + (compact - expanded) * progress
+    }
+
+    @ViewBuilder
+    private var playerBackground: some View {
+        if reduceTransparency {
+            Color(nsColor: .windowBackgroundColor)
+        } else if #available(macOS 26.0, *) {
+            Color.clear.glassEffect(.regular, in: Rectangle())
+        } else {
+            Rectangle().fill(.ultraThinMaterial)
+        }
     }
 }
 
