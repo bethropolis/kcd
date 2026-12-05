@@ -39,6 +39,31 @@ shows a blank placeholder. Identify whether the blank square is the native
 KCDBar application identity icon or the source-image attachment area. Do not
 assume these are the same surface.
 
+## Concrete Snapchat event supplied by the user
+
+The user supplied a notification event with `appName: "Snapchat"`,
+`iconUpdate: true`, and `payloadHash:
+eab7b4abdf74e9fa316635954f65657a`. The notification ID contains the Android
+package `com.snapchat.android`. Its resolved path on the user's Mac was
+`/var/folders/wr/11z9rgx12cb1nc486bpmqwmw0000gn/T/kcd-notif-icons-2297955330/eab7b4abdf74e9fa316635954f65657a.png`.
+Codex inspected that file: it is a valid 76×76 RGBA PNG showing a generic green
+person silhouette, not the Snapchat launcher/application logo. The path is in
+the user's Mac temp directory and is not expected to be accessible in OpenCode's
+Linux container; use the recorded observation rather than assuming the file is
+present there.
+
+Trace how this image was selected on the phone and fetched/cached by the daemon.
+Determine whether the existing KDE Connect notification protocol provides the
+source application's launcher icon separately from the notification image.
+The visible in-panel icon and native attachment can be faithfully displaying
+the provided bytes and still not be the app logo the user requested. Do not
+label this case successful source-app icon delivery. The package name is
+available in this sample's notification ID but is Android identity, not a
+macOS bundle identifier; do not pass it to `NSWorkspace` as if it identified a
+Mac application. If the phone protocol does not provide the launcher icon,
+report the exact sender/protocol change needed rather than mapping app names to
+invented logos or claiming the existing generic silhouette is correct.
+
 ## Read first
 
 Read `AGENTS.md`, `handoff.md`, `bridge.md`, issue

@@ -123,3 +123,50 @@ KCDBar: native source image failed to decode
 These distinguish an invalid phone image from a valid attachment that macOS
 does not render on a particular surface. They log dimensions only, never the
 path or notification text.
+
+## Communication Notifications research
+
+macOS does have a supported native path that can put a supplied image in the
+leading notification position: a **communication notification** built from an
+`INSendMessageIntent` and applied with
+`UNNotificationContent.updating(from:)`. Apple's design guidance says the
+system shows the sender's contact image badged with a small version of the app
+icon; independent macOS implementations report the same sender-avatar-in-place-
+of-app-icon behavior.
+
+Requirements:
+
+- import `Intents` and build an `INSendMessageIntent` with an `INPerson` whose
+  image is the notification image (`INImage`);
+- donate an incoming `INInteraction` (`INSendMessageIntent`, direction
+  `.incoming`);
+- update the notification content from the intent before posting;
+- add `NSUserActivityTypes` containing `INSendMessageIntent` to `Info.plist`;
+- sign with the restricted
+  `com.apple.developer.usernotifications.communication` entitlement supplied by
+  a provisioning profile. This is not an ad-hoc entitlement.
+
+The last point is the blocker for the current distribution. `build-app.sh`
+signs KCDBar with `codesign --force --sign -`, and there is no provisioning
+profile or Developer ID configuration. Independent macOS implementations state
+that unsigned, ad-hoc, or profile-less builds fall back to an ordinary
+notification without the sender-avatar treatment. KCDBar would therefore need a
+Developer ID identity, an App ID with **Communication Notifications** enabled,
+and a matching provisioning profile before this path could produce a visible
+change.
+
+Limits even when enabled:
+
+- the leading square becomes the notification image, but the system still badges
+  it with a small KCDBar app icon; the app artifact cannot be removed entirely;
+- communication notifications are intended for messages/calls and change
+  grouping/conversation presentation, so they are not appropriate for every
+  forwarded notification type;
+- the image is still the phone-provided `iconPath`, which may be a notification
+  image or generic silhouette rather than the source app's launcher logo;
+- the existing `UNNotificationAttachment` remains the fallback for missing
+  entitlement, missing image, or intent failure.
+
+No source code was changed for this research. Implementing the intent path
+without a provisioned entitlement would silently leave the current popup
+unchanged.
