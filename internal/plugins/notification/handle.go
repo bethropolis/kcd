@@ -6,6 +6,7 @@ import (
 	"net"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/cert"
 	"github.com/bethropolis/kcd/internal/device"
@@ -142,12 +143,13 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		}
 	}
 
-	// Truncate text to keep notifications readable.
+	// Truncate text to keep notifications readable without splitting a UTF-8
+	// rune, which would render a replacement character.
 	if p.cfg.MaxBodyLength > 0 && len(text) > p.cfg.MaxBodyLength {
-		text = text[:p.cfg.MaxBodyLength] + "…"
+		text = truncateUTF8(text, p.cfg.MaxBodyLength) + "…"
 	} else if p.cfg.MaxBodyLength == 0 && len(text) > 512 {
 		// Maintain the old default limit if no config is set
-		text = text[:512] + "…"
+		text = truncateUTF8(text, 512) + "…"
 	}
 
 	appName := nonAlphaNumeric.ReplaceAllString(body.AppName, "")
@@ -191,4 +193,19 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 	}()
 
 	return nil
+}
+
+// truncateUTF8 limits a string to at most limit bytes without splitting a
+// multibyte rune.
+func truncateUTF8(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
 }

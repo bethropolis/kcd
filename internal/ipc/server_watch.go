@@ -36,7 +36,10 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 			break
 		}
 	}
-	if handlesNotifications {
+	if handlesNotifications && len(filters) > 0 {
+		// An empty filter is a bare subscriber and already includes every
+		// non-opt-in event. Adding notification types to an empty list would
+		// turn it into an allowlist and silently drop device/battery/etc.
 		for _, wanted := range []events.EventType{events.TypeNotification, events.TypeNotificationCanceled} {
 			found := false
 			for _, filter := range filters {
@@ -149,6 +152,9 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 			if _, err := conn.Write(append(gapEvent, '\n')); err != nil {
 				return
 			}
+			// The client resets its cursor on the gap. Do not keep the stale
+			// pre-restart sequence here or live events would be suppressed.
+			sentSeq = 0
 		}
 		for _, ev := range replay {
 			data, _ := json.Marshal(ev)

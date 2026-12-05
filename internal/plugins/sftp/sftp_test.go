@@ -1,9 +1,13 @@
 package sftp
 
 import (
+	"context"
 	"fmt"
 	"runtime"
+	"strings"
 	"testing"
+
+	"github.com/bethropolis/kcd/internal/protocol"
 )
 
 // remoteRoot constructs the sshfs remote root from an SftpBody.
@@ -12,7 +16,7 @@ func remoteRoot(body SftpBody) string {
 	remotePath := ""
 	if len(body.MultiPaths) > 0 {
 		remotePath = body.MultiPaths[0]
-	} else if body.Path != "" && body.Path != "/" {
+	} else {
 		remotePath = body.Path
 	}
 	return fmt.Sprintf("%s@%s:%s", body.User, body.IP, remotePath)
@@ -79,17 +83,64 @@ func TestRemoteRoot_NoPath(t *testing.T) {
 	}
 }
 
-func TestRemoteRoot_PathIsSlash(t *testing.T) {
+func TestRemoteRoot_PathIsSlashWithoutVolumes(t *testing.T) {
 	body := SftpBody{
 		IP:   "192.168.1.42",
 		User: "u0_a123",
 		Path: "/",
 	}
-	// Path "/" is a fallback indicator for multi-volume — no MultiPaths means
-	// we treat it as absent.
-	want := "u0_a123@192.168.1.42:"
+	// Older peers may expose only the root; it is then the sole usable volume.
+	want := "u0_a123@192.168.1.42:/"
 	if got := remoteRoot(body); got != want {
 		t.Errorf("remoteRoot = %q, want %q", got, want)
+	}
+	if got := selectedVolumePath(body, ""); got != "/" {
+		t.Errorf("selectedVolumePath = %q, want /", got)
+	}
+}
+
+func TestHandleServerStoppedFailsPending(t *testing.T) {
+	p := newTestPlugin(t, t.TempDir())
+	ch := make(chan sftpResult, 1)
+	p.pending["dev1"] = ch
+	stopped := false
+	body := SftpBody{ServerRunning: &stopped}
+	pkt, err := protocol.NewPacket("kdeconnect.sftp", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Handle(context.Background(), sftpTestPeer{id: "dev1"}, pkt); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-ch:
+		if result.err == nil || !strings.Contains(result.err.Error(), "not running") {
+			t.Fatalf("result = %+v, want a server-not-running error", result)
+		}
+	default:
+		t.Fatal("pending credential request did not receive a prompt error")
+	}
+}
+
+func TestHandleIncompleteCredentialsFailsPending(t *testing.T) {
+	p := newTestPlugin(t, t.TempDir())
+	ch := make(chan sftpResult, 1)
+	p.pending["dev1"] = ch
+	body := SftpBody{IP: "192.168.1.42", User: "u0_a123"}
+	pkt, err := protocol.NewPacket("kdeconnect.sftp", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Handle(context.Background(), sftpTestPeer{id: "dev1"}, pkt); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case result := <-ch:
+		if result.err == nil || !strings.Contains(result.err.Error(), "incomplete") {
+			t.Fatalf("result = %+v, want an incomplete-credentials error", result)
+		}
+	default:
+		t.Fatal("pending credential request did not receive a prompt error")
 	}
 }
 

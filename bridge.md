@@ -835,3 +835,31 @@ Implemented the scoped follow-up.
   `docs/review/kcdbar-scrollbar-and-native-notification-icons/IMPLEMENTATION.md`.
 - KCDBar/Swift was not compiled here; native scrollbar and Notification Center
   checks remain. No Go code changed in this follow-up.
+
+## OpenCode update — 2026-12-05 (repository bug hunt)
+
+Audited all 22 leads against current source. Confirmed and fixed:
+
+- SFTP root-only peers, prompt errors for stopped/incomplete credential replies,
+  and missing `browse --ro/--no-ro` flags.
+- Watch handles-only filters, restart resume cursors, bounded IPC line reads,
+  keep-alive deadline refresh, typed `WatchSince` errors, and oversized-line
+  rejection.
+- Short relative certificate filenames, broadcaster generation cleanup, pair
+  send-failure timestamp cleanup, device callback copy, and non-timeout write
+  teardown.
+- UTF-8-safe notification/contact truncation, atomic contacts index, audio
+  rounding, and async/coalesced scroll offset publication.
+- macOS scroll/keyboard ABI bindings were corrected (non-variadic scroll API,
+  pointer/Unicode-count signature); native Apple Silicon verification remains.
+- Notification attachment input is copied to app-owned temp storage (overlaps
+  011/22).
+
+Not changed: already-mounted SFTP request optimization (product decision) and
+empty MPRIS art (already guarded). Native NetFS/name resolution and ABI/live
+KCDBar checks remain.
+
+Review:
+`docs/review/kcd-repository-bughunt/IMPLEMENTATION.md`; audit:
+`docs/features/issues/013-repository-bughunt-confirmed-findings.md`.
+All Linux Go checks/tests and Darwin cross-builds pass; `-race` unavailable.

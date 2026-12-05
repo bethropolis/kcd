@@ -82,6 +82,19 @@ func TestLoadOrGenerate(t *testing.T) {
 	}
 }
 
+func TestLoadOrGenerateBareRelativeFilename(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if _, err := LoadOrGenerate("cert.pem", "key.pem", "relative-device"); err != nil {
+		t.Fatalf("LoadOrGenerate with bare relative names: %v", err)
+	}
+	for _, name := range []string{"cert.pem", "key.pem"} {
+		if _, err := os.Stat(name); err != nil {
+			t.Errorf("%s was not created: %v", name, err)
+		}
+	}
+}
+
 func TestLoadOrGenerateRejectsCertificateCNMismatch(t *testing.T) {
 	dir := t.TempDir()
 	certPath := filepath.Join(dir, "cert.pem")

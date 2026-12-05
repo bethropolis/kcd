@@ -49,6 +49,7 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	d.done = make(chan struct{})
 	d.closeOnce = sync.Once{}
 	bus := d.bus
+	connectCallback := d.onConnect
 	d.mu.Unlock()
 
 	if oldConn != nil {
@@ -67,8 +68,8 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 		})
 	}
 
-	if d.onConnect != nil {
-		d.onConnect(d)
+	if connectCallback != nil {
+		connectCallback(d)
 	}
 
 	// Cache the remote IP before the loops start so it is available

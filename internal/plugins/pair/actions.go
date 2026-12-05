@@ -28,6 +28,9 @@ func (p *PairPlugin) AcceptPairing(dev *device.Device) error {
 	if err := dev.Send(pkt); err != nil {
 		p.logger.Error("failed to send pair accept", log.Error(err))
 		p.changeStateFrom(dev, state, device.StateUnpaired)
+		p.mu.Lock()
+		delete(p.pairingTimestamp, dev.ID())
+		p.mu.Unlock()
 		dev.ClearEphemeral()
 		dev.ClearPairDial()
 		return err
@@ -66,6 +69,9 @@ func (p *PairPlugin) RequestPairing(dev *device.Device) (string, error) {
 
 	if err := dev.Send(pkt); err != nil {
 		p.logger.Error("failed to send pair request", log.Error(err))
+		p.mu.Lock()
+		delete(p.pairingTimestamp, dev.ID())
+		p.mu.Unlock()
 		return "", err
 	}
 

@@ -189,13 +189,14 @@ func (p *SftpPlugin) mountWithSSHFS(ctx context.Context, deviceID string, body S
 		return "", fmt.Errorf("create mount point %s: %w", mountPoint, err)
 	}
 
-	// Never mount "/" itself: the real filesystem's permission-denied entries
-	// fail listing; mount a storage volume, guaranteed browsable, instead.
+	// Prefer a reported storage volume. Older peers may expose only the
+	// filesystem root, in which case it is the sole usable source despite its
+	// permission-denied entries.
 	remotePath := volumePath
 	if remotePath == "" {
 		if len(body.MultiPaths) > 0 {
 			remotePath = body.MultiPaths[0]
-		} else if body.Path != "" && body.Path != "/" {
+		} else {
 			remotePath = body.Path
 		}
 	}

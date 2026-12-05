@@ -139,6 +139,9 @@ func (d *Device) writerLoop(ctx context.Context) {
 					d.disconnectConn(conn)
 					continue
 				}
+				// Any other write failure means this session is no longer
+				// usable; continue only after tearing it down.
+				d.disconnectConn(conn)
 			}
 			protocol.ReleasePacket(pkt)
 		}

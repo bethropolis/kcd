@@ -853,6 +853,8 @@ private final class ScrollOffsetProbeView: NSView {
     private weak var observedClipView: NSClipView?
     private var boundsObserver: NSObjectProtocol?
     private var lastPublishedOffset: CGFloat?
+    private var pendingOffset: CGFloat?
+    private var publishScheduled = false
 
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
@@ -886,9 +888,21 @@ private final class ScrollOffsetProbeView: NSView {
 
     private func publishOffset() {
         let offset = max(0, observedClipView?.bounds.origin.y ?? 0)
-        guard lastPublishedOffset.map({ abs($0 - offset) > 0.1 }) ?? true else { return }
-        lastPublishedOffset = offset
-        onChange?(offset)
+        pendingOffset = offset
+        guard !publishScheduled else { return }
+        publishScheduled = true
+        // updateNSView can call attachToScrollView synchronously; publishing
+        // the state change on the next run-loop turn avoids mutating SwiftUI
+        // state during a view update.
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.publishScheduled = false
+            guard self.observedClipView != nil, let offset = self.pendingOffset else { return }
+            self.pendingOffset = nil
+            guard self.lastPublishedOffset.map({ abs($0 - offset) > 0.1 }) ?? true else { return }
+            self.lastPublishedOffset = offset
+            self.onChange?(offset)
+        }
     }
 
     private func detachFromScrollView() {
@@ -898,6 +912,7 @@ private final class ScrollOffsetProbeView: NSView {
         }
         observedClipView = nil
         lastPublishedOffset = nil
+        pendingOffset = nil
     }
 
     deinit {
