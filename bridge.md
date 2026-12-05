@@ -477,3 +477,64 @@ Dismiss also no longer collapses an open reply composer, removing a simultaneous
 layout jump. `KCDNotificationDismissalState` covers duplicate clicks, failure
 recovery, and retention until removal. KCDBar/Swift was not compiled here;
 native visual dismissal remains for the user's checklist.
+
+## Latest user notification icon retest — 2026-12-05
+
+The user installed the latest KCDBar and shared a screenshot of a Snapchat
+notification. Its card still displays the monogram letter **S** in a generic
+gray rounded tile, not the Snapchat app icon. This confirms the real-device icon
+path is not working for this case; do not describe authentic app icons as
+verified.
+
+Track the evidence in
+`docs/features/issues/009-kcdbar-app-notification-icon-falls-back-to-monogram.md`.
+The focused OpenCode implementation brief is
+`docs/feature/kcdbar-authentic-notification-icons.md`.
+
+OpenCode: trace the real icon from Android packet fields and side-channel fetch,
+through daemon cache and `iconPath`/`iconUpdate`, IPC watch, DeviceStore merge,
+installed-app path access, image decode/cache, and final SwiftUI rendering.
+Find the first missing/failed stage before changing code. Record only sanitized
+metadata, not message text or credentials. If Snapchat's source packet omits an
+icon, confirm that with evidence and document the actual protocol limitation;
+do not hardcode a Snapchat/WhatsApp logo from display-name guesses or scrape
+images. Fix the proven delivery/access/rendering failure, add regression
+coverage, update the notification implementation report, run Linux-capable
+checks, and list the real Android/macOS retest. Keep issue 009 open until the
+user sees the actual icon in the installed app.
+
+## Standing implementation constraint — fallbacks
+
+The user reports unpredictable behavior from unnecessary fallback logic and has
+asked that OpenCode avoid adding it. Follow the new **Fallback behavior** section
+in `AGENTS.md` for all work: do not invent retries, inferred defaults,
+substitutions, or recovery paths just to make the UI appear successful. Add a
+fallback only when the user asks for it or an existing protocol/product contract
+requires it; keep it deterministic, visible, narrowly triggered, and tested.
+When required data is missing or an operation fails, preserve that actual state
+and communicate it clearly instead of fabricating a replacement or success.
+Inspect nearby existing fallback behavior before changing it, and do not remove
+out-of-scope behavior.
+
+## OpenCode update — 2026-12-05 (issue 009 icon fallback)
+
+Traced the icon path at the code level. Two update-driven state-loss points were
+found without evidence of a protocol omission:
+
+- The daemon could only find a cached icon by the current hash/app-id filename.
+  An Android update that omitted the payload and hash therefore emitted no
+  `iconUpdate`. It now remembers the last validated path per
+  `deviceID|notificationID`, reuses it for payload-less updates, and forgets the
+  association on cancel.
+- KCDBar replaced a same-ID card with an update event that omitted icon fields,
+  clearing the already-loaded icon. The store now preserves the existing icon
+  fields unless the update supplies new ones.
+- Added sanitized source/fetch/path/decode diagnostics and regression tests.
+- No app-name icon mapping, scraping, or synthetic logo was added.
+- Go checks pass: `gofmt`, `go vet`, `go build`, focused icon tests, full
+  `CGO_ENABLED=0 go test ./...`, Darwin arm64 cross-build/notification test
+  compile, `git diff --check`. `-race` was unavailable (no C compiler).
+
+KCDBar/Swift was not compiled here; Snapchat/macOS verification remains. If the
+monogram persists, collect the Android app version, Snapchat image permission,
+and sanitized daemon/KCDBar debug lines noted in issue 009/review.

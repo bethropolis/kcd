@@ -326,6 +326,23 @@ changes. Add or update tests for the behavior being changed, run the relevant
 checks from the brief and this file, and report only checks that actually ran.
 Update durable user documentation and `docs/MACOS_TESTING.md` when applicable.
 
+### Fallback behavior
+
+- Do not add a fallback, retry, recovery path, inferred default, or silent
+  substitution merely to make a failure appear successful or keep the UI
+  populated. Such behavior can hide the real state and produce unpredictable
+  results.
+- Add fallback behavior only when the user explicitly requests it or an
+  existing protocol/product contract requires it. Keep it narrow, deterministic,
+  and covered by tests; document the triggering condition and observable result.
+- When required data or an operation is unavailable, preserve the actual
+  failure/state and show a clear error or empty state. Do not fabricate data,
+  identity, success, or state. If a safe behavior cannot be determined from the
+  request and existing contract, report the gap before choosing a new fallback.
+- Do not remove existing fallback behavior outside the requested scope without
+  documenting the impact and getting direction where it changes user-visible
+  behavior.
+
 Before handing the implementation back for review, create
 `docs/review/<feature>/IMPLEMENTATION.md`, using the feature name from
 `docs/feature/<feature>.md`. The report must summarize implemented behavior,

@@ -177,3 +177,20 @@ before the `notification.canceled` event removed the card.
   layout jump.
 - `KCDNotificationDismissalState` centralizes duplicate-request prevention,
   failure recovery, and removal retention, with KCDKit tests.
+
+## Authentic icon follow-up (issue 009)
+
+Real-device Snapchat testing showed the monogram despite the icon path. The
+first code-level failure was state loss across notification updates:
+
+- The daemon now remembers the last validated icon path per
+  `deviceID|notificationID` and reuses it when an Android update omits the icon
+  payload/hash. Cancellation clears the association.
+- KCDBar preserves `appIconPath`/`payloadHash` when a same-ID notification update
+  omits them, instead of replacing the card and falling back to a monogram.
+- Sanitized diagnostics were added for missing payload/hash, invalid sizes,
+  failed fetches, unreadable KCDBar paths, and undecodable image data.
+- No display-name mapping, scraping, or synthetic icon was added.
+
+Native Snapchat/macOS verification remains; see
+`docs/review/kcdbar-authentic-notification-icons/IMPLEMENTATION.md`.

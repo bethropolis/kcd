@@ -303,3 +303,23 @@ and leave after the cancellation/removal result; a failed dismiss must leave it
 visible and usable with feedback. Recheck hover, keyboard access, VoiceOver, and
 the other notification actions. See
 [issue 008](features/issues/008-kcdbar-notification-dismiss-button-flickers.md).
+
+## KCDBar authentic notification icons (issue 009)
+
+With the installed app and a paired Android phone:
+
+1. Receive a Snapchat notification that carries an icon. Confirm the actual
+   Snapchat icon appears, not the **S** monogram.
+2. Let Snapchat update the same notification. Confirm the icon remains, and a
+   changed payload/hash refreshes it.
+3. Test a notification with no usable icon; confirm the monogram/system fallback
+   without any invented logo.
+4. Repeat with another icon-capable app; confirm cached reuse on re-posts and no
+   duplicate native banner or card age/order reset.
+5. If the icon is still missing, capture the Android KDE Connect version,
+   Snapchat's per-app image permission, sanitized daemon debug lines
+   (`has_payload_hash`, `payload_size`, fetch error), and the KCDBar icon
+   path/decode log. Never include message text.
+
+See `docs/review/kcdbar-authentic-notification-icons/IMPLEMENTATION.md` and
+[issue 009](features/issues/009-kcdbar-app-notification-icon-falls-back-to-monogram.md).

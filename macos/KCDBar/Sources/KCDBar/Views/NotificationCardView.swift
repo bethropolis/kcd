@@ -315,12 +315,19 @@ private struct NotificationAppIconView: View {
             image = cached
             return
         }
-        guard let iconPath, let url = validatedURL(iconPath) else { return }
+        guard let iconPath else { return }
+        guard let url = validatedURL(iconPath) else {
+            NSLog("KCDBar: notification icon path is unavailable or invalid")
+            return
+        }
         let data = await Task.detached(priority: .utility) {
             try? Data(contentsOf: url)
         }.value
         guard !Task.isCancelled else { return }
-        guard let data, let loaded = NSImage(data: data) else { return }
+        guard let data, let loaded = NSImage(data: data) else {
+            NSLog("KCDBar: notification icon data could not be decoded")
+            return
+        }
         await NotificationIconCache.shared.store(loaded, for: key)
         image = loaded
     }

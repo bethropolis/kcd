@@ -489,14 +489,54 @@ func TestNotificationPlugin_FetchIconReusesCacheOnRepost(t *testing.T) {
 
 	// Re-post without an icon payload must reuse the cached file so the
 	// popup keeps the real app icon instead of a placeholder.
-	got := p.fetchIcon(context.Background(), app, id, nil, 0, 0, false, "")
+	got := p.fetchIcon(context.Background(), "dev1", app, id, nil, 0, 0, false, "")
 	if got != cachedPath {
 		t.Fatalf("expected cached icon reuse %q, got %q", cachedPath, got)
 	}
 
 	// Unknown id, no payload, no cache → empty (theme fallback downstream).
-	if got := p.fetchIcon(context.Background(), app, "unknown-id", nil, 0, 0, false, ""); got != "" {
+	if got := p.fetchIcon(context.Background(), "dev1", app, "unknown-id", nil, 0, 0, false, ""); got != "" {
 		t.Fatalf("expected empty icon for uncached payload-less repost, got %q", got)
+	}
+}
+
+func TestFetchIconReusesRememberedPathWhenUpdateOmitsHash(t *testing.T) {
+	p := newPlugin(t)
+	p.tlsConfig = &tls.Config{}
+	p.iconDir = t.TempDir()
+	path := filepath.Join(p.iconDir, "previous-icon.png")
+	if err := os.WriteFile(path, []byte("png"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.iconPaths[p.notifKey("dev1", "n1")] = path
+
+	got := p.fetchIcon(context.Background(), "dev1", "App", "n1", nil, 0, 0, false, "")
+	if got != path {
+		t.Fatalf("payload-less update icon = %q, want remembered %q", got, path)
+	}
+
+	// The association is per device; another phone must not reuse this icon.
+	if got := p.fetchIcon(context.Background(), "dev2", "App", "n1", nil, 0, 0, false, ""); got != "" {
+		t.Fatalf("other device reused icon path %q", got)
+	}
+}
+
+func TestNotificationCancelForgetsRememberedIcon(t *testing.T) {
+	p := newPlugin(t)
+	dev := device.NewDevice("dev1", "Test", "phone", log.NewTest(t))
+	key := p.notifKey(dev.ID(), "n1")
+	p.iconPaths[key] = "/tmp/n1.png"
+
+	body := NotificationBody{ID: "n1", IsCancel: true}
+	pkt, err := protocol.NewPacket("kdeconnect.notification", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.iconPaths[key]; ok {
+		t.Fatal("cancel must forget the notification's remembered icon path")
 	}
 }
 
@@ -509,10 +549,10 @@ func TestFetchIconUsesValidatedPayloadHash(t *testing.T) {
 	if err := os.WriteFile(path, []byte("cached"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if got := p.fetchIcon(context.Background(), "App", "id", nil, 0, 0, false, "", hash); got != path {
+	if got := p.fetchIcon(context.Background(), "dev1", "App", "id", nil, 0, 0, false, "", hash); got != path {
 		t.Fatalf("hash cache path = %q, want %q", got, path)
 	}
-	if got := p.fetchIcon(context.Background(), "App", "id", nil, 0, 0, false, "", "../bad"); got != "" {
+	if got := p.fetchIcon(context.Background(), "dev1", "App", "id", nil, 0, 0, false, "", "../bad"); got != "" {
 		t.Fatalf("malformed hash accepted: %q", got)
 	}
 }
@@ -546,7 +586,7 @@ func TestFetchIconRefusesTraversal(t *testing.T) {
 	canary := filepath.Join(filepath.Dir(p.iconDir), "kcd-traversal-canary.png")
 	_ = os.Remove(canary)
 	traversal := "../" + filepath.Base(canary)
-	if got := p.fetchIcon(context.Background(), "App", traversal, nil, 0, 0, false, ""); got != "" {
+	if got := p.fetchIcon(context.Background(), "dev1", "App", traversal, nil, 0, 0, false, ""); got != "" {
 		t.Fatalf("expected empty icon for traversal id, got %q", got)
 	}
 	if _, err := os.Stat(canary); !os.IsNotExist(err) {

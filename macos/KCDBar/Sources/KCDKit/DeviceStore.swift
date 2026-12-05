@@ -174,14 +174,20 @@ public enum DeviceStoreReducer {
             guard let id = event.deviceId,
                   let payload = try? event.decodePayload(KCDNotificationPayload.self),
                   !payload.id.isEmpty else { return }
+            // Android may re-post an existing notification without repeating
+            // its icon payload. Keep the icon already resolved for this stable
+            // notification identity instead of dropping back to a monogram.
+            let existing = state.notifications.first {
+                $0.deviceID == id && $0.notificationID == payload.id
+            }
             let notification = KCDRemoteNotification(
                 deviceID: id, notificationID: payload.id, appName: payload.appName, title: payload.title,
                 text: payload.text, ticker: payload.ticker, groupName: payload.groupName,
                 actions: payload.actions, conversation: payload.conversation, silent: payload.silent,
                 requestReplyId: payload.requestReplyId,
                 receivedAt: KCDEventTimestamp.date(from: event.timestamp),
-                payloadHash: payload.payloadHash,
-                appIconPath: payload.iconPath
+                payloadHash: payload.payloadHash ?? existing?.payloadHash,
+                appIconPath: payload.iconPath ?? existing?.appIconPath
             )
             if payload.iconUpdate {
                 // Icon follow-ups update the visual asset only. Ignore them for
