@@ -1,0 +1,162 @@
+name: Main build and rolling release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: main-rolling-release
+  cancel-in-progress: false
+
+jobs:
+  go-tests:
+    name: Go tests and checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Verify modules
+        run: go mod verify
+      - name: Check formatting
+        run: test -z "$(gofmt -l ./cmd ./internal ./pkg)"
+      - name: Vet
+        run: go vet ./...
+      - name: Unit and race tests
+        run: CGO_ENABLED=1 go test -p 1 -race -count=1 ./...
+      - name: Integration tests
+        run: CGO_ENABLED=1 go test -tags integration -race -count=1 ./internal/integration/...
+
+  macos-go-tests:
+    name: Go tests on ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Run Darwin tests
+        run: CGO_ENABLED=0 go test -p 1 -count=1 ./...
+
+  build-kcd:
+    name: Build kcd ${{ matrix.goos }}/${{ matrix.goarch }}
+    needs: go-tests
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+            archive: linux-x86_64
+          - goos: linux
+            goarch: arm64
+            archive: linux-aarch64
+          - goos: linux
+            goarch: arm
+            goarm: "7"
+            archive: linux-armv7
+          - goos: darwin
+            goarch: amd64
+            archive: macos-x86_64
+          - goos: darwin
+            goarch: arm64
+            archive: macos-arm64
+    env:
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+      GOARM: ${{ matrix.goarm }}
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build static daemon/CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/package"
+          version="main-${GITHUB_SHA::12}"
+          go build -trimpath -ldflags="-s -w -X main.version=${version} -X main.commit=${GITHUB_SHA}" -o "$RUNNER_TEMP/package/kcd" ./cmd/kcd
+          tar -C "$RUNNER_TEMP/package" -czf "$RUNNER_TEMP/kcd-${{ matrix.archive }}.tar.gz" kcd
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-kcd-${{ matrix.archive }}
+          path: ${{ runner.temp }}/kcd-${{ matrix.archive }}.tar.gz
+          if-no-files-found: error
+          retention-days: 3
+
+  build-kcdbar:
+    name: Build KCDBar ${{ matrix.arch }}
+    needs: go-tests
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run KCDKit tests
+        run: swift test --package-path macos/KCDBar -c release
+      - name: Build and package KCDBar
+        run: |
+          app="$RUNNER_TEMP/KCDBar.app"
+          macos/KCDBar/scripts/build-app.sh "$app"
+          codesign --verify --deep --strict "$app"
+          test -f "$app/Contents/Resources/AppIcon.icns"
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleIconFile' "$app/Contents/Info.plist"
+          ditto -c -k --sequesterRsrc --keepParent "$app" "$RUNNER_TEMP/KCDBar-macos-${{ matrix.arch }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-kcdbar-macos-${{ matrix.arch }}
+          path: ${{ runner.temp }}/KCDBar-macos-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 3
+
+  publish:
+    name: Publish rolling main release
+    needs: [macos-go-tests, build-kcd, build-kcdbar]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: true
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+      - name: Create checksums
+        run: cd dist && sha256sum * > checksums.txt
+      - name: Update rolling release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          tag=main-latest
+          git tag -f "$tag" "$GITHUB_SHA"
+          git push --force origin "refs/tags/$tag"
+          title="Main build ${GITHUB_SHA::12}"
+          notes="Automated installable build from commit ${GITHUB_SHA}. This rolling prerelease is updated after every push to main."
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "$title" --notes "$notes" --prerelease
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes "$notes" --prerelease --latest=false
+          fi
+          gh release upload "$tag" dist/* --clobber

@@ -111,6 +111,16 @@ the panel’s gear button to configure launch at login, the preferred phone, and
 the daemon socket path. The app requires macOS 14 or newer; its panel uses
 Liquid Glass on macOS 26 and a material fallback on earlier supported versions.
 
+Install the latest build produced from `main` without a source checkout:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/faw7an/kcd/main/scripts/install-kcdbar.sh | bash
+```
+
+Each push to `main` updates the rolling `main-latest` prerelease with KCDBar
+archives for Apple Silicon and Intel Macs. The app is ad-hoc signed; Developer
+ID signing and notarization are not configured by this repository yet.
+
 ### Binary releases
 
 Every [GitHub Release](https://github.com/bethropolis/kcd/releases) ships Linux
