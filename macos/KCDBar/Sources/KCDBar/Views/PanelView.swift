@@ -686,6 +686,13 @@ private struct CollapsingMediaScrollContainer<Player: View, Content: View>: View
                             if hasPlayer {
                                 Color.clear.frame(height: collapseDistance)
                             }
+
+                            // SwiftUI's modifier is not sufficient on every
+                            // macOS scrollbar preference; configure the actual
+                            // enclosing NSScrollView as well.
+                            PanelScrollConfigurator()
+                                .frame(width: 1, height: 1)
+                                .allowsHitTesting(false)
                         }
                     }
                     .scrollIndicators(.hidden)
@@ -728,6 +735,48 @@ private struct CollapsingMediaScrollContainer<Player: View, Content: View>: View
 
     private func interpolate(_ expanded: CGFloat, _ compact: CGFloat, _ progress: CGFloat) -> CGFloat {
         expanded + (compact - expanded) * progress
+    }
+}
+
+/// Removes the scrollers from the SwiftUI ScrollView's backing NSScrollView.
+/// `.scrollIndicators(.hidden)` is a SwiftUI hint; system scrollbar preferences
+/// can still leave a legacy NSScroller visible.
+private struct PanelScrollConfigurator: NSViewRepresentable {
+    func makeNSView(context: Context) -> PanelScrollConfiguratorView {
+        PanelScrollConfiguratorView()
+    }
+
+    func updateNSView(_ view: PanelScrollConfiguratorView, context: Context) {
+        view.configureScrollView()
+    }
+}
+
+private final class PanelScrollConfiguratorView: NSView {
+    override func viewDidMoveToSuperview() {
+        super.viewDidMoveToSuperview()
+        configureScrollView()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        configureScrollView()
+    }
+
+    override func layout() {
+        super.layout()
+        configureScrollView()
+    }
+
+    func configureScrollView() {
+        guard let scrollView = enclosingScrollView else { return }
+        guard scrollView.hasVerticalScroller ||
+              scrollView.hasHorizontalScroller ||
+              !scrollView.autohidesScrollers else {
+            return
+        }
+        scrollView.hasVerticalScroller = false
+        scrollView.hasHorizontalScroller = false
+        scrollView.autohidesScrollers = true
     }
 }
 

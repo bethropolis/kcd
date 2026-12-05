@@ -355,3 +355,17 @@ but neither banner nor expanded entry shows it, record that as the macOS
 presentation limitation. Do not replace KCDBar's global app icon or fabricate a
 source logo. See
 [issue 011](features/issues/011-kcdbar-native-banner-source-icon-not-visible.md).
+
+## KCDBar hidden panel scrollbar (issue 012)
+
+With short content and with enough notifications to overflow:
+
+1. Confirm no vertical or horizontal scrollbar/indicator is visible.
+2. Scroll through the whole panel with mouse wheel and trackpad; content must
+   move normally and the indicator must not flash into view.
+3. Test with macOS System Settings → Appearance → “Show scroll bars” set to
+   both **Automatically** and **Always**.
+4. Confirm media paging, buttons, and VoiceOver scrolling still work and no
+   unrelated layout changed.
+
+See [issue 012](features/issues/012-kcdbar-scrollbar-visible-on-overflow.md).
