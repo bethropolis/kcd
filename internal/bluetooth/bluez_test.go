@@ -72,9 +72,53 @@ func TestRouteLinkDeliversAbandonedAttempt(t *testing.T) {
 		abandoned: map[string]chan *Link{address: wait},
 	}
 	link := &Link{Address: address}
-	deliverTo, _, _, drop := m.routeLink(address, link, wait, nil)
-	if drop || deliverTo != wait {
-		t.Fatalf("routeLink = (%v, %v), want the abandoned drain", deliverTo, drop)
+	deliverTo, replaced, handler, drop := m.routeLink(address, link, wait, nil)
+	if drop || deliverTo != wait || replaced != nil || handler != nil {
+		t.Fatalf("routeLink = (deliverTo=%v, replaced=%v, handler=%v, drop=%v), want the abandoned drain",
+			deliverTo, replaced, handler != nil, drop)
+	}
+	if m.links[address] != nil {
+		t.Fatal("routeLink installed an abandoned link")
+	}
+}
+
+func TestRouteLinkAbandonedDeliveryKeepsLiveLink(t *testing.T) {
+	const address = "AA:BB:CC:DD:EE:FF"
+	active := &Link{Address: address}
+	wait := make(chan *Link, 1)
+	m := &Manager{
+		links:     map[string]*Link{address: active},
+		pending:   make(map[string]chan *Link),
+		abandoned: map[string]chan *Link{address: wait},
+	}
+	link := &Link{Address: address}
+	deliverTo, replaced, handler, drop := m.routeLink(address, link, wait, nil)
+	if drop || deliverTo != wait || replaced != nil || handler != nil {
+		t.Fatalf("routeLink = (deliverTo=%v, replaced=%v, handler=%v, drop=%v), want the abandoned drain without replacement",
+			deliverTo, replaced, handler != nil, drop)
+	}
+	if m.links[address] != active {
+		t.Fatal("abandoned delivery replaced the live link")
+	}
+}
+
+func TestRouteLinkPendingAbandonedKeepsLiveLink(t *testing.T) {
+	const address = "AA:BB:CC:DD:EE:FF"
+	active := &Link{Address: address}
+	wait := make(chan *Link, 1)
+	m := &Manager{
+		links:     map[string]*Link{address: active},
+		pending:   make(map[string]chan *Link),
+		abandoned: map[string]chan *Link{address: wait},
+	}
+	link := &Link{Address: address}
+	deliverTo, replaced, handler, drop := m.routeLink(address, link, wait, nil)
+	if drop || deliverTo != wait || replaced != nil || handler != nil {
+		t.Fatalf("routeLink = (deliverTo=%v, replaced=%v, handler=%v, drop=%v), want the abandoned drain without replacement",
+			deliverTo, replaced, handler != nil, drop)
+	}
+	if m.links[address] != active {
+		t.Fatal("abandoned pending delivery replaced the live link")
 	}
 }
 

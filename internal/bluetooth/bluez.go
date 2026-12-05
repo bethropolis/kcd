@@ -480,13 +480,16 @@ func (m *Manager) routeLink(address string, link *Link, pending, abandoned chan 
 		delete(m.pending, address)
 		deliverTo = pending
 	case pending != nil && m.abandoned[address] == pending:
-		deliverTo = pending
+		// Late delivery for an attempt that already timed out. Hand it to the
+		// drain channel only; installing it would evict the live link.
+		return pending, nil, nil, false
 	case pending != nil:
 		// The attempt that owned this link is gone and no drain is waiting.
 		// Do not hand a stale link to a newer Connect or treat it as inbound.
 		return nil, nil, nil, true
 	case abandoned != nil && m.abandoned[address] == abandoned:
-		deliverTo = abandoned
+		// Same rule for an abandoned attempt captured before the settle delay.
+		return abandoned, nil, nil, false
 	}
 	old = m.links[address]
 	m.links[address] = link
