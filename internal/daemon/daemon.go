@@ -263,6 +263,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		pl.(*sftp.SftpPlugin).UnmountAll(unmountCtx)
 		unmountCancel()
 	}
+	plugins.Close()
 
 	acquires, misses := protocol.PoolStats()
 	hits := acquires - misses
