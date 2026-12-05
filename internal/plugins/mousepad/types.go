@@ -39,6 +39,7 @@ type MousepadPlugin struct {
 
 	ctx    context.Context
 	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 var _ io.Closer = (*MousepadPlugin)(nil)

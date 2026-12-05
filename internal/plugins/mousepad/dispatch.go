@@ -40,6 +40,7 @@ const minMoveInterval = 8 * time.Millisecond
 
 // worker is the single persistent goroutine that processes all mousepad events.
 func (p *MousepadPlugin) worker() {
+	defer close(p.done)
 	var (
 		moveTimer     *time.Timer
 		moveTimerCh   <-chan time.Time
@@ -144,6 +145,9 @@ func (p *MousepadPlugin) worker() {
 func (p *MousepadPlugin) Close() error {
 	if p.cancel != nil {
 		p.cancel()
+	}
+	if p.done != nil {
+		<-p.done
 	}
 	p.xdotoolMu.Lock()
 	if p.xdotoolIn != nil {
