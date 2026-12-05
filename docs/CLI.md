@@ -180,9 +180,9 @@ Show daemon runtime information.
     Listen:   tcp :1716
 
     Devices:  2 known, 1 connected
-    NAME       ID        TYPE    STATE     ADDR                BATTERY  LAST SEEN
-    BETHRÖ     9a5c23ea  phone   PAIRED    192.168.1.134:1716  78%+     3s ago
-    Old Laptop deadbeef  laptop  UNPAIRED  —                   —        never
+    NAME         ID        TYPE    STATE     ADDR                BATTERY  LAST SEEN
+    Pixel 8 Pro  a1b2c3d4  phone   PAIRED    192.0.2.10:1716     78%+     3s ago
+    Old Laptop   deadbeef  laptop  UNPAIRED  —                   —        never
 
     Plugins (20): Pair, Battery, Clipboard, Notification, Share, ...
 

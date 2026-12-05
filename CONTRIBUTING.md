@@ -44,22 +44,23 @@ tells you which ones are missing.
 
 ```bash
 just build                               # CGO_ENABLED=0 static build → bin/kcd
-systemctl --user stop kcd                # stop an installed daemon first: both need UDP/TCP 1716
+systemctl --user stop kcd.socket kcd.service   # stop both: the socket would respawn the installed daemon
 ./bin/kcd --log-level debug daemon       # run in the foreground
 ./bin/kcd devices                        # in another terminal; talks to the same socket
 ```
 
-To keep your real config and pairings separate while developing, point the dev
-daemon at its own files:
+To keep your real config, pairings and socket separate while developing, use a
+named instance. `KCD_INSTANCE` isolates the config, state, cache and runtime
+socket automatically:
 
 ```bash
-export XDG_CONFIG_HOME=$PWD/.dev/config XDG_STATE_HOME=$PWD/.dev/state
+export KCD_INSTANCE=dev
 ./bin/kcd --log-level debug daemon
+./bin/kcd devices
 ```
 
-A fresh config directory means a fresh device ID and certificate, so you'll
-pair the phone with the dev instance separately. Add `.dev/` to your global
-gitignore.
+A fresh instance means a fresh device ID and certificate, so you'll pair the
+phone with the dev instance separately.
 
 ### Testing against a phone
 
@@ -67,6 +68,9 @@ Install KDE Connect on Android (F-Droid or Play Store), join the same network,
 open the firewall (UDP 1716, TCP 1716 and 1739–1764; see the README), then
 `./bin/kcd pair`. For protocol or interop changes, test on a real phone and
 say in the PR which app version you used.
+
+For Bluetooth changes, also record the BlueZ version, adapter chipset, kernel,
+and whether LAN was enabled or disabled during the test.
 
 ### Reference repositories
 
@@ -117,7 +121,16 @@ golangci-lint run
 CGO_ENABLED=1 go test -p 1 -race -count=1 ./...         # the race detector needs cgo; tests only
 CGO_ENABLED=1 go test -tags integration -race -count=1 ./internal/integration/...
 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/kcd ./cmd/kcd && file bin/kcd   # "statically linked"
+go mod tidy && git diff --exit-code go.mod go.sum
+go mod verify
+CGO_ENABLED=0 GOOS=linux GOARCH=arm GOARM=7 go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/kcd
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/kcd
 ```
+
+CI runs the same suite across `linux/{amd64,arm64,arm(v7)}` and
+`darwin/{amd64,arm64}`, and validates `.goreleaser.yaml`. For hot-path changes
+(`internal/protocol`, `internal/bluetooth`), run `scripts/bench-check.sh` and
+compare before/after on the same host.
 
 `just test` and `just integration` are shortcuts. `hk check` runs the pre-commit set.
 
@@ -125,10 +138,11 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/kcd ./cmd/kcd && file b
 
 | You changed… | Update |
 |---|---|
-| An IPC command or payload | `docs/IPC_PROTOCOL.md`, `docs/CLIENT_GUIDE.md`, `pkg/client` |
-| An event type or payload | `docs/IPC_PROTOCOL.md` (event section, with a JSON example) |
+| An IPC command or payload | `docs/IPC_PROTOCOL.md`, `docs/schema/ipc.schema.json`, `docs/CLIENT_GUIDE.md`, `pkg/client` |
+| An event type or payload | `docs/IPC_PROTOCOL.md` (event section, with a JSON example) and `docs/schema/events.schema.json` |
 | A CLI command or flag | `docs/CLI.md` and the completions in `packaging/` |
-| A config key | `packaging/kcd.example.toml` (and the README if user-facing) |
+| A config key | `packaging/kcd.example.toml` and the README if user-facing; refresh `internal/config/testdata/golden/` with `UPDATE_CONFIG_GOLDEN=1` for an intentional schema change |
+| A KDE Connect packet type or capability | `docs/PROTOCOL_COMPAT.md`; `TestProtocolCompatMatrixCoversAllCapabilities` checks the matrix |
 | Startup, invariants, plugin constructors | `AGENTS.md` |
 | How a subsystem works | `docs/ARCHITECTURE.md` |
 

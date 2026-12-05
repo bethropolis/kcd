@@ -495,21 +495,18 @@ kcd watch [--events=...] [--json]  — stream live events
 
 `daemon.Run` wires subsystems in this exact sequence:
 
-1. Build the logger: `log.New(cfg.LogLevel)`.
+1. Default `GOMEMLIMIT` to 64 MiB when unset, build the logger (`log.New(cfg.LogLevel)`), and validate the config (an invalid config is fatal).
 2. Load or generate the TLS certificate (`cert.LoadOrGenerate`), and build `cert.TLSConfig`.
-3. Create the event bus (`events.NewBus`).
-4. Create the device registry (`device.NewRegistry`), load `devices.json` (with migrations), and prune stale unpaired devices.
-5. Create the plugin registry (`plugin.NewRegistry`).
-6. Register plugins (`setupPlugins`): **pair first**, then each one enabled in `cfg.Plugins`.
-7. Build the identity packet from `plugins.Capabilities()`.
-8. Create the broadcaster controller. Start the mDNS advertisement (always on) and the reconnect-broadcast sync on connect/disconnect events.
-9. Create the IPC handler (`ipc.NewHandler`), register IPC routes (`registerIPCRoutes`), and set the pair-dial hook.
-10. Start the IPC server.
-11. Start the transport (`runTransport`): TCP listener, UDP listener, discovery.
-12. Send `READY=1` to `$NOTIFY_SOCKET` if set (systemd `Type=notify`).
-13. Install the SIGHUP reload handler for commands, notification filters, and log levels.
-14. Block on `<-ctx.Done()`.
-15. On shutdown, call `SftpPlugin.UnmountAll` (bounded by `shutdownUnmountBudget`) and close all listeners.
+3. Create the event bus (`events.NewBus`) and the device registry (`device.NewRegistry`).
+4. Load state (`initStateManager`): acquire the state lock for the load, read `devices.json` with migrations, prune stale unpaired devices, then start the save loop.
+5. Create the plugin registry (`plugin.NewRegistry`), register plugins (`setupPlugins`: **pair first**, then each one enabled in `cfg.Plugins`), and start event hooks (`hooks.New(...).Start(ctx)`).
+6. Bind the TCP listener (`bindTCPListener`, which may fall back inside `1716–1764` and update `cfg.TCPPort`), then build the identity packet from `plugins.Capabilities()`.
+7. Start the optional Bluetooth transport (BlueZ Profile1) with a certificate-bearing identity.
+8. Create the broadcaster controller, watch network changes (netlink on Linux), start the mDNS advertisement (always on), and start the reconnect-broadcast sync on connect/disconnect events.
+9. Create the IPC handler (`ipc.NewHandler`), register pairing and plugin routes, set the pair-dial hook, and start the primary IPC server plus the optional `ipc.readonly_socket` server.
+10. Start the transport (`runTransport`: UDP listener, discovery, TCP accept loop), then start Bluetooth reconnects for paired devices left offline by a restart.
+11. Send `READY=1` to `$NOTIFY_SOCKET` if set (systemd `Type=notify`), and install the SIGHUP reload handler for commands, notification filters, and log levels.
+12. Block on `<-ctx.Done()`, wait for the state saver (`sm.wait`), then call `SftpPlugin.UnmountAll` (bounded by `shutdownUnmountBudget`), close plugins, and log pool statistics.
 
 ---
 
@@ -560,7 +557,7 @@ kcd/
 
 **No CGo.** The entire daemon is pure Go. This keeps cross-compilation trivial and the binary fully static-linkable.
 
-**No GUI / D-Bus session bus dependency.** D-Bus is used optionally by the MPRIS plugin and the `kcd dbus` compatibility adapter (both fail gracefully if the session bus is unavailable). The MPRIS plugin uses native Go D-Bus bindings (`godbus`) — not the `playerctl` CLI — for full media player discovery and control. Other plugins use subprocess calls (`wpctl`, `notify-send`, `wl-copy`, `ydotool`, etc.) so the daemon can run in a headless session or inside a container.
+**No GUI / optional D-Bus dependency.** D-Bus is used optionally by the MPRIS plugin and the `kcd dbus` compatibility adapter (both fail gracefully if the session bus is unavailable), and by the Bluetooth transport for the BlueZ system bus. The MPRIS plugin uses native Go D-Bus bindings (`godbus`) — not the `playerctl` CLI — for full media player discovery and control. Other plugins use subprocess calls (`wpctl`, `notify-send`, `wl-copy`, `ydotool`, etc.) so the daemon can run in a headless session or inside a container.
 
 **Pool-based packet allocation.** `protocol.PacketPool` eliminates per-packet heap allocation on the TCP read loop — important when receiving high-frequency events like mousepad movement.
 
@@ -570,6 +567,6 @@ kcd/
 
 **Progress event throttling.** Share plugin progress events are rate-limited to one per 500ms via `progressThrottle`. Without this, a 1 GB transfer over a fast LAN fires ~32,000 events (one per 32 KB io.Copy buffer), flooding kcd watch consumers and consuming measurable CPU on the bus mutex.
 
-**Adaptive broadcast interval.** Once all known devices are connected the broadcast cadence drops to 60 seconds. Broadcast is off by default (only active during `kcd pair` listen mode) so the daemon sits at 0.0% idle CPU in normal operation.
+**Adaptive broadcast interval.** Once all known devices are connected the broadcast cadence drops to 60 seconds. UDP broadcast runs only while pairing or while a paired device is offline; it stops once every paired device is connected, so the daemon sits at 0.0% idle CPU in normal operation. mDNS advertisement is responder-only and always on.
 
 **NDJSON event stream.** The `kcd watch` event stream is newline-delimited JSON, making it directly composable with standard Unix tools (`jq`, `grep`, `while read`) and Waybar's `exec` module without any custom parsing.
