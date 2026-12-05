@@ -82,6 +82,12 @@ func (p *SftpPlugin) waitForUnmount(ctx context.Context, deviceID string) error 
 }
 
 func (p *SftpPlugin) unmountNow(deviceID string) error {
+	// The native WebDAV mount is served by this process. Stop that session
+	// before resolving the path so MountedPath cannot report a live-looking
+	// kernel entry whose server is about to disappear.
+	if runtime.GOOS == "darwin" {
+		p.stopNativeMount(deviceID)
+	}
 	p.mu.RLock()
 	_, hadCached := p.mountPoints[deviceID]
 	p.mu.RUnlock()

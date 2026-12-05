@@ -162,3 +162,18 @@ These require macOS, Notification Center permission, and real phone apps:
    banner or sound.
 7. Enable Reduce Motion, Reduce Transparency, and VoiceOver; confirm focus order,
    icon meaning, actions, overflow, and untouched non-notification UI.
+
+## Dismiss-button flicker follow-up (issue 008)
+
+The X was swapped for a `ProgressView` during the request, and the in-flight
+mark was cleared as soon as the IPC call returned. That made the X reappear
+before the `notification.canceled` event removed the card.
+
+- `NotificationCardView` keeps the same X frame throughout; it dims and
+  disables while dismissing instead of changing identity.
+- The in-flight mark remains until the authoritative list removal; a failed
+  request clears it and leaves the card usable.
+- The reply composer is not collapsed during dismissal, avoiding a simultaneous
+  layout jump.
+- `KCDNotificationDismissalState` centralizes duplicate-request prevention,
+  failure recovery, and removal retention, with KCDKit tests.

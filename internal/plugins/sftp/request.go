@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"path/filepath"
 	"runtime"
 	"time"
 
@@ -179,6 +178,21 @@ func (p *SftpPlugin) MountedPath(deviceID string) string {
 	mountPoint, cached := p.mountPoints[deviceID]
 	p.mu.RUnlock()
 	if cached {
+		if runtime.GOOS == "darwin" && isKcdNativeMountPath(mountPoint, deviceID) {
+			p.mu.RLock()
+			_, live := p.nativeMounts[deviceID]
+			p.mu.RUnlock()
+			if !live {
+				// The process-local WebDAV server is gone, so the kernel
+				// entry is not a usable mount. Clear it if the kernel already
+				// dropped it; otherwise leave it for cleanup and do not let a
+				// reconnect resurrect the bar's Unmount state.
+				if !mountExists(mountPoint) {
+					p.finishUnmount(deviceID, mountPoint)
+				}
+				return ""
+			}
+		}
 		if mountExists(mountPoint) {
 			return mountPoint
 		}
@@ -191,20 +205,19 @@ func (p *SftpPlugin) MountedPath(deviceID string) string {
 	}
 	if runtime.GOOS == "darwin" {
 		p.mu.RLock()
-		name := p.deviceNames[deviceID]
 		_, live := p.nativeMounts[deviceID]
 		p.mu.RUnlock()
 		// Native mounts are backed by this process's WebDAV server. A kernel
 		// entry without a live session is stale, so do not adopt it and do
 		// not report it as mounted; startup cleanup or a fresh mount handles
 		// it instead.
-		if !live && name != "" {
-			candidate := filepath.Join("/Volumes", nativeVolumeHost(name, deviceID))
-			if mountExists(candidate) {
+		if !live {
+			if candidate := p.nativeMountCandidate(deviceID); candidate != "" {
 				p.logger.Debug("sftp: ignoring native mount without a live WebDAV session",
 					log.String("device_id", deviceID),
 					log.String("mount_point", candidate),
 				)
+				return ""
 			}
 		}
 	}

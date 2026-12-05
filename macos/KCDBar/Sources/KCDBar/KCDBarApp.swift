@@ -37,10 +37,11 @@ final class KCDBarModel: ObservableObject {
         let store = DeviceStore()
         deviceStore = store
         daemonControl = DaemonControl()
-        pairing = PairingController(client: client, deviceStore: store)
+        let pairing = PairingController(client: client, deviceStore: store)
+        self.pairing = pairing
         let actions = QuickActionsController(client: client, deviceStore: store)
         quickActions = actions
-        let notifications = NotificationController(client: client, store: store)
+        let notifications = NotificationController(client: client, store: store, pairing: pairing)
         self.notifications = notifications
         preferencesObservation = preferences.objectWillChange.sink { [weak self] _ in
             DispatchQueue.main.async { self?.objectWillChange.send() }
@@ -51,7 +52,11 @@ final class KCDBarModel: ObservableObject {
         // The status item and SwiftUI panel both derive from store state.
         // An explicit commit callback keeps them in sync through reconnect
         // bursts instead of depending on a single Observation re-arm.
-        store.onStateChange = { [weak self] in self?.objectWillChange.send() }
+        store.onStateChange = { [weak self] in
+            guard let self else { return }
+            self.objectWillChange.send()
+            self.notifications.reconcilePairingNotifications()
+        }
         store.start(client: client, includeMediaEvents: preferences.showPlaybackAnimation)
     }
 
@@ -114,6 +119,10 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: 42)
         model = KCDBarModel()
+        model.notifications.onOpenPanel = { [weak self] in
+            guard let self, self.panel != nil else { return }
+            self.showPanel()
+        }
 
         let workspaceCenter = NSWorkspace.shared.notificationCenter
         workspaceObservers.append(workspaceCenter.addObserver(forName: NSWorkspace.screensDidSleepNotification, object: nil, queue: .main) { [weak self] _ in

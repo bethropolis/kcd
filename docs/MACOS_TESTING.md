@@ -84,12 +84,14 @@ remain to be verified on a paired phone:
 1. Mount read-only, browse directories, and read small and large files.
 2. Disconnect while mounted. Confirm the volume and resources are released,
    status reports not mounted, and KCDBar changes from **Unmount** to **Mount**.
-3. Reconnect without mounting; the bar must still show **Mount**. Click Mount
-   and confirm fresh credentials are requested, the volume appears, and the bar
-   changes to **Unmount** only after the mount succeeds. If a stale **Unmount**
-   is shown, clicking it must return promptly with a clear message and must not
-   freeze the panel. Disconnect cleanup now runs off the disconnect event path
-   and the IPC reply is bounded; confirm it on the real app. See
+3. Reconnect without mounting; the bar must still show **Mount**, and no volume
+   or mount may reappear in Finder/`kcd sftp status` by itself. This is the
+   user's no-auto-remount requirement. Click Mount and confirm fresh credentials
+   are requested, the volume appears, and the bar changes to **Unmount** only
+   after the mount succeeds. If a stale **Unmount** is shown, clicking it must
+   return promptly with a clear message and must not freeze the panel.
+   Disconnect cleanup now runs off the disconnect event path and releases the
+   native session before the kernel mount; confirm it on the real app. See
    [issue 006](features/issues/006-sftp-bar-stale-mounted-action-after-reconnect.md).
 4. Manually unmount and remount twice; confirm the volume disappears/reappears
    and action state follows each completed operation.
@@ -268,3 +270,36 @@ outgoing pair request present to confirm it no longer masks a connected paired
 device. Pair-wise status and the in-panel request controls must both remain
 accurate. See
 [issue 007](features/issues/007-kcdbar-connection-icon-stays-in-discovery-state.md).
+
+## KCDBar incoming pairing request notifications
+
+Use the rebuilt app, notification permission, and a phone that is not yet paired.
+
+1. Send an incoming pairing request. Confirm one notification titled **Pairing
+   request** shows the device name and the phone's verification code exactly,
+   with **Accept** and **Deny** actions.
+2. Compare the code with the phone and choose Accept from Notification Center.
+   Confirm real pairing and that the notification disappears.
+3. Send another request and choose Deny. Confirm the phone remains unpaired and
+   no success is shown.
+4. Tap the notification body. Confirm KCDBar opens the existing in-panel pairing
+   controls with the same code.
+5. Accept/deny/let a request expire or replace its code, then tap the old
+   notification. Confirm the old action cannot accept/reject a newer request.
+6. Send requests from two devices. Confirm separate notifications with the
+   correct per-device name, code, and actions.
+7. Deny notification permission and confirm in-panel pairing still works with no
+   repeated permission prompt.
+8. Confirm the connected/discovery menu-bar icon updates after pairing and that
+   unrelated panel areas are unchanged.
+
+See `docs/review/kcdbar-pairing-request-notifications/IMPLEMENTATION.md`.
+
+### Notification dismiss-button retest (issue 008)
+
+Click a card's X repeatedly: the control must not flicker, change into a
+spinner, or reappear before the card exits. The card should dim smoothly once
+and leave after the cancellation/removal result; a failed dismiss must leave it
+visible and usable with feedback. Recheck hover, keyboard access, VoiceOver, and
+the other notification actions. See
+[issue 008](features/issues/008-kcdbar-notification-dismiss-button-flickers.md).

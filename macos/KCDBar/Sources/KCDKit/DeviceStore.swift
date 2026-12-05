@@ -393,6 +393,10 @@ public enum KCDPanelStateResolver {
 @Observable
 public final class DeviceStore {
     public private(set) var state = DeviceStoreState()
+    /// True once the main watch has applied a full-state snapshot. A pairing
+    /// notification action that launched the app waits for this before judging
+    /// whether its request is still current.
+    public private(set) var hasReceivedSnapshot = false
     private var watchTask: Task<Void, Never>?
     private var mainWatchIncludesMedia = false
     private var mediaWatchTask: Task<Void, Never>?
@@ -413,6 +417,9 @@ public final class DeviceStore {
 
     public func apply(_ item: KCDWatchItem) {
         setState(DeviceStoreReducer.reduce(state, item: item))
+        if case .event(let event) = item, event.knownType == .stateSnapshot {
+            hasReceivedSnapshot = true
+        }
         if case .event(let event) = item,
            event.knownType == .shareProgress || event.knownType == .shareComplete {
             onShareEvent?(event)
@@ -477,6 +484,7 @@ public final class DeviceStore {
 
     public func restart(client: IPCClient, includeMediaEvents: Bool = false) {
         stop()
+        hasReceivedSnapshot = false
         setState(DeviceStoreState())
         start(client: client, includeMediaEvents: includeMediaEvents)
     }
