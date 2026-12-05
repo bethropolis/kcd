@@ -317,7 +317,7 @@ private struct NotificationAppIconView: View {
         }
         guard let iconPath else { return }
         NSLog("KCDBar: loading notification icon")
-        guard let url = validatedURL(iconPath) else {
+        guard let url = KCDNotificationAttachmentPolicy.sourceImageURL(iconPath) else {
             NSLog("KCDBar: notification icon path is unavailable or invalid")
             return
         }
@@ -333,17 +333,6 @@ private struct NotificationAppIconView: View {
         image = loaded
     }
 
-    private func validatedURL(_ path: String) -> URL? {
-        guard !path.isEmpty else { return nil }
-        let url = URL(fileURLWithPath: path)
-        guard url.isFileURL else { return nil }
-        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
-              values.isRegularFile == true,
-              let size = values.fileSize, size > 0, size <= 1_048_576 else {
-            return nil
-        }
-        return url
-    }
 }
 
 @MainActor

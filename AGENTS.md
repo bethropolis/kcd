@@ -363,9 +363,10 @@ an audit trail instead of deleting them. Leave only checks that genuinely need
 native macOS or a physical device pending for the user.
 
 Current KCDBar retest reports include issue 006 (SFTP action/request freeze
-after reconnect) and issue 007 (menu-bar connection icon remains in discovery
-state). Investigate them independently and keep both open until the user
-confirms the native behavior. The queued incoming-pairing notification brief is
+after reconnect), issue 007 (menu-bar connection icon remains in discovery
+state), and issue 010 (bar reports offline while a phone appears connected).
+Investigate them independently and keep them open until the user confirms the
+native behavior. The queued incoming-pairing notification brief is
 `docs/feature/kcdbar-pairing-request-notifications.md`; do not start it before
 the handoff says the prerequisite retests have been recorded.
 

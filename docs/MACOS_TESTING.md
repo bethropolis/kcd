@@ -332,3 +332,26 @@ panel must both show connected without restarting KCDBar. Ring the Mac from the
 phone as an independent proof of the daemon connection, then compare with
 `kcd devices`. Confirm notification banners are not duplicated by watch replay.
 See [issue 010](features/issues/010-kcdbar-connected-state-stale-watch-race.md).
+
+## Native banner source image (issue 011)
+
+Rebuild KCDBar and capture:
+
+```bash
+log stream --level debug --predicate 'process == "KCDBar" AND eventMessage CONTAINS "native notification attachment"'
+```
+
+Trigger a notification whose card shows the source icon. Confirm:
+
+1. `native notification attachment created` appears;
+2. `delivered native notification attachments 1` appears;
+3. the expanded Notification Center entry shows the source image;
+4. the transient banner shows the image where macOS supports attachments;
+5. the leading app icon remains KCDBar's icon — macOS owns it and it cannot be
+   replaced per notification.
+
+If creation fails, report the logged reason. If delivery reports one attachment
+but neither banner nor expanded entry shows it, record that as the macOS
+presentation limitation. Do not replace KCDBar's global app icon or fabricate a
+source logo. See
+[issue 011](features/issues/011-kcdbar-native-banner-source-icon-not-visible.md).
