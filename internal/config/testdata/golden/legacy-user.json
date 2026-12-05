@@ -32,7 +32,8 @@
     "Enabled": false,
     "Adapter": "",
     "SettleDelay": "500ms",
-    "ConnectTimeout": "15s"
+    "ConnectTimeout": "15s",
+    "Prefer": "lan"
   },
   "Cache": {
     "SMSAttachmentsDir": "",

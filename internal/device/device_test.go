@@ -141,6 +141,30 @@ func TestDevice_ConnectionAge(t *testing.T) {
 	d.Disconnect()
 }
 
+func TestTCPConnectRetainsBluetoothAddress(t *testing.T) {
+	d := NewDevice("123", "Phone", "phone", log.NewTest(t))
+	btLocal, btPeer := net.Pipe()
+	defer btPeer.Close()
+	btConn := transport.NewBluetoothConn(btLocal, "AA:BB:CC:DD:EE:FF", nil)
+	d.Connect(context.Background(), btConn, nil, nil, nil)
+	if got := d.BluetoothAddress(); got != "AA:BB:CC:DD:EE:FF" {
+		t.Fatalf("bluetooth address after BT connect = %q", got)
+	}
+
+	tcpConn, tcpPeer := pipeConn(t)
+	defer tcpPeer.Close()
+	d.Connect(context.Background(), tcpConn, nil, nil, nil)
+	if got := d.BluetoothAddress(); got != "AA:BB:CC:DD:EE:FF" {
+		t.Fatalf("TCP connect erased bluetooth address: %q", got)
+	}
+	if got := d.TransportKind(); got != transport.KindTCP {
+		t.Fatalf("active transport = %q, want tcp", got)
+	}
+
+	d.Disconnect()
+	waitConnected(t, d, false)
+}
+
 func TestDevice_BatterySeen(t *testing.T) {
 	logger := log.NewTest(t)
 	d := NewDevice("bat-seen", "Phone", "phone", logger)

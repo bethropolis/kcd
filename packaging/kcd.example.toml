@@ -61,6 +61,11 @@
 # Timeout for BlueZ service discovery and the outgoing profile connection.
 # Default: "15s"
 # bluetooth.connect_timeout = "15s"
+# Automatic transport preference: "lan" (default) lets a LAN sighting replace
+# Bluetooth after the flap threshold, "bluetooth" keeps a working Bluetooth
+# link, and "last" reconnects whichever transport dropped.
+# Default: "lan"
+# bluetooth.prefer = "lan"
 
 # ─── Pairing ──────────────────────────────────────────────────────────────────
 
