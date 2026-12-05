@@ -37,7 +37,7 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 	// auto_open policy to protect against remote code execution.
 
 	if body.Text != "" && pkt.PayloadTransferInfo == nil {
-		p.Logger.Info("share: received text", log.String("text", body.Text))
+		p.Logger.Info("share: received text", log.Int("bytes", len(body.Text)))
 		if p.bus != nil {
 			p.bus.Publish(events.TypeShareText, dev.ID(), map[string]string{"text": body.Text})
 		}
@@ -79,18 +79,23 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		return fmt.Errorf("share: critical - failed to create download dir %s: %w", p.DownloadDir, err)
 	}
 
-	destPath, err := EnsureUnique(p.DownloadDir, safeName)
-	if p.cfg.Overwrite {
-		destPath = filepath.Join(p.DownloadDir, safeName)
-		err = nil
-	}
-	if err != nil {
-		return fmt.Errorf("share: collision handling: %w", err)
+	destPath := filepath.Join(p.DownloadDir, safeName)
+	createdPlaceholder := false
+	if !p.cfg.Overwrite {
+		var err error
+		destPath, err = EnsureUnique(p.DownloadDir, safeName)
+		if err != nil {
+			return fmt.Errorf("share: collision handling: %w", err)
+		}
+		createdPlaceholder = true
 	}
 
 	payloadPeer, hasPayloadLink := device.AsPayloadPeer(dev)
 	remoteIP := dev.RemoteIP()
 	if !hasPayloadLink && remoteIP == nil {
+		if createdPlaceholder {
+			_ = os.Remove(destPath)
+		}
 		return fmt.Errorf("share: failed to resolve remote peer IP")
 	}
 
@@ -119,6 +124,9 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 			err = ReceiveSideChannel(context.Background(), remoteIP, payloadPort, payloadSize, destPath, p.TLSConfig, expectedFP, onProgress, p.Logger, p.sidechannel)
 		}
 		if err != nil {
+			if createdPlaceholder {
+				_ = os.Remove(destPath)
+			}
 			p.Logger.Error("share receive failed", log.Error(err))
 			if p.bus != nil {
 				p.bus.Publish(events.TypeShareComplete, dev.ID(), map[string]interface{}{
