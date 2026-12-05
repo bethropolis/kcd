@@ -295,6 +295,9 @@ func TestMuxWriteQueueFailureRestoresCredit(t *testing.T) {
 	m.writeCh <- &frameBuffer{b: []byte("occupied")}
 	ch := newChannel(m, ChannelID{})
 	ch.sendCredit = 1
+	// A full queue now blocks until the write deadline instead of failing
+	// immediately; an expired deadline exercises the rollback path.
+	ch.writeDeadline = time.Now().Add(-time.Second)
 	if _, err := ch.Write([]byte("x")); err == nil {
 		t.Fatal("expected full write queue to fail")
 	}
@@ -322,6 +325,104 @@ func TestMuxGrantReadRollsBackOnControlFailure(t *testing.T) {
 	if ch.readCredit != 0 {
 		t.Fatalf("read credit after failed grant = %d, want 0", ch.readCredit)
 	}
+}
+
+func TestMuxReadCreditBatching(t *testing.T) {
+	a, b := newMuxPair(t)
+	ca, cb := a.DefaultChannel(), b.DefaultChannel()
+	ca.SetReadDeadline(time.Now().Add(5 * time.Second))
+	cb.SetWriteDeadline(time.Now().Add(5 * time.Second))
+
+	const total = 64 * 1024
+	payload := make([]byte, total)
+	for i := range payload {
+		payload[i] = byte(i)
+	}
+
+	writeErr := make(chan error, 1)
+	go func() { _, err := cb.Write(payload); writeErr <- err }()
+
+	buf := make([]byte, 1)
+	for i := 0; i < total; i++ {
+		if _, err := io.ReadFull(ca, buf); err != nil {
+			t.Fatalf("read %d: %v", i, err)
+		}
+		if buf[0] != byte(i) {
+			t.Fatalf("byte %d = %d, want %d", i, buf[0], byte(i))
+		}
+	}
+	if err := <-writeErr; err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	if cap(ca.recv) != channelWindow {
+		t.Fatalf("recv capacity = %d, want %d", cap(ca.recv), channelWindow)
+	}
+}
+
+func TestMuxPartialReadKeepsBuffer(t *testing.T) {
+	a, b := newMuxPair(t)
+	ca, cb := a.DefaultChannel(), b.DefaultChannel()
+	ca.SetReadDeadline(time.Now().Add(2 * time.Second))
+	cb.SetWriteDeadline(time.Now().Add(2 * time.Second))
+
+	payload := make([]byte, 100)
+	for i := range payload {
+		payload[i] = byte(i)
+	}
+	if _, err := cb.Write(payload); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	first := make([]byte, 1)
+	if _, err := io.ReadFull(ca, first); err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	ca.mu.Lock()
+	capAfter := cap(ca.recv)
+	ca.mu.Unlock()
+	if capAfter != channelWindow {
+		t.Fatalf("recv capacity after partial read = %d, want %d", capAfter, channelWindow)
+	}
+	rest := make([]byte, len(payload)-1)
+	if _, err := io.ReadFull(ca, rest); err != nil {
+		t.Fatalf("read rest: %v", err)
+	}
+	for i := range rest {
+		if rest[i] != payload[i+1] {
+			t.Fatalf("byte %d = %d, want %d", i+1, rest[i], payload[i+1])
+		}
+	}
+}
+
+func TestMuxDataQueueWaitsForSpace(t *testing.T) {
+	m := &Mux{writeCh: make(chan *frameBuffer, 1), done: make(chan struct{})}
+	m.writeCh <- &frameBuffer{}
+
+	frame, err := m.buildFrame(frameWrite, ChannelID{}, []byte("x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	if err := m.queueDataFrame(frame, time.Now().Add(20*time.Millisecond)); err == nil {
+		t.Fatal("expected the full queue to time out")
+	}
+	if elapsed := time.Since(start); elapsed < 10*time.Millisecond {
+		t.Fatalf("queueDataFrame returned after %v, want it to wait", elapsed)
+	}
+
+	<-m.writeCh
+	frame, err = m.buildFrame(frameWrite, ChannelID{}, []byte("y"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.queueDataFrame(frame, time.Now().Add(time.Second)); err != nil {
+		t.Fatalf("queueDataFrame after space: %v", err)
+	}
+	if len(m.writeCh) != 1 {
+		t.Fatalf("write queue length = %d, want 1", len(m.writeCh))
+	}
+	<-m.writeCh
 }
 
 func TestParseChannelID(t *testing.T) {
