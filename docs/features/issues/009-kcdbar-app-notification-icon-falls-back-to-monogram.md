@@ -93,3 +93,71 @@ full `CGO_ENABLED=0 go test ./...`, Darwin arm64 cross-build, notification test
 compilation, and `git diff --check` passed. `-race` was unavailable (no C
 compiler). KCDBar/Swift was not compiled here; the native Snapchat icon test is
 still required.
+
+## macOS verification evidence — 2026-12-05
+
+The user-provided daemon watch output confirmed, for Snapchat and WhatsApp
+Business, an initial event with `payloadHash` followed by `iconPath` and
+`iconUpdate: true`. The user explicitly requested rebuilding before further
+triage. Codex verified commits `3bed105` and `9ea49e1` are present and rebuilt
+with `./scripts/install-app.sh`; the production build completed and installed
+`~/Applications/KCDBar.app`. The installed binary exists and KCDBar was running
+from that path after installation.
+
+The reported PNG exists and `file` identifies it as a valid 96x96 RGBA PNG.
+Visual inspection shows a generic white upload/transfer arrow glyph, not the
+Snapchat launcher logo. Thus the received image is decodable but does not meet
+the user's expected app identity. `codesign -d --entitlements :-` emitted no
+entitlements (in particular, no `com.apple.security.app-sandbox` entitlement).
+No `notification icon` diagnostic lines were returned by the last 10 minutes of
+KCDBar unified logs. The screenshot still showed the `S` monogram in the card.
+
+Next investigation must distinguish **notification small/status icon** from the
+**source application's launcher icon**. The device may be sending the former as
+the protocol's notification icon. Inspect the Android/KDE Connect packet source
+and available app identity/icon metadata. Do not assume a valid side-channel
+image is the launcher logo. If the protocol only provides the notification
+icon, document that limitation and propose the smallest safe source change or
+user-visible behavior needed; do not synthesize a logo from app-name guesses.
+
+## Android source and live delivery evidence — 2026-12-05
+
+Live `kcd watch --events notification --json` with KDE Connect Android 1.37.5
+showed both Snapchat notifications carrying:
+
+- `payloadHash`;
+- an immediate `iconUpdate: true` follow-up with a valid daemon `iconPath`.
+
+So the daemon fetch/cache and event delivery work. The cached Snapchat file is a
+valid 96×96 RGBA PNG, but its content is a generic white upload/transfer arrow
+(the notification's small/status icon), not the Snapchat launcher logo.
+
+KDE Connect Android's `NotificationsPlugin.kt` selects, in order:
+
+1. `notification.getLargeIcon()`;
+2. `notification.smallIcon`;
+3. the package's legacy notification icon drawable.
+
+It does **not** read the package launcher icon. A transient Snapchat
+“Updating messages…” notification supplies the small upload/transfer glyph, so
+that glyph is the authentic icon the protocol provides for that notification.
+The protocol also exposes the notification key/package name in `id`, but the
+desktop has no trustworthy Android launcher icon to resolve from it.
+
+The card nevertheless still showed the **S** monogram, so the app-side path or
+event merge must be verified before declaring the source limitation final. Added
+temporary unified-log diagnostics:
+
+- `KCDBar: notification icon update received`;
+- `KCDBar: notification icon update applied` or
+  `icon update for an unknown notification`;
+- `KCDBar: loading notification icon`;
+- existing invalid-path/decode messages.
+
+If those logs appear and the card still shows the monogram, the remaining bug is
+in the card render/state path. If the logs do not appear, KCDBar is not receiving
+or merging the follow-up event.
+
+The product expectation needs adjustment: KCDBar can display the notification
+icon the phone supplies, but it cannot invent a launcher logo when Android only
+sends a status-bar glyph.

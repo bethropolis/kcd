@@ -316,6 +316,7 @@ private struct NotificationAppIconView: View {
             return
         }
         guard let iconPath else { return }
+        NSLog("KCDBar: loading notification icon")
         guard let url = validatedURL(iconPath) else {
             NSLog("KCDBar: notification icon path is unavailable or invalid")
             return

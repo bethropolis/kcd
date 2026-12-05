@@ -193,6 +193,7 @@ public enum DeviceStoreReducer {
                 // Icon follow-ups update the visual asset only. Ignore them for
                 // a notification that was already canceled.
                 guard let index = state.notifications.firstIndex(where: { $0.id == notification.id }) else {
+                    NSLog("KCDBar: icon update for an unknown notification")
                     return
                 }
                 // Keep the original receive time and list position so a late
@@ -208,6 +209,7 @@ public enum DeviceStoreReducer {
                     payloadHash: payload.payloadHash ?? existing.payloadHash,
                     appIconPath: payload.iconPath ?? existing.appIconPath
                 )
+                NSLog("KCDBar: notification icon update applied")
                 return
             }
             state.notifications.removeAll { $0.id == notification.id }
