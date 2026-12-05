@@ -222,6 +222,9 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
         closePanel()
         if let settingsWindow {
             NSApp.activate(ignoringOtherApps: true)
+            if !settingsWindow.isVisible {
+                settingsWindow.center()
+            }
             settingsWindow.makeKeyAndOrderFront(nil)
             return
         }
@@ -229,10 +232,13 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
                               styleMask: [.titled, .closable, .miniaturizable], backing: .buffered, defer: false)
         window.title = "KCDBar Settings"
         window.isReleasedWhenClosed = false
-        window.center()
         window.contentViewController = NSHostingController(
             rootView: KCDSettingsView(model: model, preferences: model.preferences)
         )
+        // Assigning the hosting controller resizes the window to its content;
+        // center after that so the final frame is centered rather than the
+        // throwaway initial one.
+        window.center()
         settingsWindow = window
         NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
