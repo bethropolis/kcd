@@ -223,7 +223,7 @@ public actor IPCClient {
         let watchdog = Task { [weak self] in
             try? await Task.sleep(for: .seconds(timeout))
             guard !Task.isCancelled else { return }
-            self?.failRequest(String(id), error: IPCClientError.timeout)
+            await self?.failRequest(String(id), error: IPCClientError.timeout)
         }
         defer { watchdog.cancel() }
 
@@ -233,7 +233,7 @@ public actor IPCClient {
                 do {
                     try await NWConnectionIO.send(frame, over: connection)
                 } catch {
-                    self.failRequest(String(id), error: error)
+                    await self.failRequest(String(id), error: error)
                 }
             }
         }
