@@ -863,3 +863,65 @@ Review:
 `docs/review/kcd-repository-bughunt/IMPLEMENTATION.md`; audit:
 `docs/features/issues/013-repository-bughunt-confirmed-findings.md`.
 All Linux Go checks/tests and Darwin cross-builds pass; `-race` unavailable.
+
+## OpenCode task — 2026-12-05 (native notification app identity icon)
+
+The user clarified that the persistent blank icon must first be traced to its
+actual presentation mechanism. Current source confirms remote notifications
+are delivered natively through `UNUserNotificationCenter` in
+`NotificationController`; KCDBar does not render these popups in a custom
+SwiftUI/AppKit window. The in-panel card is a separate path.
+
+Important source findings: native notification content already receives an
+`UNNotificationAttachment` from the phone-provided icon, copied to an
+app-owned temp file. The native leading application identity glyph belongs to
+KCDBar, not WhatsApp/Snapchat. The source `Info.plist` currently has no
+`CFBundleIconFile`/`CFBundleIconName`, source Resources contains no visible
+iconset, and `build-app.sh` copies only the plist and executable before signing.
+This may explain a blank KCDBar identity icon; verify the exact installed bundle
+and running process before treating it as root cause. No approved KCDBar app
+icon artwork was found in source, so do not fabricate or scrape one.
+
+Implement only
+`docs/feature/kcdbar-native-notification-app-icon.md`. Inspect built bundle
+metadata/resources, signing, executable/process path, source image attachment
+delivery, and the actual popup surface. Add only approved app artwork if it
+exists; otherwise report the missing asset instead of inventing a logo. Keep
+sanitized diagnostics and never log notification content. The native leading
+icon is the KCDBar identity; the remote source icon is an attachment and may
+appear on a separate OS-controlled surface. Do not create a custom popup or
+attempt an unsupported per-notification leading-icon override.
+
+Strict scope: no notification card/action/reply changes, no scrollbar changes,
+no media/player/volume/devices/settings/layout edits. Issue 012 remains separate
+and open. Run Linux-capable checks; list actual native macOS checks for installed
+bundle identity and WhatsApp Business/Snapchat presentation. Update issue 011
+and create `docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`.
+No source code was changed for this request.
+
+## OpenCode update — 2026-12-05 (native notification app identity icon)
+
+Investigated the blank native popup icon against source, the generated
+`dist/KCDBar.app`, build/install scripts, and git history.
+
+Root cause: the KCDBar bundle has no application icon at all. `Resources/`
+contains only `Info.plist`, which has no `CFBundleIconFile`/`CFBundleIconName`;
+`build-app.sh` copies only the executable and plist, so the built bundle has no
+`Contents/Resources`; no `.icns`/`.png`/asset catalog exists anywhere in the
+working tree or history. macOS resolves the notification's leading identity icon
+from the posting bundle, so it renders blank. The phone image is the separate
+`UNNotificationAttachment` surface and cannot replace that slot.
+
+No approved KCDBar artwork exists, and the brief forbids inventing or scraping
+a logo, so no icon was wired in. The fix is blocked on a project-owned
+`1024×1024` master (or full `.icns`/asset catalog). Proposed wiring: place
+`AppIcon.icns` in `macos/KCDBar/Resources/`, copy it to `Contents/Resources/` in
+`build-app.sh`, set `CFBundleIconFile` to `AppIcon`, then re-sign.
+
+Added a sanitized startup log of the running bundle path, identifier, icon
+keys, and resolved icon resource. No notification content is logged. No
+custom-window, card, action, scrollbar, media, or layout behavior changed.
+
+Issue 011 stays open. Report:
+`docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`.
+Swift was not compiled and no native macOS/phone check ran here.

@@ -388,3 +388,41 @@ See [issue 012](features/issues/012-kcdbar-scrollbar-visible-on-overflow.md).
    current build.
 
 See `docs/review/kcd-repository-bughunt/IMPLEMENTATION.md`.
+
+## KCDBar notification app-identity icon (issue 011)
+
+The leading icon in a native notification is the posting app identity, resolved
+from the KCDBar bundle; the phone image can only be an attachment. The source
+bundle currently has no icon asset, so the slot is expected to be blank.
+
+After an approved icon is added, rebuild and install, then:
+
+1. Launch KCDBar and read the startup log:
+
+   ```bash
+   log stream --level debug --predicate 'process == "KCDBar" AND eventMessage CONTAINS "bundle identity"'
+   ```
+
+   Confirm `path` is the installed bundle you are testing, `id` is
+   `io.github.bethropolis.kcd.KCDBar`, and `iconFile`/`iconResource` are not
+   `nil`.
+2. Inspect the installed bundle:
+
+   ```bash
+   plutil -p ~/Applications/KCDBar.app/Contents/Info.plist
+   ls -l ~/Applications/KCDBar.app/Contents/Resources
+   codesign --verify --deep --strict ~/Applications/KCDBar.app
+   ```
+
+3. Confirm Finder and the Dock show the same KCDBar icon.
+4. Trigger a WhatsApp Business and a Snapchat notification. The native popup's
+   leading square must show KCDBar's icon, not a blank placeholder and not the
+   remote app logo.
+5. Expand Notification Center and confirm the source-image attachment is
+   visible there or in the banner where macOS supports it. Compare with the
+   in-panel card; the card logo is not proof of the native identity icon.
+6. Repeat with a notification whose source image is missing/unusable and
+   confirm the logged fallback and no blank attachment tile.
+
+See
+[`docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`](review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md).
