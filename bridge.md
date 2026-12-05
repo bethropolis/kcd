@@ -1073,6 +1073,20 @@ least being rendered as the car photo. macOS does not let the per-notification
 source logo replace that leading app-identity slot. Keep the distinction clear
 in issue 011 and the native app-icon implementation report.
 
+## Codex continuation — 2026-12-05 (release workflows complete)
+
+Resumed from the handoff and checked the newest Actions runs and rolling
+releases in both repositories. Daemon run
+[47565372684](https://github.com/faw7an/kcd/actions/runs/47565372684) passed
+for `8caf862`; its `main-latest` release contains Linux and macOS daemon
+archives and checksums only. App run
+[47565382930](https://github.com/faw7an/kcdbar/actions/runs/47565382930)
+passed for `d217957`; private `main-latest` contains arm64 and x86_64 KCDBar
+archives and checksums. Updated the daemon handoff and extraction report with
+these results. The logo deletion and untracked screenshot/logo artwork remain
+untouched. Repository split/release work is complete; native phone/UI
+verification remains in the KCDBar issue queue.
+
 Context for the verdict:
 
 - The popup is posted through `UNUserNotificationCenter`, not a custom KCDBar
@@ -1103,3 +1117,23 @@ and changes grouping, so it is not appropriate for every forwarded notification.
 
 No code changed. Details:
 `docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`.
+
+
+## Current user request — publish DMG release and sync daemon branches (2026-12-05)
+
+The user explicitly authorized pushing the KCDBar release workflow and asked
+to clean the daemon repo of embedded KCDBar files, push that to a feature
+branch, and forward the result to `main`.
+
+KCDBar release work was committed and pushed to `faw7an/kcdbar` as `d082f9a`
+(`feat(release): publish KCDBar DMGs and versioned releases`). GitHub Actions
+run 47567005405 is building both architectures. The bundle's current version is
+0.1.0; create release tag `v0.1.0` only after the main build succeeds, then
+verify the stable release has both DMGs and checksums.
+
+The daemon `main` already removed the duplicate `macos/KCDBar` app tree in
+commit `3d11627`. The local `feat/macos-support` branch was 6 commits behind
+main; it has been fast-forwarded locally to `8caf862` so it now includes the
+cleanup. Push that feature branch first, then fast-forward/push `main` to any
+new branch commit. Keep the uncommitted logo deletion and screenshot/logo
+artwork out of commits.

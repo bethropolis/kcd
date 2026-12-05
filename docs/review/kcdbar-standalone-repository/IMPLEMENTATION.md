@@ -32,6 +32,14 @@ signature, installs and opens KCDBar, and does not install or start `kcd`.
   archives and `checksums.txt`.
 - Follow-up app documentation push commit `33ff8ca` also passed both native
   architecture jobs and republished the private `main-latest` release.
+- Latest daemon handoff commit `8caf862` passed release workflow run
+  [47565372684](https://github.com/faw7an/kcd/actions/runs/47565372684). The
+  release includes Linux and macOS daemon archives plus checksums, with no
+  KCDBar assets.
+- Latest app handoff commit `d217957` passed workflow run
+  [47565382930](https://github.com/faw7an/kcdbar/actions/runs/47565382930).
+  Private `main-latest` contains `KCDBar-macos-arm64.zip`,
+  `KCDBar-macos-x86_64.zip`, and `checksums.txt`.
 - Daemon split commit
   [`3d11627`](https://github.com/faw7an/kcd/commit/3d116277305bda0ba322cc62db8b011e05170cf9)
   passed CI run
