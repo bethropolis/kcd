@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Combine
 import UserNotifications
@@ -336,25 +337,100 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
         await post(item)
     }
 
+    private func notificationAttachment(
+        for item: KCDRemoteNotification
+    ) -> (attachment: UNNotificationAttachment, isFallback: Bool)? {
+        if let iconPath = item.appIconPath,
+           let source = KCDNotificationAttachmentPolicy.sourceImageURL(iconPath) {
+            if let copied = copiedAttachmentURL(from: source),
+               let attachment = makeAttachment(url: copied) {
+                return (attachment, false)
+            }
+            NSLog("KCDBar: native source-image attachment could not be prepared")
+        } else {
+            NSLog("KCDBar: native notification has no usable source image")
+        }
+
+        // Explicitly requested deterministic fallback for genuinely missing or
+        // unusable source data. This is never reported as authentic delivery.
+        if let fallback = fallbackIconURL(appName: item.appName),
+           let attachment = makeAttachment(url: fallback) {
+            return (attachment, true)
+        }
+        return nil
+    }
+
+    private func makeAttachment(url: URL) -> UNNotificationAttachment? {
+        do {
+            return try UNNotificationAttachment(
+                identifier: "kcd-icon",
+                url: url,
+                options: [UNNotificationAttachmentOptionsTypeHintKey: "public.png"]
+            )
+        } catch {
+            NSLog("KCDBar: native notification attachment failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    /// Copy the daemon cache into an app-owned file so notification delivery
+    /// and daemon cache cleanup cannot race over ownership.
+    private func copiedAttachmentURL(from source: URL) -> URL? {
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kcd-native-icon-\(UUID().uuidString).png")
+        do {
+            try FileManager.default.copyItem(at: source, to: destination)
+            return destination
+        } catch {
+            NSLog("KCDBar: native source-image copy failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
+    private func fallbackIconURL(appName: String) -> URL? {
+        let size = NSSize(width: 96, height: 96)
+        let image = NSImage(size: size)
+        image.lockFocus()
+
+        NSColor(calibratedWhite: 0.34, alpha: 1).setFill()
+        NSBezierPath(roundedRect: NSRect(origin: .zero, size: size),
+                     xRadius: 20, yRadius: 20).fill()
+
+        let letter = KCDNotificationPresentation.monogram(appName: appName)
+        let text = NSAttributedString(string: letter, attributes: [
+            .font: NSFont.systemFont(ofSize: 48, weight: .semibold),
+            .foregroundColor: NSColor.white,
+        ])
+        let textSize = text.size()
+        text.draw(at: NSPoint(x: (size.width - textSize.width) / 2,
+                              y: (size.height - textSize.height) / 2))
+        image.unlockFocus()
+
+        guard let tiff = image.tiffRepresentation,
+              let representation = NSBitmapImageRep(data: tiff),
+              let data = representation.representation(using: .png, properties: [:]) else {
+            return nil
+        }
+        let url = FileManager.default.temporaryDirectory
+            .appendingPathComponent("kcd-notification-fallback-\(UUID().uuidString).png")
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            NSLog("KCDBar: native fallback-image write failed: \(error.localizedDescription)")
+            return nil
+        }
+    }
+
     private func post(_ item: KCDRemoteNotification) async {
         guard let center = configuredCenter(), await ensureAuthorized(center) else { return }
 
         let content = UNMutableNotificationContent()
-        if let iconPath = item.appIconPath,
-           let url = KCDNotificationAttachmentPolicy.sourceImageURL(iconPath) {
-            do {
-                let attachment = try UNNotificationAttachment(
-                    identifier: "kcd-icon",
-                    url: url,
-                    options: [UNNotificationAttachmentOptionsTypeHintKey: "public.png"]
-                )
-                content.attachments = [attachment]
-                NSLog("KCDBar: native notification attachment created")
-            } catch {
-                NSLog("KCDBar: native notification attachment failed: \(error.localizedDescription)")
-            }
+        if let attachment = notificationAttachment(for: item) {
+            content.attachments = [attachment.attachment]
+            NSLog("KCDBar: native notification attachment created (fallback=\(attachment.isFallback))")
         } else {
-            NSLog("KCDBar: native notification has no usable source image")
+            NSLog("KCDBar: native notification attachment unavailable")
         }
         content.title = item.title.isEmpty ? item.appName : item.title
         content.subtitle = item.title.isEmpty ? "" : item.appName

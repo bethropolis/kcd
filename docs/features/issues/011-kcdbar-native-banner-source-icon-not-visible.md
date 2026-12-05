@@ -88,3 +88,40 @@ Native verification must capture the new attachment logs and inspect both the
 banner and the expanded entry. If delivery reports one attachment but the UI
 does not show it in either place, that is the documented macOS presentation
 boundary rather than a KCDBar fallback.
+
+## User retest report — 2026-12-05
+
+The user reports the desktop popup still does not show the source application's
+logo. Keep this issue open and resume it alongside issue 012 under the focused
+brief [`kcdbar-scrollbar-and-native-notification-icons.md`](../../feature/kcdbar-scrollbar-and-native-notification-icons.md).
+The prior attachment diagnostics and successful in-panel icon are not proof
+that the visible native popup surface displays the source icon. Trace the
+current build through delivered attachment and the exact visible popup surface.
+The user requests a nonblank fallback only when the authentic source image is
+actually missing or unusable; a generic fallback does not satisfy authentic
+icon delivery. Do not claim the OS-owned leading app identity slot can be
+changed without confirming a supported API. Record any platform boundary and
+leave that acceptance point pending if the native surface cannot expose the
+source artwork there.
+
+## Follow-up implementation — attachment ownership, fallback, OS boundary
+
+The user still reports a blank/generic native popup while the card shows the
+source image. The native attachment path was hardened:
+
+- The validated source file is copied into an app-owned temporary PNG before
+  attachment creation, so daemon cache cleanup cannot invalidate the OS
+  attachment input.
+- Attachment creation uses an explicit `public.png` type hint.
+- If the source is genuinely absent/unreadable or the source attachment cannot
+  be prepared, a deterministic 96×96 monogram tile is generated and attached.
+  This fallback is logged with `fallback=true` and is not reported as authentic
+  source-icon delivery.
+- Sanitized diagnostics report attachment creation, failure, fallback use, and
+  the delivered notification's attachment count.
+
+macOS owns the notification banner's leading application-identity icon; that
+slot remains KCDBar's app icon and cannot be replaced per notification. A
+`UNNotificationAttachment` is a separate surface that macOS may show in the
+banner or only in the expanded Notification Center entry. The issue stays open
+until the current build's logs and both surfaces are tested on macOS.

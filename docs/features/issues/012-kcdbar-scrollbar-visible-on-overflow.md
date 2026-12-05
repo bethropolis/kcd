@@ -73,3 +73,38 @@ Verification: native macOS check with short and overflowing notification lists,
 active scrolling, and both “Automatically” and “Always” scrollbar preferences.
 The indicator must never appear while content remains scrollable. KCDBar was not
 compiled here; Linux-capable checks are the Swift syntax/diff checks only.
+
+## Retest report — 2026-12-05
+
+The user reports the scrollbar is still appearing when notifications or other
+content overflow, despite the prior AppKit configurator described above. Treat
+that change as an unsuccessful/unverified attempt. Reopen the investigation:
+identify the actual scroller visible in the current build, and verify the
+configurator attaches to and remains applied to that scroller after SwiftUI
+reparenting, content updates, active scrolling, and system scrollbar
+preferences. The required behavior is no visible track or thumb while preserving
+all scrolling. Detailed paired implementation brief:
+[`kcdbar-scrollbar-and-native-notification-icons.md`](../../feature/kcdbar-scrollbar-and-native-notification-icons.md).
+
+## Follow-up after native retest — .never and scroller lock
+
+The previous AppKit configurator did not resolve the user's visible scrollbar.
+Source inspection found two remaining causes:
+
+- `.scrollIndicators(.hidden)` can still show indicators on macOS when a mouse
+  is connected or the system preference is “Always”. SwiftUI's `.never` is the
+  visibility value that suppresses indicators regardless of pointing device.
+- The backing `NSScrollView` can re-enable its scroller after the configurator's
+  one-shot layout pass.
+
+Changes:
+
+- The panel now uses `.scrollIndicators(.never)`.
+- The AppKit configurator observes the enclosing `NSScrollView`'s
+  `hasVerticalScroller`, `hasHorizontalScroller`, and `autohidesScrollers`
+  properties and forces them to the hidden state if SwiftUI re-enables them.
+- It retries attachment to a newly built scroll hierarchy only a bounded number
+  of times; no polling or global preference change.
+
+Native retest remains: idle, hover, active scroll, content updates, wheel,
+trackpad, and both system scrollbar preferences.
