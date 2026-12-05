@@ -272,3 +272,29 @@ func (p *MPRISPlugin) clearStaleLocked(id string) {
 		state.Stale = false
 	}
 }
+
+// Close stops the D-Bus watcher and pending stale timers so no callback runs
+// after daemon shutdown.
+func (p *MPRISPlugin) Close() error {
+	if p.watchCancel != nil {
+		p.watchCancel()
+	}
+	p.mu.Lock()
+	for id, timer := range p.staleTimers {
+		timer.Stop()
+		delete(p.staleTimers, id)
+	}
+	// Invalidate a callback that already passed the timer check.
+	for id := range p.staleGen {
+		p.staleGen[id]++
+	}
+	for id, cancel := range p.discoveryCancel {
+		cancel()
+		delete(p.discoveryCancel, id)
+	}
+	p.mu.Unlock()
+	if p.dbus != nil {
+		return p.dbus.Close()
+	}
+	return nil
+}

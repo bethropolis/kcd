@@ -62,7 +62,27 @@ func (m *mockSender) RemoteIP() net.IP            { return nil }
 func (m *mockSender) PeerCert() *x509.Certificate { return nil }
 func (m *mockSender) HasCapability(_ string) bool { return false }
 
+type closingPlugin struct {
+	*mockPlugin
+	closed bool
+}
+
+func (c *closingPlugin) Close() error {
+	c.closed = true
+	return nil
+}
+
 // --- tests ---
+
+func TestRegistryCloseCallsPluginClosers(t *testing.T) {
+	r := NewRegistry(log.Nop())
+	p := &closingPlugin{mockPlugin: &mockPlugin{name: "closer"}}
+	r.Register(p)
+	r.Close()
+	if !p.closed {
+		t.Fatal("plugin implementing io.Closer was not closed")
+	}
+}
 
 func TestDispatch_FastPlugin_ReturnsTrue(t *testing.T) {
 	logger := log.NewDevelopment()

@@ -21,6 +21,16 @@ func (env *transportEnv) bluetoothAvailable() bool {
 	return env.bluetooth != nil && env.bluetooth.Available()
 }
 
+// bluetoothReconnectCap is the maximum wait between Bluetooth dials. A
+// sighting-driven loop parks until fallback_max, matching the LAN loop, so an
+// absent phone does not page the radio every max_backoff interval.
+func bluetoothReconnectCap(cfg *config.Config) time.Duration {
+	if cfg.Reconnect.SightingDriven {
+		return config.Duration(cfg.Reconnect.FallbackMax)
+	}
+	return config.Duration(cfg.Reconnect.MaxBackoff)
+}
+
 // buildBluetoothIdentity includes the local certificate because Bluetooth has
 // no TLS handshake to carry it.
 func buildBluetoothIdentity(cfg *config.Config, incoming, outgoing []string, certificate string) (*protocol.Packet, error) {
@@ -158,7 +168,7 @@ func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev 
 
 	opts := env.cfg
 	logger := env.logger
-	maxBackoff := config.Duration(opts.Reconnect.MaxBackoff)
+	waitCap := bluetoothReconnectCap(opts)
 	staleAfter := time.Duration(0)
 	if opts.Reconnect.SightingDriven {
 		staleAfter = config.Duration(opts.Reconnect.StaleAfter)
@@ -190,7 +200,7 @@ func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev 
 		}
 
 		if !firstAttempt {
-			backoff := device.ReconnectBackoff(attempt, maxBackoff, config.Duration(opts.Reconnect.InitialBackoff))
+			backoff := device.ReconnectBackoff(attempt, waitCap, config.Duration(opts.Reconnect.InitialBackoff))
 			logger.Debug("bluetooth: waiting before next attempt",
 				log.String("device_id", dev.ID()),
 				log.Int("attempt", attempt+1),

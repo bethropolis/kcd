@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/transport"
@@ -47,6 +48,20 @@ func TestBluetoothReconnectTargets(t *testing.T) {
 	}
 	if targets[0].ID() != "bt-offline" {
 		t.Errorf("target = %q, want bt-offline", targets[0].ID())
+	}
+}
+
+func TestBluetoothReconnectCap(t *testing.T) {
+	cfg := config.Defaults()
+	if !cfg.Reconnect.SightingDriven {
+		t.Fatal("default reconnect is not sighting-driven")
+	}
+	if got, want := bluetoothReconnectCap(cfg), config.Duration(cfg.Reconnect.FallbackMax); got != want {
+		t.Fatalf("sighting-driven cap = %v, want fallback_max %v", got, want)
+	}
+	cfg.Reconnect.SightingDriven = false
+	if got, want := bluetoothReconnectCap(cfg), config.Duration(cfg.Reconnect.MaxBackoff); got != want {
+		t.Fatalf("timer-driven cap = %v, want max_backoff %v", got, want)
 	}
 }
 

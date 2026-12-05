@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"fmt"
+	"io"
 	"sync"
 	"time"
 
@@ -290,6 +291,23 @@ func (r *Registry) senderFor(p Plugin, dev device.Peer) device.Peer {
 }
 
 // GetByName returns a registered plugin by its Name().
+// Close releases resources held by plugins that implement io.Closer. It is a
+// shutdown hook, not a deregistration: the registry stays usable for direct
+// lookups but no plugin watcher or timer should fire after it returns.
+func (r *Registry) Close() {
+	for _, pl := range r.All() {
+		closer, ok := pl.(io.Closer)
+		if !ok {
+			continue
+		}
+		if err := closer.Close(); err != nil {
+			r.logger.Warn("plugin close failed",
+				log.String("plugin", pl.Name()),
+				log.Error(err))
+		}
+	}
+}
+
 func (r *Registry) GetByName(name string) (Plugin, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
