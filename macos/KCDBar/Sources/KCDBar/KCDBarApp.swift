@@ -368,7 +368,7 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             if let bolt = symbol?.withSymbolConfiguration(configuration) {
                 title.append(NSAttributedString(string: " ", attributes: titleAttributes))
                 let attachment = NSTextAttachment()
-                let boltSize = NSSize(width: 10, height: 12)
+                let boltSize = NSSize(width: 13, height: 15)
                 // Text attachments sit on the baseline by default, which pushes
                 // the bolt above the digits. Center it on the cap height instead.
                 let capHeight = (titleAttributes[.font] as? NSFont)?.capHeight ?? 8
