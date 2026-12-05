@@ -56,6 +56,11 @@ other the IPC socket KCDBar read. Codex cleaned this to one daemon and rebuilt
 from current source; the watch snapshot/subscription race fix also landed.
 Native reconnect verification remains.
 
+Issue 012 (visible panel scrollbar) is code-fixed: a small AppKit configurator
+disables the enclosing `NSScrollView` scrollers after SwiftUI's
+`.scrollIndicators(.hidden)` proved insufficient. Scrolling/gestures remain;
+native overflow and scrollbar-preference verification remains.
+
 Issue 011 (native banner leading icon) is diagnosed: macOS owns that leading
 icon and it cannot be replaced per notification. Native attachment diagnostics,
 an explicit `public.png` type hint, and shared attachment-file validation/tests
@@ -72,6 +77,13 @@ icon itself cannot be overridden). Snapchat/macOS verification remains; if the
 monogram/popup still lacks the image, collect the evidence listed in the
 issue/review (Android version, per-app image permission, daemon/KCDBar debug
 logs).
+
+Current UI task: issue 012 records the user's requirement that the KCDBar
+panel/widget remain scrollable but never display a scrollbar when notifications
+or other content overflow. `PanelView` already applies
+`.scrollIndicators(.hidden)`, so OpenCode must identify the actual AppKit/SwiftUI
+scroller before changing code. Native banner icon issue 011 is pinned for later;
+do not let it displace this current task.
 
 All KCDBar/Swift work still needs a macOS build and native checks; media
 003/004/005, notifications, and the SFTP checklist remain pending there.

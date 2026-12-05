@@ -683,3 +683,64 @@ macOS not rendering the attachment in the transient banner.
 Rebuild KCDBar and capture those logs while inspecting both the banner and the
 expanded Notification Center entry. Issue 011 stays open until native behavior
 is recorded. No global app icon change or guessed logo was added.
+
+## Native banner retest follow-up — 2026-12-05
+
+The user again reports that the macOS pop-up still lacks the source logo. The
+app binary that had been running at that report predated commit `492d185`'s
+native attachment diagnostics, so it could not provide the new delivery
+telemetry. Codex has now run `macos/KCDBar/scripts/install-app.sh` successfully
+from the latest commit and restarted KCDBar (installed binary timestamp
+13:15:17 local). Build completed with Swift warnings only.
+
+Next, the user should trigger one new WhatsApp/Snapchat notification with this
+build while capturing sanitized native attachment logs:
+
+```sh
+log stream --level debug --predicate 'process == "KCDBar" AND eventMessage CONTAINS "native notification"'
+```
+
+Expected discriminators include attachment created/failed/no usable image and
+delivered attachment count. Inspect both the transient banner and expanded
+Notification Center entry. The macOS leading banner icon remains the KCDBar app
+identity; source artwork can only be shown via the OS-supported notification
+attachment surface. Do not call the source icon broken solely because the
+leading app-identity glyph stays generic. Keep issue 011 open until attachment
+receipt/rendering is verified or the OS limitation is established on the
+current build.
+
+## Current UI priority — hide KCDBar scrollbar
+
+The user explicitly does not want a visible scrollbar in the KCDBar bar/widget.
+When notifications or other panel content exceed the available height, the
+scrollbar appears. Preserve scrolling; hide only the visual indicator. The
+requirement and investigation plan are in
+`docs/features/issues/012-kcdbar-scrollbar-visible-on-overflow.md`.
+
+Source inspection: the main SwiftUI `ScrollView` in `PanelView.swift` already
+uses `.scrollIndicators(.hidden)`. OpenCode must identify why a native scroller
+still appears—inspect the runtime scroll hierarchy, any enclosing AppKit
+`NSScrollView`, system scrollbar preference behavior, and nested scrollable
+content. Do not add the same modifier blindly or disable scrolling. Scope the
+fix to the KCDBar panel/widget; preserve mouse/trackpad scrolling, media
+interaction, accessibility, and all unrelated areas. Run available checks and
+list native macOS verification for overflow, active scrolling, and system
+scrollbar preferences.
+
+The native popup source-logo issue 011 is pinned/deferred until the user asks to
+resume it or the current scrollbar task is complete. Keep its audit report; do
+not discard it. The last popup retest still lacked the logo, and latest
+attachment diagnostics require a new notification to evaluate.
+
+## OpenCode update — 2026-12-05 (hide panel scrollbar)
+
+The SwiftUI `ScrollView` already used `.scrollIndicators(.hidden)`, but macOS's
+backing `NSScrollView` could still show a scroller. Added a small AppKit
+configurator inside the scroll content that disables the enclosing scroll view's
+vertical/horizontal scrollers and reapplies on attachment/layout. Scrolling,
+gestures, media paging, and accessibility remain intact; no global system
+preference is changed.
+
+Issue 012 stays open for native verification with short/overflowing content,
+active scrolling, and both system scrollbar preferences. KCDBar was not
+compiled here; Swift syntax/diff checks only.
