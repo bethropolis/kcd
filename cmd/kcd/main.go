@@ -161,12 +161,16 @@ func main() {
 					for _, command := range rootCmd.Commands {
 						commands = append(commands, command.Name)
 					}
+					optInEvents := make([]string, 0, len(events.OptInOnly()))
+					for _, ev := range events.OptInOnly() {
+						optInEvents = append(optInEvents, string(ev))
+					}
 					data, err := json.MarshalIndent(ipc.HelloResponse{
 						APIVersion:    ipc.APIVersion,
 						DaemonVersion: version,
 						Commands:      commands,
 						Events:        events.AllTypes(),
-						OptInEvents:   []string{string(events.TypeSMSIncoming), string(events.TypeSMSAttachment)},
+						OptInEvents:   optInEvents,
 						Plugins:       pluginState,
 						Features:      []string{"errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas"},
 					}, "", "  ")
