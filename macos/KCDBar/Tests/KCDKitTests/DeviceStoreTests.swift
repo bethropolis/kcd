@@ -269,7 +269,7 @@ struct DeviceStoreTests {
         outgoingState.devices["laptop"] = KCDDeviceSummary(
             id: "laptop", name: "Laptop", type: "desktop", state: "UNPAIRED", connected: false
         )
-        outgoingState = DeviceStoreReducer.pairingStarted(state: outgoingState, deviceID: "laptop", verificationKey: nil)
+        outgoingState = DeviceStoreReducer.pairingStarted(outgoingState, deviceID: "laptop", verificationKey: nil)
         #expect(DeviceStoreReducer.presentation(for: outgoingState).symbolName == "iphone")
     }
 
