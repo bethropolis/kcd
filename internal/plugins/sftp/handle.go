@@ -73,12 +73,11 @@ func (p *SftpPlugin) Handle(_ context.Context, dev device.Peer, pkt *protocol.Pa
 	p.logger.Info("SFTP server available", log.String("uri", safeURI))
 
 	evtPayload := map[string]interface{}{
-		"uri":      fmt.Sprintf("sftp://%s:%s@%s:%s%s", body.User, body.Password, body.IP, body.Port.String(), body.Path),
-		"ip":       body.IP,
-		"port":     body.Port.String(),
-		"user":     body.User,
-		"password": body.Password,
-		"path":     body.Path,
+		"uri":  safeURI,
+		"ip":   body.IP,
+		"port": body.Port.String(),
+		"user": body.User,
+		"path": body.Path,
 	}
 	if len(body.MultiPaths) > 0 {
 		volumes := make([]map[string]string, 0, len(body.MultiPaths))

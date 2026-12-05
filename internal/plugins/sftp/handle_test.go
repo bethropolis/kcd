@@ -55,6 +55,39 @@ func TestBluetoothSftpIgnoresUnrelatedPacket(t *testing.T) {
 	}
 }
 
+func TestMountEventOmitsPassword(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	sub := bus.Subscribe(4, events.TypeSftpMount)
+	defer sub.Close()
+	p := NewSftpPlugin(config.SFTPConfig{}, bus, log.Nop())
+	dev := testutil.NewFakeSender("phone")
+	body := SftpBody{IP: "192.0.2.2", Port: "1739", User: "u0_a1", Password: "secret", Path: "/storage"}
+	pkt, _ := protocol.NewPacket("kdeconnect.sftp", body)
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case ev := <-sub.C:
+		payload, ok := ev.Payload.(map[string]interface{})
+		if !ok {
+			t.Fatalf("payload type = %T", ev.Payload)
+		}
+		if _, ok := payload["password"]; ok {
+			t.Fatal("sftp.mount event contains a password key")
+		}
+		uri, _ := payload["uri"].(string)
+		if strings.Contains(uri, "secret") {
+			t.Fatalf("sftp.mount uri contains the password: %q", uri)
+		}
+		if want := "sftp://u0_a1@192.0.2.2:1739/storage"; uri != want {
+			t.Fatalf("uri = %q, want %q", uri, want)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("no sftp.mount event")
+	}
+}
+
 func TestServerNotRunningDoesNotReplaceCredentials(t *testing.T) {
 	bus := events.NewBus(log.Nop())
 	sub := bus.Subscribe(4, events.TypeSftpMount)
