@@ -63,6 +63,17 @@ Never violate these. If a change would break one, stop and reconsider the approa
 
 ---
 
+## Local companion repository
+
+In the current workspace, the standalone KCDBar repository is the sibling
+directory `../kcdbar`; this daemon repository is `../kcd`. OpenCode may inspect
+both checkouts for cross-repository work. Keep daemon/protocol/IPC-server
+changes in this repository and app/UI/installer changes in `../kcdbar`. For a
+task crossing the IPC boundary, read both repositories' `AGENTS.md`,
+`handoff.md`, and newest `bridge.md` entries, and coordinate through their
+feature briefs and review records. On machines without the sibling checkout,
+use private `faw7an/kcdbar` and follow its own instructions.
+
 ## Repository Map
 
 | Path | What lives there |
