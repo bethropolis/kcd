@@ -161,3 +161,29 @@ or merging the follow-up event.
 The product expectation needs adjustment: KCDBar can display the notification
 icon the phone supplies, but it cannot invent a launcher logo when Android only
 sends a status-bar glyph.
+
+## Native banner icon follow-up — 2026-12-05
+
+The user confirmed the panel card now shows the source app logo, but the native
+macOS notification banner still has no logo.
+
+`UNMutableNotificationContent` has no per-notification app-icon override; the
+leading banner icon belongs to the posting app (KCDBar). The supported way to
+show the phone source image in the banner is an image attachment.
+
+Implemented in `NotificationController`:
+
+- When the initial notification carries `payloadHash` but its asynchronous
+  `iconPath` follow-up has not arrived, the native banner waits up to 2 s for
+  the store to receive the icon. The card is already visible immediately; only
+  the native banner is delayed.
+- The valid cached file (regular, 1–1 MiB) is attached with
+  `UNNotificationAttachment` when posting the banner.
+- If the icon never arrives, the banner posts after the bounded wait without an
+  attachment; no fabricated logo is added.
+- Icon-only follow-ups still do not create a second banner/sound.
+
+This does not change macOS's leading app icon, which remains KCDBar's icon.
+If the Android source only supplies the notification's small/status glyph,
+the attached image will be that glyph, not necessarily the launcher logo.
+Native macOS verification remains.
