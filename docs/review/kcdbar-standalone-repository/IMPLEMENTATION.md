@@ -1,0 +1,46 @@
+# KCDBar Standalone Repository Split
+
+## Result
+
+KCDBar is maintained in private [`faw7an/kcdbar`](https://github.com/faw7an/kcdbar).
+That repository owns the Swift menu bar app, KCDKit IPC client, app tests and
+fixtures, app icon and bundle resources, installer, app-specific documentation,
+and the KCDBar release workflow. Its initial commit is
+[`a4c959e`](https://github.com/faw7an/kcdbar/commit/a4c959ebc75f74c7fda2eef03154d1af655336d2),
+created from the `macos/KCDBar` subtree with history preserved.
+
+This repository continues to own the daemon, Go IPC implementation and tests,
+protocol, CLI, plugins, daemon installers, LaunchAgent, and native macOS daemon
+support. KCDBar communicates with the separately installed daemon over its
+Unix socket. The daemon's full IPC protocol remains authoritative here; the app
+repo contains an app-facing compatibility summary.
+
+The standalone repo is private. GitHub access must be granted to each user who
+needs the source or release assets. Its installer uses authenticated `gh`
+access, selects the current CPU architecture, validates SHA-256 and the app
+signature, installs and opens KCDBar, and does not install or start `kcd`.
+
+## Validation
+
+- The app repository's local Swift package tests passed: 67 tests in 10 suites.
+- The standalone app bundle built and passed strict ad-hoc signature
+  verification locally; the icon resource and plist were checked.
+- GitHub Actions run
+  [47563637979](https://github.com/faw7an/kcdbar/actions/runs/47563637979)
+  passed on native macOS arm64 and x86_64 runners, including Swift tests and app
+  packaging. The publish job created `main-latest` with both architecture
+  archives and `checksums.txt`.
+- The daemon-only workflow and documentation changes in this repository are
+  pending commit/push and a daemon CI run; do not describe those as validated
+  until that run completes.
+- Physical phone, menu bar, Login Item, Accessibility, and notification
+  presentation checks remain in the KCDBar repository's `docs/MACOS_TESTING.md`
+  and issue queue.
+
+## Filesystem boundary
+
+The daemon repo removes the duplicate `macos/KCDBar` tree, its app installer,
+KCDBar feature/review records and UI issues. Cross-cutting SFTP issue 006 stays
+here because mount ownership and lifecycle are daemon behavior. User-owned logo
+artwork and screenshots are not part of this extraction and must remain
+unstaged.

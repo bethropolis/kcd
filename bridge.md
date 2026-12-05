@@ -1,6 +1,6 @@
 # OpenCode Conversation Bridge
 
-Updated: 2026-12-05
+Updated: 2026-12-06
 
 Read this file at the start of each OpenCode task, after `AGENTS.md` and
 `handoff.md`. It carries the latest user direction and implementation details
@@ -21,6 +21,56 @@ append a dated update when new conversation context arrives.
 - Assume OpenCode works in an isolated Linux container. Run every relevant test
   that runs there. Clearly list only macOS/physical-phone checks Linux cannot
   perform for Codex/user to run; do not claim those checks passed.
+
+## Current user request — standalone KCDBar repository (2026-12-06)
+
+Create private GitHub repository `faw7an/kcdbar` and extract KCDBar as an
+independent macOS client. Keep daemon/protocol/plugin code and daemon-side macOS
+support in `faw7an/kcd`, the user's fork of `bethropolis/kcd`. Users install the
+daemon separately, then choose to install KCDBar. KCDBar must not bundle,
+download, or manage daemon installation.
+
+Read the detailed plan and acceptance list in
+[`docs/feature/kcdbar-standalone-repository.md`](docs/feature/kcdbar-standalone-repository.md).
+The Swift package is self-contained (`KCDBar`, `KCDKit`, `KCDKitTests` and
+fixtures) and communicates with the daemon through Unix-socket IPC. Keep the
+app-facing IPC compatibility contract in the app repo and the authoritative
+full protocol spec in this daemon repo.
+
+The new repo needs its own README, `AGENTS.md`, `handoff.md`, and `bridge.md`.
+Tell future agents to read `AGENTS.md`, then `handoff.md`, then the newest dated
+`bridge.md` entry before acting. Append cross-session/machine instructions;
+keep review reports in `docs/review/<feature>/IMPLEMENTATION.md` and unresolved
+actionable bugs in `docs/features/issues/`. Check those directories before app
+implementation/review.
+
+Move the Swift package, bundle resources, build/install scripts, app-specific
+docs/tests, and an app-only GitHub Actions workflow. Every push to the new
+repo's `main` must run Swift tests and build installable arm64 and x86_64 app
+archives, checksums, and a rolling release. It must not build the Go daemon.
+After verifying the new repo, remove duplicate KCDBar app/release files from
+this repo while retaining daemon-side macOS support and tests. Keep this repo's
+README/support docs linked to `faw7an/kcdbar`.
+
+The user explicitly requested that the new repository be private. Its releases
+and raw installer remain accessible only to users with repository access; do
+not silently make it public.
+
+## Extraction status — 2026-12-06
+
+The private repository `faw7an/kcdbar` was created. Initial extracted commit
+`a4c959ebc75f74c7fda2eef03154d1af655336d2` passed standalone GitHub Actions
+run 47563637979 on native arm64 and Intel macOS runners. CI published both
+architecture archives and `checksums.txt` to private `main-latest`. Local Swift
+tests (67), app bundle build, and strict signature verification also passed.
+
+The daemon repo cleanup is in the current working tree: remove the duplicate
+app tree/installer/app-only docs and release job, retain daemon and SFTP code,
+and update README/support docs. Do not include the user's logo deletion or
+untracked screenshots/logo artwork in the daemon commit. Check both repository
+working trees before continuing, then commit/push the daemon-only change and
+wait for its own CI run. The detailed reports are in each repo's
+`docs/review/kcdbar-standalone-repository/IMPLEMENTATION.md`.
 
 ## Current implementation handoff — KCDBar media follow-up
 

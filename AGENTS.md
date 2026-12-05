@@ -282,6 +282,21 @@ a check passed without running it.
 
 ## OpenCode feature workflow
 
+### KCDBar repository boundary
+
+- The optional native menu bar client lives in private `faw7an/kcdbar`. This
+  repository owns the daemon, IPC server/protocol, KDE Connect plugins,
+  daemon-side macOS support, CLI, and their Go tests. It must not regain a
+  duplicate KCDBar package or KCDBar app release workflow.
+- KCDBar is a client of the separately installed daemon over IPC. Do not move
+  daemon implementation into KCDBar or couple its build to Go. Keep the full
+  IPC specification authoritative here; maintain the app-facing compatibility
+  summary and app tests in `faw7an/kcdbar`.
+- For app work, check the standalone repository's latest `handoff.md` and
+  `bridge.md` as well as relevant cross-repo issues/reports. If an IPC change is
+  required, implement/document the additive daemon change here and link the
+  corresponding KCDBar work across repositories.
+
 ### User handoff and code authorization
 
 - The user has directed Codex not to make code changes unless they explicitly
@@ -320,6 +335,11 @@ feature brief is the task scope; consult the existing implementation and the
 linked architecture, CLI, IPC, and testing docs before editing. When a brief
 conflicts with code, verify the current behavior and update the brief or
 handoff with the discrepancy.
+
+`bridge.md` is the durable conversation bridge across Codex sessions and
+machines. Read its newest dated entry first; preserve earlier entries and
+append new user instructions, concrete findings, and cross-repository links.
+Update `handoff.md` when the active task or next steps change.
 
 Implement only the requested feature and preserve unrelated working-tree
 changes. Add or update tests for the behavior being changed, run the relevant
@@ -362,13 +382,11 @@ the report with its resolution and actual check results. Keep issue reports as
 an audit trail instead of deleting them. Leave only checks that genuinely need
 native macOS or a physical device pending for the user.
 
-Current KCDBar retest reports include issue 006 (SFTP action/request freeze
-after reconnect), issue 007 (menu-bar connection icon remains in discovery
-state), and issue 010 (bar reports offline while a phone appears connected).
-Investigate them independently and keep them open until the user confirms the
-native behavior. The queued incoming-pairing notification brief is
-`docs/feature/kcdbar-pairing-request-notifications.md`; do not start it before
-the handoff says the prerequisite retests have been recorded.
+KCDBar UI implementation and native retest reports now live in private
+`faw7an/kcdbar`; read its `AGENTS.md`, `handoff.md`, `bridge.md`, and issue
+queue before app work. Cross-cutting SFTP lifecycle issue 006 remains tracked
+in this daemon repository because mount behavior is owned here; coordinate its
+bar-facing state with the standalone app repo.
 
 ---
 
