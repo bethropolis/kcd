@@ -1,0 +1,77 @@
+# Context dump for kcd, a headless KDE Connect v8 daemon and CLI.
+# Top-level keys must appear before the first table.
+default_profile = "full"
+
+[sift]
+style = "xml"
+output = "codebase.xml"
+# The tracked source, tests and build config total about 433k tokens. A
+# smaller budget silently drops build files and then tests, so leave headroom.
+budget = 500_000
+compress_mode = "full"
+fallback_mode = "signatures"
+fallback_threshold = 0.9
+smart_filter = false
+# Keep CI, lint and release config while excluding the hidden review-spec
+# scratch directory below.
+ignore_hidden = false
+ignore_git = true
+secret_scan = true
+ignore = [
+  "codebase.xml",
+  "guidance-context.xml",
+  # Keep the agent instructions and public README; drop the rest of the docs.
+  "**/*.md",
+  "!/README.md",
+  "!/AGENTS.md",
+]
+
+[profiles.full]
+prompt = """kcd is a headless Go implementation of the KDE Connect protocol v8. One
+static binary is both the daemon (`kcd daemon`) and the CLI (every other
+subcommand, built with urfave/cli/v3); clients also talk to the daemon over a
+Unix-socket NDJSON IPC protocol.
+
+Trace behavior from `cmd/kcd/main.go` into command registration, then from
+`internal/daemon` (`daemon.Run`, `plugins.go`, `transport*.go`, `bluetooth.go`)
+through plugin registration, transport setup, the device read/write loops, and
+`internal/plugin` dispatch. Follow a packet from `internal/protocol` framing
+through the device session, the plugin's `Handle`, the event bus
+(`internal/events`), and out to IPC watchers in `internal/ipc` or `pkg/client`.
+
+Key boundaries to inspect when changing behavior:
+- `internal/plugins/<name>` are independent plugins; they must not import one
+  another, and shared helpers belong in `internal/transport` or a neutral
+  package.
+- `internal/transport` (TLS over TCP) and `internal/bluetooth` (BlueZ RFCOMM
+  plus the multiplexer) are separate transports with a shared payload link.
+- `internal/device` owns device state, sessions, the send channel and
+  `devices.json` persistence; `internal/discovery` owns UDP broadcast and mDNS.
+- `internal/config` defaults and validation, `packaging/` units and example
+  config, and `docs/` describe the runtime contract even though nested
+  Markdown is excluded from this dump.
+
+Respect the project invariants: CGO disabled for shipped binaries, payloads
+streamed and never buffered, peer-declared sizes capped, one writer goroutine
+per device, bounded per-(device, plugin) workers, self-signed TLS with pinned
+fingerprints, and no idle tickers or polling. Check build tags and
+platform-specific files before assuming code is compiled on Linux.
+
+Use tests (`*_test.go`, `internal/testutil`, `internal/integration` with the
+`integration` build tag) and the protocol schema as evidence of intended
+behavior. Distinguish verified behavior from inference, and state what the
+included files do not establish instead of inventing it."""
+
+[[targets]]
+name = "guidance"
+profile = "full"
+output = "guidance-context.xml"
+style = "xml"
+extensions = ["md"]
+budget = 20_000
+compress_mode = "full"
+prompt = """Summarize only the included repository-root README.md and AGENTS.md.
+Extract the project purpose, architecture, build/test commands, code
+conventions, and contribution guidance. Preserve the documents' terminology.
+Separate explicit statements from inference. Nested Markdown under docs/ and
+protocol/ is intentionally excluded and was not read."""

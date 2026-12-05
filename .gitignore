@@ -38,7 +38,11 @@ go.work.sum
 bin/
 dist/
 /kcd
+
+# container tests
 /downloads
 /reference/
-/refrence/
 
+# sift
+codebase.xml
+guidance-context.xml
