@@ -92,6 +92,10 @@
 
 # ─── Paths ────────────────────────────────────────────────────────────────────
 
+# A leading ~ or ~/ in a path is expanded to your home directory. `~user`
+# and $VARS are not expanded; the computed defaults already point at your
+# home directory.
+
 # Directory where files received from paired devices are saved.
 # Default: ~/Downloads/kcd
 # download_dir = "~/Downloads/kcd"

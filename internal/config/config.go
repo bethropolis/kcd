@@ -151,6 +151,7 @@ func globalPluginEnabled(p PluginConfig, name string) bool {
 
 // Load reads a TOML config file and merges it with defaults.
 func Load(path string) (*Config, error) {
+	path = expandUserPath(path)
 	cfg := Defaults()
 	cfg.ConfigPath = path
 	for _, candidate := range configFiles(path) {
@@ -171,6 +172,7 @@ func Load(path string) (*Config, error) {
 		return nil, err
 	}
 	cfg.normalizeDurationAliases()
+	cfg.expandPaths()
 
 	if data, err := os.ReadFile(deviceIDPath(path)); err == nil {
 		fileID := strings.TrimSpace(string(data))
