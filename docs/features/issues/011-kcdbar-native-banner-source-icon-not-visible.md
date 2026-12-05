@@ -147,6 +147,25 @@ Focused implementation brief:
 [`kcdbar-native-notification-app-icon.md`](../../feature/kcdbar-native-notification-app-icon.md).
 Issue 012 scrollbar behavior is explicitly outside that brief and remains open.
 
+## Snapchat source-image evidence — 2026-12-05
+
+The user supplied a notification event for `appName=Snapchat`,
+`iconUpdate=true`, `payloadHash=eab7b4abdf74e9fa316635954f65657a`; its
+notification ID contains Android package `com.snapchat.android`. Codex
+inspected the resolved 76×76 RGBA PNG on the user's Mac. It is a generic green
+person silhouette, not the Snapchat launcher icon. The file lived in a Mac
+temporary directory and is not accessible from OpenCode's Linux container.
+
+This means attachment delivery alone does not establish that the source-app
+logo was delivered. Trace the Android-side icon selection and determine whether
+the current KDE Connect notification protocol sends the launcher icon
+separately from the notification's large/small icon. The Android package name
+is not a macOS bundle identifier. Do not use it with `NSWorkspace`, hardcode a
+Snapchat logo, or claim this silhouette is the correct app icon. If no
+phone-provided launcher icon is available in the current protocol, document the
+required sender/protocol change. Detailed task is in
+[`kcdbar-native-notification-app-icon.md`](../../feature/kcdbar-native-notification-app-icon.md).
+
 ## Bundle icon root cause — 2026-12-05
 
 The blank native popup identity square is explained by the KCDBar bundle, not by
@@ -192,3 +211,25 @@ icon, not by the notification image. The source-image attachment remains the
 supported surface for the remote app artwork. Native logs now also report the
 decoded attachment pixel dimensions to distinguish a bad source image from an
 OS presentation choice.
+
+### Communication Notifications research — 2026-12-05
+
+macOS supports a native sender-image treatment through an `INSendMessageIntent`
+applied with `UNNotificationContent.updating(from:)`. The sender image replaces
+the leading app icon and is badged with a small app icon.
+
+It is gated by the restricted
+`com.apple.developer.usernotifications.communication` entitlement and a
+provisioning profile, plus `NSUserActivityTypes` for `INSendMessageIntent`.
+KCDBar is currently ad-hoc signed (`codesign --sign -`) with no provisioning
+profile, so this path would silently fall back to an ordinary notification.
+Enabling it requires a Developer ID, an App ID with Communication Notifications
+enabled, and a matching profile.
+
+Even then the popup cannot be completely app-artifact-free: macOS badges the
+sender image with a small app icon. The feature is also message/call-oriented
+and changes conversation grouping, so it should not be applied to every
+forwarded notification.
+
+No code was changed for this research. See
+[`docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`](../../review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md).

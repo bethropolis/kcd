@@ -899,6 +899,40 @@ bundle identity and WhatsApp Business/Snapchat presentation. Update issue 011
 and create `docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`.
 No source code was changed for this request.
 
+## OpenCode follow-up — 2026-12-05 (trace Snapchat notification icon)
+
+The user supplied a Snapchat notification event and asks OpenCode to find the
+correct icon for the popup. Sanitized event facts: `appName=Snapchat`,
+`iconUpdate=true`, `payloadHash=eab7b4abdf74e9fa316635954f65657a`; the event ID
+contains Android package `com.snapchat.android`. Its resolved Mac path was
+`/var/folders/wr/11z9rgx12cb1nc486bpmqwmw0000gn/T/kcd-notif-icons-2297955330/eab7b4abdf74e9fa316635954f65657a.png`.
+The user-provided message text is intentionally omitted here.
+
+Codex inspected the file at that path: valid 76×76 RGBA PNG, but it is a
+generic green person silhouette, not the Snapchat app/launcher logo. The path is
+inside the user's Mac temp directory and will not exist in OpenCode's Linux
+container. Treat the visual inspection as evidence; do not assume this file is
+accessible to OpenCode.
+
+Update/implement only the focused task
+`docs/feature/kcdbar-native-notification-app-icon.md`: trace how the Android
+notification plugin selected these bytes, whether the KDE Connect protocol can
+provide the originating Android package's launcher icon separately, and how
+the existing popup attachment consumes the resolved bytes. The screenshot's
+right-side photo or this generic silhouette may be notification content, not
+the source app logo. Do not call it a correct Snapchat app icon. Do not treat
+`com.snapchat.android` as a macOS bundle identifier or query `NSWorkspace` with
+it. The left native banner identity icon remains KCDBar-owned; the attachment
+is the supported surface for remote source identity. If the phone-side
+protocol does not supply a launcher icon and this repository cannot obtain it,
+report the concrete protocol/sender change needed; do not hardcode app-name
+logos or scrape them.
+
+Keep prior scope: no custom popup and no card/action/reply, scrollbar, media,
+volume, device, settings, or layout changes. Do not include notification body,
+sender, or message content in diagnostics or this bridge. No source code was
+changed by Codex for this follow-up.
+
 ## OpenCode update — 2026-12-05 (native notification app identity icon)
 
 Investigated the blank native popup icon against source, the generated
@@ -963,6 +997,34 @@ Questions:
 4. What visible text/app identity does the popup show?
 5. How confident are you, and what visual detail supports that conclusion?
 
+## Codex visual inspection — 2026-12-05
+
+Inspected `docs/Screenshot 2026-12-05 at 18.29.41.png`.
+
+1. The placeholder is the **leading left application-identity icon**. It is not
+   an empty transparent hole: it shows a pale generic square/grid glyph rather
+   than an identifiable KCDBar or source-app logo.
+2. A source/content image is visible on the far right: a circular crop of a
+   car photo. The screenshot therefore does not show a wholly missing
+   attachment/image surface. It does not show a WhatsApp logo; the right-side
+   image appears to be notification content (likely the attached phone image),
+   not the app identity icon.
+3. The UI appears to be a transient macOS banner: a single floating rounded
+   card over the desktop with no Notification Center list/sidebar visible.
+4. Visible text identifies sender `Fawzan Saeed` and application `WhatsApp
+   Business`; preview reads `Fawzan Saeed: Vy`.
+5. Confidence is high that the left generic glyph is the complained-about
+   placeholder and that a separate image is rendered at right. Confidence is
+   medium-high that the right circular photo is the notification attachment;
+   its circular crop and placement support that, but the screenshot alone
+   cannot prove which native content field produced it.
+
+This visual evidence points to a missing/incorrect KCDBar bundle application
+icon for the left identity slot, while the source/content attachment is at
+least being rendered as the car photo. macOS does not let the per-notification
+source logo replace that leading app-identity slot. Keep the distinction clear
+in issue 011 and the native app-icon implementation report.
+
 Context for the verdict:
 
 - The popup is posted through `UNUserNotificationCenter`, not a custom KCDBar
@@ -977,3 +1039,19 @@ Context for the verdict:
   leading identity slot is bundle-owned.
 - OpenCode needs the visual verdict to distinguish a blank app-identity slot
   from a missing/blank attachment surface.
+
+### Communication Notifications research — 2026-12-05
+
+macOS can show the notification image in the leading slot through a
+communication notification (`INSendMessageIntent` +
+`UNNotificationContent.updating(from:)`), but it requires the restricted
+`com.apple.developer.usernotifications.communication` entitlement and a
+matching provisioning profile. KCDBar is ad-hoc signed, so it would silently
+fall back to the current notification.
+
+Even with the entitlement, macOS badges the sender image with a small app icon,
+so the app artifact is not fully removable. The feature is message/call-oriented
+and changes grouping, so it is not appropriate for every forwarded notification.
+
+No code changed. Details:
+`docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`.
