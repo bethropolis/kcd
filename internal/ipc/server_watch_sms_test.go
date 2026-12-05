@@ -208,8 +208,9 @@ func eventKeys(m map[events.EventType]events.Event) []events.EventType {
 	return out
 }
 
-// handleWatch subscribes only after the snapshot is written, so publishing
-// straight after the read races it.
+// The watch subscribes before writing the snapshot, but the initial writes are
+// still asynchronous from the test's perspective. Wait for the subscriber
+// before publishing in tests that expect a live event.
 func waitForSubscriber(t *testing.T, bus *events.Bus, typ events.EventType) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
