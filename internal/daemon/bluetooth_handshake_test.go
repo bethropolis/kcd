@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/pem"
 	"errors"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bethropolis/kcd/internal/bluetooth"
 	"github.com/bethropolis/kcd/internal/cert"
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
@@ -63,8 +65,8 @@ func TestHandleBluetoothConnectionAuthenticatesPeers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	errs := make(chan error, 2)
-	go func() { errs <- serverEnv.HandleBluetoothConnection(ctx, serverConn, true, "") }()
-	go func() { errs <- clientEnv.HandleBluetoothConnection(ctx, clientConn, false, "") }()
+	go func() { errs <- serverEnv.HandleBluetoothConnection(ctx, serverConn, "") }()
+	go func() { errs <- clientEnv.HandleBluetoothConnection(ctx, clientConn, "") }()
 	for range 2 {
 		if err := <-errs; err != nil {
 			t.Fatalf("handshake: %v", err)
@@ -90,6 +92,53 @@ func TestHandleBluetoothConnectionAuthenticatesPeers(t *testing.T) {
 	}
 	if serverDev.BluetoothAddress() != "AA:BB:CC:DD:EE:FF" {
 		t.Fatalf("server bluetooth address = %q", serverDev.BluetoothAddress())
+	}
+}
+
+func TestHandleBluetoothConnectionFailsWithoutReadCredit(t *testing.T) {
+	rawLocal, rawPeer := net.Pipe()
+	defer rawPeer.Close()
+
+	mux := bluetooth.NewMux(rawLocal)
+	defer mux.Close()
+
+	// Drain the mux's own version and initial default-channel credit, then
+	// send only a version frame. With no READ credit the identity write must
+	// hit its deadline instead of holding the link open.
+	preamble := make([]byte, 23+21)
+	if _, err := io.ReadFull(rawPeer, preamble); err != nil {
+		t.Fatalf("drain mux preamble: %v", err)
+	}
+	version := make([]byte, 23)
+	binary.BigEndian.PutUint16(version[1:3], 4)
+	binary.BigEndian.PutUint16(version[19:21], 1)
+	binary.BigEndian.PutUint16(version[21:23], 1)
+	if _, err := rawPeer.Write(version); err != nil {
+		t.Fatalf("write version: %v", err)
+	}
+
+	id := strings.Repeat("a", 32)
+	cfg := config.Defaults()
+	cfg.Network.HandshakeTimeout = "200ms"
+	env := &transportEnv{
+		bluetoothIdentity: bluetoothIdentityFor(t, id),
+		devices:           device.NewRegistry(nil),
+		plugins:           plugin.NewRegistry(log.Nop()),
+		localID:           id,
+		cfg:               cfg,
+		logger:            log.Nop(),
+	}
+	conn := transport.NewBluetoothConn(
+		bluetooth.NewStreamConn(mux.DefaultChannel(), bluetooth.Addr{}, bluetooth.Addr{Address: "AA:BB:CC:DD:EE:FF"}),
+		"AA:BB:CC:DD:EE:FF", nil,
+	)
+	start := time.Now()
+	err := env.HandleBluetoothConnection(context.Background(), conn, "")
+	if err == nil {
+		t.Fatal("handshake succeeded without read credit")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("handshake took %v, want it bounded by the handshake timeout", elapsed)
 	}
 }
 
@@ -138,7 +187,7 @@ func TestHandleBluetoothConnectionRejectsMissingCertificate(t *testing.T) {
 	defer cancel()
 	errs := make(chan error, 1)
 	go func() {
-		errs <- env.HandleBluetoothConnection(ctx, transport.NewBluetoothConn(serverRaw, "", nil), true, "")
+		errs <- env.HandleBluetoothConnection(ctx, transport.NewBluetoothConn(serverRaw, "", nil), "")
 	}()
 	clientConn := transport.NewBluetoothConn(clientRaw, "", nil)
 	if _, err := clientConn.ReadPacket(); err != nil {

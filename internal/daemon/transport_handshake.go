@@ -67,12 +67,19 @@ func (env *transportEnv) HandleNewConnection(ctx context.Context, conn *transpor
 }
 
 // HandleBluetoothConnection runs the certificate-in-identity handshake used by
-// the native Bluetooth transport. The RFCOMM server sends its identity first;
-// the client waits for it so the peer certificate is known before sending.
-func (env *transportEnv) HandleBluetoothConnection(ctx context.Context, conn *transport.Conn, incoming bool, expectedPeerID string) error {
-	if err := conn.SetReadDeadline(time.Now().Add(config.Duration(env.cfg.Network.HandshakeTimeout))); err != nil {
+// the native Bluetooth transport. Both directions write their identity while
+// reading the peer's: BlueZ's Profile1 callbacks do not say whether an RFCOMM
+// link was inbound or outbound, so two sides that dialled at the same time
+// would otherwise both wait to read and deadlock until the handshake timeout.
+func (env *transportEnv) HandleBluetoothConnection(ctx context.Context, conn *transport.Conn, expectedPeerID string) error {
+	deadline := time.Now().Add(config.Duration(env.cfg.Network.HandshakeTimeout))
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return fmt.Errorf("set bluetooth handshake write deadline: %w", err)
+	}
+	if err := conn.SetReadDeadline(deadline); err != nil {
 		return fmt.Errorf("set bluetooth handshake read deadline: %w", err)
 	}
+	defer conn.SetWriteDeadline(time.Time{})
 	defer conn.SetReadDeadline(time.Time{})
 
 	identity := env.bluetoothIdentity
@@ -80,26 +87,21 @@ func (env *transportEnv) HandleBluetoothConnection(ctx context.Context, conn *tr
 		identity = env.identity
 	}
 
-	var peerBody *protocol.IdentityBody
-	var peerCert *x509.Certificate
-	var err error
-	if incoming {
-		if err := conn.WritePacket(identity); err != nil {
-			return fmt.Errorf("failed to send bluetooth identity: %w", err)
-		}
-		peerBody, err = readPeerIdentity(conn)
-		if err == nil {
-			peerCert, err = validateBluetoothPeerIdentity(env.localID, peerBody, expectedPeerID)
-		}
-	} else {
-		peerBody, err = readPeerIdentity(conn)
-		if err == nil {
-			peerCert, err = validateBluetoothPeerIdentity(env.localID, peerBody, expectedPeerID)
-		}
-		if err == nil {
-			err = conn.WritePacket(identity)
-		}
+	// The identity carries only public metadata (device ID, name, capabilities,
+	// certificate), and BlueZ RequireAuthentication already binds the RFCOMM
+	// link to an OS-level bonded device. Sending it concurrently with the read
+	// is what lets a simultaneous pair of dials complete.
+	writeErr := make(chan error, 1)
+	go func() { writeErr <- conn.WritePacket(identity) }()
+
+	peerBody, err := readPeerIdentity(conn)
+	if err != nil {
+		return err
 	}
+	if err := <-writeErr; err != nil {
+		return fmt.Errorf("failed to send bluetooth identity: %w", err)
+	}
+	peerCert, err := validateBluetoothPeerIdentity(env.localID, peerBody, expectedPeerID)
 	if err != nil {
 		return err
 	}
