@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"syscall"
 	"time"
 )
 
@@ -17,6 +18,13 @@ type FDConn struct {
 // NewFDConn takes ownership of fd until Close. It returns nil for an invalid
 // descriptor; the caller must then close the original fd.
 func NewFDConn(fd uintptr, address string) *FDConn {
+	// BlueZ hands over a plain RFCOMM socket, which is normally blocking. Go
+	// only registers a non-blocking descriptor with the runtime poller, so a
+	// blocking fd would make SetDeadline return os.ErrNoDeadline and leave a
+	// stuck Read unbroken by Close. Set O_NONBLOCK before wrapping it.
+	if err := syscall.SetNonblock(int(fd), true); err != nil {
+		return nil
+	}
 	file := os.NewFile(fd, "bluetooth-rfcomm")
 	if file == nil {
 		return nil

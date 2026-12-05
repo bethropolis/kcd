@@ -59,7 +59,7 @@ func startBluetooth(ctx context.Context, env *transportEnv, certificate string) 
 func (env *transportEnv) handleBluetoothLink(ctx context.Context, link *bluetooth.Link) {
 	conn := transport.NewBluetoothConn(link.Conn, link.Address, nil)
 	conn.SetPayloadLink(link.Payload)
-	if err := env.HandleBluetoothConnection(ctx, conn, link.Incoming, ""); err != nil {
+	if err := env.HandleBluetoothConnection(ctx, conn, ""); err != nil {
 		env.logger.Warn("bluetooth: connection rejected",
 			log.String("address", link.Address),
 			log.Error(err))
@@ -92,7 +92,7 @@ func (env *transportEnv) DialBluetooth(ctx context.Context, address, expectedPee
 	conn.SetPayloadLink(link.Payload)
 	// Use the caller's lifetime for the session; the connect timeout only
 	// bounds BlueZ service discovery, not the device read/write loops.
-	if err := env.HandleBluetoothConnection(ctx, conn, false, expectedPeerID); err != nil {
+	if err := env.HandleBluetoothConnection(ctx, conn, expectedPeerID); err != nil {
 		_ = conn.Close()
 		return err
 	}
