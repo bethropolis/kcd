@@ -33,14 +33,20 @@ app compatibility notes live in the standalone repo.
 
 ## Current checkpoint
 
-The user requested a versioned KCDBar DMG release and synchronization of the
-daemon cleanup branch to `main`. The app workflow change is pushed to
-`faw7an/kcdbar` as `d082f9a`; its CI is running. The daemon cleanup already
-exists in main commit `3d11627`. `feat/macos-support` has now been fast-forwarded
-to the cleaned daemon `main` history; this feature branch is the current
-checkout for recording and pushing the branch synchronization. The next step
-is to push `feat/macos-support`, then fast-forward and push `main` if the feature
-branch has an additional handoff commit.
+The requested KCDBar DMG release and daemon branch synchronization are complete.
+KCDBar workflow commit `d082f9a` passed main run
+[47567005405](https://github.com/faw7an/kcdbar/actions/runs/47567005405) and
+versioned release run
+[47567305482](https://github.com/faw7an/kcdbar/actions/runs/47567305482). The
+private `v0.1.0` release includes arm64 and x86_64 DMGs, ZIPs, and checksums.
+
+Daemon `feat/macos-support` and `main` both point to pushed commit `589197e`.
+The existing extraction commit `3d11627` removes `macos/KCDBar`; the feature
+branch was fast-forwarded through that cleanup and then synced to main. Daemon
+workflow run
+[47567152284](https://github.com/faw7an/kcd/actions/runs/47567152284) passed.
+Only the user's logo deletion and untracked screenshot/logo artwork remain
+locally; they are untouched and uncommitted.
 
 The extraction is implemented and pushed to both `main` branches:
 
