@@ -20,11 +20,14 @@ var (
 
 func selectedVolumePath(body SftpBody, requested string) string {
 	value := requested
-	if value == "" && len(body.MultiPaths) > 0 {
-		value = body.MultiPaths[0]
-	}
-	if value == "" && body.Path != "/" {
-		value = body.Path
+	if value == "" {
+		if len(body.MultiPaths) > 0 {
+			value = body.MultiPaths[0]
+		} else {
+			// Some peers expose only "/" and no multi-path list. It is the
+			// sole usable volume; rejecting it makes their SFTP unusable.
+			value = body.Path
+		}
 	}
 	if value == "" || !path.IsAbs(value) || hasDotDotComponent(value) {
 		return ""

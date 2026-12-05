@@ -369,3 +369,22 @@ With short content and with enough notifications to overflow:
    unrelated layout changed.
 
 See [issue 012](features/issues/012-kcdbar-scrollbar-visible-on-overflow.md).
+
+## Repository bug hunt native checks (issue 013)
+
+1. Apple Silicon: use the Mac input path to scroll in multiple steps and type
+   non-Latin/Unicode text. Confirm no crash, correct direction/step scaling, and
+   correct characters. These exercise the non-variadic scroll binding and the
+   `CGEventKeyboardSetUnicodeString` pointer/count ABI.
+2. macOS SFTP: mount a peer that exposes only `/`, verify name resolution for
+   the `*.localhost` WebDAV URL, and confirm read-only remote writes remain
+   rejected.
+3. Validate the watch restart behavior: restart the daemon while a watcher is
+   connected; confirm a gap/resync and then live events rather than a silent
+   stream.
+4. Confirm SwiftUI has no state-update warnings while scrolling the panel and
+   that media collapse tracking still works.
+5. Recheck issues 011/012 notification-image and scrollbar behavior on the
+   current build.
+
+See `docs/review/kcd-repository-bughunt/IMPLEMENTATION.md`.

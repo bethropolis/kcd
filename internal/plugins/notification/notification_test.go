@@ -823,3 +823,35 @@ func TestNotificationPlugin_EventCarriesID(t *testing.T) {
 		t.Fatal("no notification event")
 	}
 }
+
+func TestTruncateUTF8DoesNotSplitRune(t *testing.T) {
+	s := "ab😀cd"
+	if got := truncateUTF8(s, 3); got != "ab" {
+		t.Fatalf("truncateUTF8(%q, 3) = %q, want %q", s, got, "ab")
+	}
+	if got := truncateUTF8(s, 6); got != "ab😀" {
+		t.Fatalf("truncateUTF8(%q, 6) = %q, want %q", s, got, "ab😀")
+	}
+	if got := truncateUTF8(s, 0); got != "" {
+		t.Fatalf("truncateUTF8(%q, 0) = %q, want empty", s, got)
+	}
+}
+
+func TestTruncateUTF8KeepsRuneBoundary(t *testing.T) {
+	cases := []struct {
+		in    string
+		limit int
+		want  string
+	}{
+		{"hello", 5, "hello"},
+		{"hello", 4, "hell"},
+		{"a🙂b", 4, "a"},
+		{"a🙂b", 5, "a🙂"},
+		{"🙂🙂", 5, "🙂"},
+	}
+	for _, tc := range cases {
+		if got := truncateUTF8(tc.in, tc.limit); got != tc.want {
+			t.Errorf("truncateUTF8(%q, %d) = %q, want %q", tc.in, tc.limit, got, tc.want)
+		}
+	}
+}

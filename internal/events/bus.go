@@ -299,6 +299,12 @@ func (b *Bus) Publish(typ EventType, deviceID string, payload any) {
 func (b *Bus) EventsSince(since uint64, filters ...EventType) ([]Event, bool) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	// A daemon restart resets the bus sequence. A client resuming with the old
+	// counter must receive a gap signal so it can request a fresh snapshot;
+	// otherwise every new event would look older than its cursor.
+	if since > b.seq {
+		return nil, true
+	}
 	if len(b.ring) == 0 || since == 0 {
 		return nil, false
 	}

@@ -67,6 +67,33 @@ func TestNamedFilterStillDeliversItsOwnTypes(t *testing.T) {
 	}
 }
 
+func TestWatchHandlesNotificationsKeepsDefaultEvents(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	logger := log.NewTest(t)
+	sock := filepath.Join(testutil.ShortTempDir(t), "watch-handles-default.sock")
+	srv := NewServer(sock, NewHandler(device.NewRegistry(nil), plugin.NewRegistry(logger), bus), logger)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = srv.Listen(ctx) }()
+	t.Cleanup(cancel)
+
+	conn := dialWatchPayload(t, sock, WatchPayload{Handles: []string{"notifications"}})
+	t.Cleanup(func() { conn.Close() })
+	rd := bufio.NewReader(conn)
+	_, _ = rd.ReadBytes('\n')
+	_, _ = rd.ReadBytes('\n')
+	waitForSubscriber(t, bus, events.TypeBatteryUpdate)
+
+	bus.Publish(events.TypeBatteryUpdate, "dev1", map[string]any{"charge": 42})
+	bus.Publish(events.TypeNotification, "dev1", map[string]any{"title": "hello"})
+	got := drainEvents(conn, rd, time.Second)
+	if _, ok := got[events.TypeBatteryUpdate]; !ok {
+		t.Fatalf("handles-only watch dropped default event: %v", eventKeys(got))
+	}
+	if _, ok := got[events.TypeNotification]; !ok {
+		t.Fatalf("handles-only watch dropped notification: %v", eventKeys(got))
+	}
+}
+
 func TestWatchHandlesNotificationsAddsFilterAndReleasesOwnership(t *testing.T) {
 	bus := events.NewBus(log.Nop())
 	logger := log.NewTest(t)

@@ -192,11 +192,6 @@ func mountNetFS(serverURL, mountPath, user, password string) (string, error) {
 		return "", errors.New("sftp: create NetFS mount options failed")
 	}
 	defer a.release(mountOptions)
-	flagsKey, err := a.cfString("MountFlags")
-	if err != nil {
-		return "", err
-	}
-	defer a.release(flagsKey)
 	var points uintptr
 	status := a.mount(remote, local, username, secret, options, mountOptions, &points)
 	if status != 0 {

@@ -4,6 +4,7 @@ package audio
 import (
 	"context"
 	"fmt"
+	"math"
 	"runtime"
 	"strconv"
 	"strings"
@@ -70,7 +71,7 @@ func (b *Backend) Read(ctx context.Context) (int, bool, error) {
 		if err != nil {
 			return 0, muted, fmt.Errorf("audio: parse wpctl volume: %w", err)
 		}
-		return int(value * 100), muted, nil
+		return int(math.Round(value * 100)), muted, nil
 	}
 	if b.name == "osascript" {
 		volumeOut, err := b.exec.Output(ctx, "osascript", "-e", "output volume of (get volume settings)")

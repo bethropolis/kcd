@@ -3,8 +3,10 @@ package macinput
 import (
 	"fmt"
 	"math"
+	"runtime"
 	"sync"
 	"unicode/utf16"
+	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
@@ -17,10 +19,10 @@ type point struct {
 type quartzAPI struct {
 	createMouseEvent    func(uintptr, uint32, point, uint32) uintptr
 	createKeyboardEvent func(uintptr, uint16, bool) uintptr
-	createScrollEvent   func(uintptr, uint32, uint32, int32, int32) uintptr
+	createScrollEvent   func(uintptr, uint32, uint32, int32, int32, int32) uintptr
 	createEvent         func(uintptr) uintptr
 	eventLocation       func(uintptr) point
-	keyboardUnicode     func(uintptr, uint32, []uint16)
+	keyboardUnicode     func(uintptr, uint64, unsafe.Pointer)
 	eventFlags          func(uintptr, uint64)
 	postEvent           func(uint32, uintptr)
 	release             func(uintptr)
@@ -52,7 +54,7 @@ func loadAPI() error {
 		}{
 			{graphics, "CGEventCreateMouseEvent", &api.createMouseEvent},
 			{graphics, "CGEventCreateKeyboardEvent", &api.createKeyboardEvent},
-			{graphics, "CGEventCreateScrollWheelEvent", &api.createScrollEvent},
+			{graphics, "CGEventCreateScrollWheelEvent2", &api.createScrollEvent},
 			{graphics, "CGEventCreate", &api.createEvent},
 			{graphics, "CGEventGetLocation", &api.eventLocation},
 			{graphics, "CGEventKeyboardSetUnicodeString", &api.keyboardUnicode},
@@ -165,7 +167,9 @@ func scroll(dx, dy float64) error {
 	if vertical == 0 && horizontal == 0 {
 		return nil
 	}
-	event := api.createScrollEvent(0, 1, 2, vertical, horizontal) // line units, vertical and horizontal axes
+	// CGEventCreateScrollWheelEvent2 avoids the C variadic ABI; line units,
+	// vertical and horizontal axes.
+	event := api.createScrollEvent(0, 1, 2, vertical, horizontal, 0)
 	if event == 0 {
 		return fmt.Errorf("macinput: create scroll event")
 	}
@@ -201,6 +205,9 @@ func key(code uint16, down bool, modifiers Modifiers) error {
 func typeText(text string, modifiers Modifiers) error {
 	for _, r := range text {
 		units := utf16.Encode([]rune{r})
+		if len(units) == 0 {
+			continue
+		}
 		for _, down := range []bool{true, false} {
 			if err := loadAPI(); err != nil {
 				return err
@@ -210,7 +217,10 @@ func typeText(text string, modifiers Modifiers) error {
 				return fmt.Errorf("macinput: create text event")
 			}
 			api.eventFlags(event, uint64(modifiers))
-			api.keyboardUnicode(event, uint32(len(units)), units)
+			// CGEventKeyboardSetUnicodeString takes UniCharCount (unsigned
+			// long) and a pointer; keep the Go buffer alive through the call.
+			api.keyboardUnicode(event, uint64(len(units)), unsafe.Pointer(&units[0]))
+			runtime.KeepAlive(units)
 			api.postEvent(0, event)
 			api.release(event)
 		}

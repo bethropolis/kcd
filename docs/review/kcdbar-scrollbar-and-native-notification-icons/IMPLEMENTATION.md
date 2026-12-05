@@ -119,3 +119,12 @@ scroll hierarchy. No Go code changed in this follow-up.
    not expose a per-notification replacement API for it.
 
 Keep issues 011 and 012 open until these native checks are recorded.
+
+## Bug-hunt overlap
+
+- The scroll-offset probe now coalesces updates and publishes them on the next
+  run-loop turn, avoiding SwiftUI state mutation while `updateNSView` is
+  executing (bug-hunt finding 21).
+- Native attachment input is copied to an app-owned temporary PNG before
+  `UNNotificationAttachment` creation, so daemon cache ownership/lifetime
+  cannot invalidate the OS input (bug-hunt finding 22).

@@ -79,13 +79,13 @@ monogram/popup still lacks the image, collect the evidence listed in the
 issue/review (Android version, per-app image permission, daemon/KCDBar debug
 logs).
 
-Most recent OpenCode task: audit and address the user-provided repository bug
-hunt in
-[`docs/feature/kcd-repository-bughunt.md`](docs/feature/kcd-repository-bughunt.md).
-Treat each supplied finding as a lead and verify it against current code before
-editing; the review is static and no tests/builds were run for it. Keep prior
-KCDBar scrollbar/native-notification issues 011/012 open and preserve their
-brief; coordinate any overlap rather than dropping them.
+Repository bug hunt implemented and recorded at
+[`docs/review/kcd-repository-bughunt/IMPLEMENTATION.md`](docs/review/kcd-repository-bughunt/IMPLEMENTATION.md)
+and
+[`docs/features/issues/013-repository-bughunt-confirmed-findings.md`](docs/features/issues/013-repository-bughunt-confirmed-findings.md).
+Confirmed Linux-capable findings are fixed with tests; native Apple Silicon
+ABI, NetFS/name resolution, and live KCDBar 011/012 visuals remain for Mac
+verification.
 
 Prior KCDBar UI task: implement the focused brief
 [`docs/feature/kcdbar-scrollbar-and-native-notification-icons.md`](docs/feature/kcdbar-scrollbar-and-native-notification-icons.md),

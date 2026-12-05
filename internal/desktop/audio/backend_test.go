@@ -10,7 +10,10 @@ import (
 	"github.com/bethropolis/kcd/internal/sysexec"
 )
 
-type audioRunner struct{ calls [][]string }
+type audioRunner struct {
+	calls        [][]string
+	volumeOutput string
+}
 
 func (r *audioRunner) LookPath(name string) (string, error) {
 	if name == "wpctl" {
@@ -20,6 +23,9 @@ func (r *audioRunner) LookPath(name string) (string, error) {
 }
 func (r *audioRunner) Output(_ context.Context, name string, args ...string) ([]byte, error) {
 	if name == "wpctl" && len(args) > 0 && args[0] == "get-volume" {
+		if r.volumeOutput != "" {
+			return []byte(r.volumeOutput), nil
+		}
 		return []byte("Volume: 0.42 [MUTED]"), nil
 	}
 	return nil, errors.New("unexpected output call")
@@ -98,5 +104,14 @@ func TestDarwinBackendReadSetAndMissingValue(t *testing.T) {
 	runner.volumeOutput = "missing value\n"
 	if _, _, err := backend.Read(context.Background()); err == nil {
 		t.Fatal("Read accepted missing value")
+	}
+}
+
+func TestWPCTLVolumeRoundsRepresentablePercentage(t *testing.T) {
+	runner := &audioRunner{volumeOutput: "Volume: 0.29"}
+	backend := NewForOS("linux", sysexec.New(runner))
+	volume, muted, err := backend.Read(context.Background())
+	if err != nil || volume != 29 || muted {
+		t.Fatalf("Read = %d, %t, %v; want 29, false", volume, muted, err)
 	}
 }

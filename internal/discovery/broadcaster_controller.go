@@ -26,9 +26,10 @@ type BroadcasterController struct {
 	shouldReduce   func() bool
 	logger         log.Logger
 
-	mu      sync.Mutex
-	running bool
-	cancel  context.CancelFunc
+	mu         sync.Mutex
+	running    bool
+	cancel     context.CancelFunc
+	generation uint64
 	// ownedCtx runs the owned loop, retained so a late browse starter can
 	// attach to a running owner instead of waiting out the cycle.
 	ownedCtx context.Context
@@ -99,6 +100,8 @@ func (bc *BroadcasterController) StartOwned(parentCtx context.Context, owner str
 	bc.cancel = cancel
 	bc.running = true
 	bc.ownedCtx = ctx
+	bc.generation++
+	generation := bc.generation
 
 	b := &Broadcaster{
 		identityPacket: bc.identityPacket,
@@ -111,7 +114,14 @@ func (bc *BroadcasterController) StartOwned(parentCtx context.Context, owner str
 	go func() {
 		b.Run(ctx, bc.shouldReduce)
 		bc.mu.Lock()
-		bc.running = false
+		// A Stop followed by another Start can install a newer run before this
+		// goroutine exits. Only the run that still owns the generation may
+		// clear shared state.
+		if bc.generation == generation {
+			bc.running = false
+			bc.cancel = nil
+			bc.ownedCtx = nil
+		}
 		bc.mu.Unlock()
 	}()
 	if bc.browseStarter != nil {

@@ -209,6 +209,7 @@ Safe to call even if already unmounted (returns error in that case).`,
 			Name:      "browse",
 			Usage:     "Request fresh credentials and browse or mount a storage volume",
 			ArgsUsage: "<device-id> [volume-index|volume-name|volume-path]",
+			Flags:     readOnlyFlags(),
 			Description: `Request fresh SFTP credentials from the phone and either list
 available volumes or mount a specific one.
 
