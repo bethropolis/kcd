@@ -327,3 +327,26 @@ func TestTruncateDisplayUTF8KeepsRuneBoundary(t *testing.T) {
 		t.Fatalf("truncateDisplayUTF8 = %q, want a🙂", got)
 	}
 }
+
+func TestSaveIndexRoundTripLeavesNoTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	idx := map[string]indexEntry{
+		"uid-1": {Name: "Ada", Phones: []string{"123"}, Fetched: true},
+	}
+	if err := saveIndex(dir, idx); err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadIndex(dir)
+	if got := loaded["uid-1"].Name; got != "Ada" {
+		t.Fatalf("loaded name = %q, want Ada", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".index-") {
+			t.Fatalf("temporary index file left behind: %s", entry.Name())
+		}
+	}
+}
