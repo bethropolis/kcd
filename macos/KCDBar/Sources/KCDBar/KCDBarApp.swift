@@ -116,7 +116,27 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
     private var globalClickMonitor: Any?
     private var isPanelOpen: Bool { model?.isPanelOpen ?? false }
 
+    /// Reports the running bundle and its icon metadata. Native notification
+    /// identity comes from this bundle, not from the notification payload, so
+    /// a missing icon here is the difference between a blank system identity
+    /// slot and a missing remote-source attachment.
+    private func logBundleIdentity() {
+        let bundle = Bundle.main
+        let iconFile = bundle.object(forInfoDictionaryKey: "CFBundleIconFile") as? String
+        let iconName = bundle.object(forInfoDictionaryKey: "CFBundleIconName") as? String
+        var iconResource = "nil"
+        if let iconFile {
+            let name = (iconFile as NSString).deletingPathExtension
+            let ext = (iconFile as NSString).pathExtension
+            iconResource = bundle.path(forResource: iconFile, ofType: nil)
+                ?? bundle.path(forResource: name, ofType: ext.isEmpty ? "icns" : ext)
+                ?? "nil"
+        }
+        NSLog("KCDBar: bundle identity path=\(bundle.bundleURL.path) id=\(bundle.bundleIdentifier ?? "nil") iconFile=\(iconFile ?? "nil") iconName=\(iconName ?? "nil") iconResource=\(iconResource)")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
+        logBundleIdentity()
         statusItem = NSStatusBar.system.statusItem(withLength: 42)
         model = KCDBarModel()
         model.notifications.onOpenPanel = { [weak self] in

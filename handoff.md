@@ -87,6 +87,16 @@ Confirmed Linux-capable findings are fixed with tests; native Apple Silicon
 ABI, NetFS/name resolution, and live KCDBar 011/012 visuals remain for Mac
 verification.
 
+Current task: fix the blank native notification application icon using
+[`docs/feature/kcdbar-native-notification-app-icon.md`](docs/feature/kcdbar-native-notification-app-icon.md).
+Source inspection confirms remote notifications use
+`UNUserNotificationCenter`, not a custom popup. The source `Info.plist` has no
+app icon key and `Resources` has no visible app icon asset; verify the built and
+installed bundle/process before concluding this is the cause. Distinguish the
+system-owned KCDBar app identity from the remote source image attachment. Do not
+invent an icon asset. Scrollbar issue 012 remains open and is out of scope for
+this task.
+
 Prior KCDBar UI task: implement the focused brief
 [`docs/feature/kcdbar-scrollbar-and-native-notification-icons.md`](docs/feature/kcdbar-scrollbar-and-native-notification-icons.md),
 which reopens issue 012 (scrollbar still visible) and resumes issue 011 (native
@@ -224,3 +234,21 @@ and report actual results; do not claim native Mac/device checks that did not
 run. Keep issue reports under `docs/features/issues/` as an audit trail, updating
 them with resolutions and actual check results. Stop for user review; do not
 push or merge unless separately asked.
+
+## Native notification app identity icon (issue 011)
+
+The blank leading icon in the native popup is the KCDBar application identity
+slot, and the bundle has no icon: `Resources/` holds only `Info.plist` with no
+`CFBundleIconFile`/`CFBundleIconName`, `build-app.sh` copies no resources, the
+built `dist/KCDBar.app` has no `Contents/Resources`, and no image asset exists in
+the tree or git history. The remote image remains attachment-only.
+
+Blocked on approved artwork. Proposed fix: add a project-owned `1024×1024`
+master as `macos/KCDBar/Resources/AppIcon.icns`, copy it into
+`Contents/Resources/` from `build-app.sh`, set `CFBundleIconFile=AppIcon`, and
+re-sign. Do not fabricate or scrape a logo.
+
+A sanitized launch log now reports the running bundle path/identifier and icon
+metadata. Report:
+`docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`.
+Issue 011 stays open for native verification.

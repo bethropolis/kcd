@@ -125,3 +125,55 @@ slot remains KCDBar's app icon and cannot be replaced per notification. A
 `UNNotificationAttachment` is a separate surface that macOS may show in the
 banner or only in the expanded Notification Center entry. The issue stays open
 until the current build's logs and both surfaces are tested on macOS.
+
+## Presentation-path clarification — 2026-12-05
+
+Current source inspection confirms remote notification popups are posted by
+`NotificationController` through `UNUserNotificationCenter`; they are not a
+custom KCDBar popup window. The in-panel card is a separate SwiftUI view. The
+native leading icon is KCDBar's posting-app identity; remote app artwork can
+only be attached as notification content where macOS renders it.
+
+The source `Resources/Info.plist` declares bundle identifier
+`io.github.bethropolis.kcd.KCDBar` but no `CFBundleIconFile` or
+`CFBundleIconName`, and the source Resources directory has no visible `.icns`
+or AppIcon asset catalog. `build-app.sh` copies that plist into the bundle.
+Treat this as a likely reason for the blank native application identity icon,
+but verify the exact built/installed app and running process before concluding.
+No approved KCDBar icon asset was found in the source tree during this
+inspection; do not fabricate one.
+
+Focused implementation brief:
+[`kcdbar-native-notification-app-icon.md`](../../feature/kcdbar-native-notification-app-icon.md).
+Issue 012 scrollbar behavior is explicitly outside that brief and remains open.
+
+## Bundle icon root cause — 2026-12-05
+
+The blank native popup identity square is explained by the KCDBar bundle, not by
+the source-image attachment:
+
+- `Resources/Info.plist` has no `CFBundleIconFile` or `CFBundleIconName`.
+- `Resources/` contains only `Info.plist`; there is no `.icns`, `.xcassets`, or
+  `AppIcon.appiconset`.
+- `scripts/build-app.sh` copies only the executable and plist, so the built
+  `dist/KCDBar.app/Contents/` has no `Resources` directory.
+- No icon image exists anywhere in the working tree or git history.
+
+macOS owns the leading notification identity icon and resolves it from the
+posting bundle, so an icon-less KCDBar shows a blank/generic square even when
+the phone image attachment is delivered. The remote image remains an
+attachment-only surface.
+
+No approved KCDBar artwork exists, and the brief forbids fabricating or scraping
+a logo. The fix is blocked on a project-owned `1024×1024` icon master (or full
+`.icns`/asset catalog). Once supplied, it should live at
+`macos/KCDBar/Resources/AppIcon.icns`, be copied into `Contents/Resources/` by
+`build-app.sh`, and be referenced by `CFBundleIconFile`.
+
+A sanitized launch log now reports the running bundle path, identifier, icon
+keys, and resolved icon resource to confirm the installed bundle on macOS.
+This issue stays open until an approved icon is wired in and the native popup
+is verified.
+
+Report:
+[`docs/review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md`](../../review/kcdbar-native-notification-app-icon/IMPLEMENTATION.md).
