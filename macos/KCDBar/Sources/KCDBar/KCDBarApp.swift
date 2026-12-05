@@ -356,13 +356,22 @@ final class KCDBarAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate
             .foregroundColor: NSColor.labelColor,
         ]
         let title = NSMutableAttributedString(string: batteryText, attributes: titleAttributes)
-        if battery?.charging == true,
-           let bolt = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Charging") {
-            title.append(NSAttributedString(string: " ", attributes: titleAttributes))
-            let attachment = NSTextAttachment()
-            attachment.image = bolt
-            attachment.bounds = NSRect(x: 0, y: 0, width: 9, height: 11)
-            title.append(NSAttributedString(attachment: attachment))
+        if battery?.charging == true {
+            let symbol = NSImage(systemSymbolName: "bolt.fill", accessibilityDescription: "Charging")
+            let configuration = NSImage.SymbolConfiguration(paletteColors: [.systemGreen])
+            if let bolt = symbol?.withSymbolConfiguration(configuration) {
+                title.append(NSAttributedString(string: " ", attributes: titleAttributes))
+                let attachment = NSTextAttachment()
+                let boltSize = NSSize(width: 9, height: 11)
+                // Text attachments sit on the baseline by default, which pushes
+                // the bolt above the digits. Center it on the cap height instead.
+                let capHeight = (titleAttributes[.font] as? NSFont)?.capHeight ?? 8
+                bolt.isTemplate = false
+                attachment.image = bolt
+                attachment.bounds = NSRect(x: 0, y: (capHeight - boltSize.height) / 2,
+                                           width: boltSize.width, height: boltSize.height)
+                title.append(NSAttributedString(attachment: attachment))
+            }
         }
         button.attributedTitle = title
         statusItem.length = NSStatusItem.variableLength
