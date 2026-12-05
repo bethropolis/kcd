@@ -579,3 +579,20 @@ diagnostics were added: icon-update received/applied, unknown-notification,
 loading path, invalid path, and decode failure. Rebuild KCDBar and capture those
 unified logs to separate the remaining app render bug from the Android source
 limitation. No app-name mapping or synthetic logo was added.
+
+## OpenCode update — 2026-12-05 (native banner icon)
+
+The user clarified that the KCDBar card now shows the logo but the native macOS
+popup still lacks it. `UNNotificationContent` has no per-notification leading
+app-icon override, so the supported path is an image attachment.
+
+Implemented: when an initial notification declares `payloadHash`, the native
+banner waits up to 2 s for the asynchronous `iconPath` follow-up, then attaches
+the validated cached image with `UNNotificationAttachment`. The card is visible
+immediately; only the native banner waits. If no icon arrives, the banner posts
+after the bounded wait without a fabricated logo. Icon follow-ups remain
+banner-free.
+
+The leading banner icon remains KCDBar's app icon; the attachment carries the
+phone image. Native macOS verification remains, including whether the source
+image is the notification status glyph or a launcher-style large icon.

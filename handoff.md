@@ -53,10 +53,13 @@ verification remains.
 Issue 009's authentic icon follow-up is code-fixed at the update path: the
 daemon remembers the last validated icon per `deviceID|notificationID` and
 reuses it when Android omits the payload/hash; KCDBar preserves icon fields on
-same-ID updates. Sanitized diagnostics and tests were added. Snapchat/macOS
-verification remains; if the monogram persists, collect the evidence listed in
-the issue/review (Android version, per-app image permission, daemon/KCDBar
-debug logs).
+same-ID updates. Sanitized diagnostics and tests were added. The panel card now
+shows the source image; the native banner was extended to attach the validated
+cached image after a bounded wait for the icon follow-up (the leading macOS app
+icon itself cannot be overridden). Snapchat/macOS verification remains; if the
+monogram/popup still lacks the image, collect the evidence listed in the
+issue/review (Android version, per-app image permission, daemon/KCDBar debug
+logs).
 
 All KCDBar/Swift work still needs a macOS build and native checks; media
 003/004/005, notifications, and the SFTP checklist remain pending there.

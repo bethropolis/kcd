@@ -128,3 +128,22 @@ the user expects. KCDBar should display the supplied glyph when it arrives and
 fall back only for absent/invalid data. Additional unified-log diagnostics were
 added to determine whether the card receives/merges/applies the follow-up before
 concluding that the remaining issue is purely a source limitation.
+
+## Native banner attachment
+
+The user confirmed the KCDBar panel card shows the source image but the native
+macOS banner has no logo. `UNNotificationContent` cannot replace the posting
+app's leading banner icon, so the supported path is an image attachment.
+
+- `NotificationController` waits up to 2 s only when the initial notification
+  declared an icon (`payloadHash`) but the asynchronous `iconPath` follow-up has
+  not arrived yet.
+- It validates the cached file (regular, 1–1 MiB) and attaches it with
+  `UNNotificationAttachment` when posting the native banner.
+- If no icon arrives, the banner posts after the bounded wait without an
+  attachment. The panel card never waits.
+- Icon follow-ups remain banner-free, preventing duplicate banners/sounds.
+
+The leading banner icon stays KCDBar's app icon; the attachment carries the
+phone-provided image. Native macOS verification must confirm that Notification
+Center displays the attachment and that no duplicate banner appears.

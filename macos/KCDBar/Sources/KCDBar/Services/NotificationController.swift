@@ -77,7 +77,7 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
                 appIconPath: payload.iconPath
             )
             guard !item.silent else { return }
-            Task { await post(item) }
+            Task { await postWhenIconReady(item) }
         case .notificationCanceled:
             guard let payload = try? event.decodePayload(NotificationCanceledPayload.self) else { return }
             configuredCenter()?.removeDeliveredNotifications(withIdentifiers: [identifier(deviceID: deviceID, notificationID: payload.id)])
@@ -316,10 +316,34 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
         }
     }
 
+    /// A native banner is posted only once. When the phone declared an icon but
+    /// the asynchronous fetch has not finished yet, wait briefly so the
+    /// notification attachment can include the source app image. The card
+    /// itself is already visible; this delay applies only to the native banner.
+    private func postWhenIconReady(_ item: KCDRemoteNotification) async {
+        var item = item
+        if item.appIconPath == nil, item.payloadHash != nil {
+            let deadline = Date().addingTimeInterval(2)
+            while item.appIconPath == nil && Date() < deadline && !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(40))
+                guard let updated = store.state.notifications.first(where: { $0.id == item.id }) else {
+                    return
+                }
+                item = updated
+            }
+        }
+        guard store.state.notifications.contains(where: { $0.id == item.id }) else { return }
+        await post(item)
+    }
+
     private func post(_ item: KCDRemoteNotification) async {
         guard let center = configuredCenter(), await ensureAuthorized(center) else { return }
 
         let content = UNMutableNotificationContent()
+        if let iconPath = item.appIconPath, let url = validatedIconURL(iconPath),
+           let attachment = try? UNNotificationAttachment(identifier: "kcd-icon", url: url, options: nil) {
+            content.attachments = [attachment]
+        }
         content.title = item.title.isEmpty ? item.appName : item.title
         content.subtitle = item.title.isEmpty ? "" : item.appName
         content.body = item.text.isEmpty ? (item.ticker ?? "") : item.text
@@ -334,6 +358,18 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
             trigger: nil
         )
         try? await center.add(request)
+    }
+
+    private func validatedIconURL(_ path: String) -> URL? {
+        guard !path.isEmpty else { return nil }
+        let url = URL(fileURLWithPath: path)
+        guard url.isFileURL,
+              let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+              values.isRegularFile == true,
+              let size = values.fileSize, size > 0, size <= 1_048_576 else {
+            return nil
+        }
+        return url
     }
 
     private func identifier(deviceID: String, notificationID: String) -> String {
