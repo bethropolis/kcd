@@ -342,6 +342,7 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
     ) -> (attachment: UNNotificationAttachment, isFallback: Bool)? {
         if let iconPath = item.appIconPath,
            let source = KCDNotificationAttachmentPolicy.sourceImageURL(iconPath) {
+            logSourceImageMetadata(source)
             if let copied = copiedAttachmentURL(from: source),
                let attachment = makeAttachment(url: copied) {
                 return (attachment, false)
@@ -358,6 +359,17 @@ final class NotificationController: NSObject, ObservableObject, @preconcurrency 
             return (attachment, true)
         }
         return nil
+    }
+
+    /// Logs decode metadata only; the cache path and notification text stay out
+    /// of the log because the path embeds the user's home directory.
+    private func logSourceImageMetadata(_ url: URL) {
+        guard let image = NSImage(contentsOf: url),
+              let representation = image.representations.first else {
+            NSLog("KCDBar: native source image failed to decode")
+            return
+        }
+        NSLog("KCDBar: native source image pixels \(representation.pixelsWide)x\(representation.pixelsHigh)")
     }
 
     private func makeAttachment(url: URL) -> UNNotificationAttachment? {
