@@ -130,6 +130,7 @@ struct NotificationCardView: View {
         .animation(reduceMotion ? nil : .easeOut(duration: 0.16), value: isHovered)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: isExpanded)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.16), value: isMessageExpanded)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: isDismissing)
         .onChange(of: isExpanded) { _, expanded in
             if expanded {
                 DispatchQueue.main.async { replyFocused = true }
@@ -143,24 +144,22 @@ struct NotificationCardView: View {
         .accessibilityElement(children: .contain)
     }
 
-    @ViewBuilder
     private var dismissControl: some View {
-        if isDismissing {
-            ProgressView()
-                .controlSize(.small)
+        // Keep the same X in the same frame while the request is in flight.
+        // Replacing it with a spinner changes the control's identity and
+        // produces the flicker reported when closing a card.
+        Button(action: onDismiss) {
+            Image(systemName: "xmark")
+                .font(.system(size: 10, weight: .semibold))
                 .frame(width: 24, height: 24)
-                .accessibilityLabel("Dismissing notification")
-        } else {
-            Button(action: onDismiss) {
-                Image(systemName: "xmark")
-                    .font(.system(size: 10, weight: .semibold))
-                    .frame(width: 24, height: 24)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .foregroundStyle(.secondary)
-            .accessibilityLabel("Dismiss \(parts.header) notification")
+                .contentShape(Rectangle())
         }
+        .buttonStyle(.plain)
+        .foregroundStyle(.secondary)
+        .opacity(isDismissing ? 0.45 : 1)
+        .disabled(isDismissing)
+        .accessibilityLabel("Dismiss \(parts.header) notification")
+        .accessibilityValue(isDismissing ? "Dismissing" : "")
     }
 
     private var replyButton: some View {

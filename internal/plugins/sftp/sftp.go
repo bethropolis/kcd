@@ -74,21 +74,40 @@ func (p *SftpPlugin) OnDisconnect(dev device.Peer) {
 	// rather than surviving every disconnect untouched. A native mount left
 	// by a previous daemon session has no live session but is still released
 	// through nativeMountCandidate.
-	//
+	p.mu.RLock()
+	_, liveNative := p.nativeMounts[deviceID]
+	p.mu.RUnlock()
+	mountPoint := p.MountedPath(deviceID)
+	candidate := p.nativeMountCandidate(deviceID)
+	needUnmount := mountPoint != "" || candidate != ""
+	if !liveNative && !needUnmount {
+		return
+	}
+
 	// Resolving the path is cheap (Getfsstat with MNT_NOWAIT); releasing it is
 	// not. A wedged network or FUSE mount can block umount indefinitely, and
 	// this callback runs on the disconnect path before device.disconnected is
 	// published. Start the release and return so the bar learns the device is
 	// gone even when an unmount never completes.
-	if p.MountedPath(deviceID) == "" && p.nativeMountCandidate(deviceID) == "" {
-		return
-	}
 	p.logger.Info("device disconnected, cleaning up SFTP mount",
 		log.String("device_id", deviceID),
 	)
+	if !needUnmount {
+		// A native session can exist while its mount is still being
+		// established. It still must not survive the disconnect, or its
+		// reconnect loop could revive the volume later.
+		go p.stopNativeMount(deviceID)
+		return
+	}
+	// Register the release synchronously so an immediate reconnect cannot
+	// start a new mount before cleanup is visible in waitForUnmount.
 	call := p.beginUnmount(deviceID)
-	ctx, cancel := context.WithTimeout(context.Background(), disconnectCleanupBudget)
 	go func() {
+		// unmountNow stops the process-owned WebDAV/SSH session before
+		// releasing the kernel entry. Left alive, its reconnect loop would
+		// revive the mount when the phone returns, which is exactly the
+		// automatic remount the user does not want.
+		ctx, cancel := context.WithTimeout(context.Background(), disconnectCleanupBudget)
 		defer cancel()
 		select {
 		case <-call.done:

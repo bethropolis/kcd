@@ -39,15 +39,15 @@ final class PairingController {
         }
     }
 
-    func accept(deviceID: String) {
-        perform(deviceID: deviceID) {
+    func accept(deviceID: String, completion: ((Result<Void, Error>) -> Void)? = nil) {
+        perform(deviceID: deviceID, completion: completion) {
             _ = try await self.client.pair(deviceID: deviceID)
             self.deviceStore.pairingAccepted(deviceID: deviceID)
         }
     }
 
-    func refuse(deviceID: String) {
-        perform(deviceID: deviceID) {
+    func refuse(deviceID: String, completion: ((Result<Void, Error>) -> Void)? = nil) {
+        perform(deviceID: deviceID, completion: completion) {
             _ = try await self.client.pair(deviceID: deviceID, reject: true)
             self.deviceStore.pairingRefused(deviceID: deviceID)
         }
@@ -60,17 +60,33 @@ final class PairingController {
         }
     }
 
-    private func perform(deviceID: String, operation: @escaping () async throws -> Void) {
-        guard busyDeviceID == nil else { return }
+    private func perform(deviceID: String,
+                         completion: ((Result<Void, Error>) -> Void)? = nil,
+                         operation: @escaping () async throws -> Void) {
+        guard busyDeviceID == nil else {
+            completion?(.failure(PairingControllerError.busy))
+            return
+        }
         error = nil
         busyDeviceID = deviceID
         Task {
-            defer { busyDeviceID = nil }
             do {
                 try await operation()
+                busyDeviceID = nil
+                completion?(.success(()))
             } catch {
                 self.error = error.localizedDescription
+                busyDeviceID = nil
+                completion?(.failure(error))
             }
         }
+    }
+}
+
+private enum PairingControllerError: LocalizedError {
+    case busy
+
+    var errorDescription: String? {
+        "Another pairing action is already in progress."
     }
 }

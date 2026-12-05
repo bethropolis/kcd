@@ -88,6 +88,35 @@ func TestMountedPathDoesNotAdoptStaleNativeVolume(t *testing.T) {
 	}
 }
 
+func TestMountedPathIgnoresCachedNativeVolumeWithoutLiveSession(t *testing.T) {
+	deviceID := "9a5c23ea_7195_4da1_b766_282b7256a02d"
+	p := newTestPlugin(t, t.TempDir())
+	mountPath := filepath.Join("/Volumes", nativeVolumeHost("Bethro", deviceID))
+	useFakeMountTable(t, "webdav "+mountPath+" webdav rw 0 0\n")
+	p.mountPoints[deviceID] = mountPath
+
+	// The process-owned WebDAV server is gone, so a reconnect must not see a
+	// live mount left in the cache and show Unmount.
+	if got := p.MountedPath(deviceID); got != "" {
+		t.Fatalf("MountedPath()=%q, want no cached native mount without a live session", got)
+	}
+}
+
+func TestMountedPathClearsCachedNativeVolumeWhenKernelDropped(t *testing.T) {
+	deviceID := "9a5c23ea_7195_4da1_b766_282b7256a02d"
+	p := newTestPlugin(t, t.TempDir())
+	mountPath := filepath.Join("/Volumes", nativeVolumeHost("Bethro", deviceID))
+	useFakeMountTable(t, "proc /proc proc rw 0 0\n")
+	p.mountPoints[deviceID] = mountPath
+
+	if got := p.MountedPath(deviceID); got != "" {
+		t.Fatalf("MountedPath()=%q, want empty after the kernel dropped the mount", got)
+	}
+	if _, cached := p.mountPoints[deviceID]; cached {
+		t.Fatal("stale native cache entry was not cleared")
+	}
+}
+
 func TestNativeMountCandidateFindsMountWithoutDeviceName(t *testing.T) {
 	deviceID := "9a5c23ea_7195_4da1_b766_282b7256a02d"
 	p := newTestPlugin(t, t.TempDir())

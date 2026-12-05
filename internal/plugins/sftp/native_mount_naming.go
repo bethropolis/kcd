@@ -64,6 +64,17 @@ func nativeVolumeSuffix(deviceID string) string {
 	return fmt.Sprintf("-kcd-%x.localhost", id[:8])
 }
 
+// isKcdNativeMountPath reports whether path is a kcd-owned native volume for
+// deviceID. It deliberately ignores whether a live WebDAV session exists.
+func isKcdNativeMountPath(path, deviceID string) bool {
+	if path == "" || deviceID == "" {
+		return false
+	}
+	clean := filepath.Clean(path)
+	return filepath.Dir(clean) == "/Volumes" &&
+		strings.HasSuffix(filepath.Base(clean), nativeVolumeSuffix(deviceID))
+}
+
 // isKcdNativeMount scopes startup cleanup to the exact WebDAV names and
 // location kcd creates under /Volumes. It must never match an unrelated
 // WebDAV mount.

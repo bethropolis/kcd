@@ -162,6 +162,20 @@ func TestOnDisconnectEvictsCredentialsImmediately(t *testing.T) {
 	}
 }
 
+func TestIsKcdNativeMountPathScopesByDevice(t *testing.T) {
+	deviceID := "phone-0123456789abcdef"
+	path := filepath.Join("/Volumes", nativeVolumeHost("Phone", deviceID))
+	if !isKcdNativeMountPath(path, deviceID) {
+		t.Fatalf("native path %q not identified for its device", path)
+	}
+	if isKcdNativeMountPath(path, "other-0123456789abcdef") {
+		t.Fatal("native path matched a different device")
+	}
+	if isKcdNativeMountPath(filepath.Join("/Volumes", "unrelated"), deviceID) {
+		t.Fatal("unrelated volume matched a kcd device")
+	}
+}
+
 func TestSshfsHint(t *testing.T) {
 	tests := []struct {
 		name    string

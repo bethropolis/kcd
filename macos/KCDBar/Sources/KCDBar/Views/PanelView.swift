@@ -29,7 +29,7 @@ struct PanelView: View {
     @State private var replies = KCDNotificationReplyModel()
     @State private var expandedNotificationID: String?
     @State private var hoveredNotificationID: String?
-    @State private var dismissingNotificationIDs = Set<String>()
+    @State private var dismissalState = KCDNotificationDismissalState()
     @State private var selectedMediaDeviceID: String?
     @State private var mediaPageDirection = 1
     @State private var lastMediaPageAt: Date?
@@ -494,7 +494,7 @@ struct PanelView: View {
                     phase: replies.phase(for: item.id),
                     isExpanded: expandedNotificationID == item.id,
                     isHovered: hoveredNotificationID == item.id,
-                    isDismissing: dismissingNotificationIDs.contains(item.id),
+                    isDismissing: dismissalState.contains(item.id),
                     canSend: replies.canSend(for: item.id, requestReplyID: item.requestReplyId),
                     onToggleReply: { toggleReply(for: item) },
                     onSend: { sendReply(item) },
@@ -514,7 +514,7 @@ struct PanelView: View {
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: selectedDeviceNotifications.map(\.id))
         .onChange(of: selectedDeviceNotifications.map(\.id)) { _, ids in
             replies.prune(keeping: Set(ids))
-            dismissingNotificationIDs.formIntersection(Set(ids))
+            dismissalState.retain(only: Set(ids))
             if let expanded = expandedNotificationID, !ids.contains(expanded) {
                 expandedNotificationID = nil
             }
@@ -542,17 +542,18 @@ struct PanelView: View {
     }
 
     private func dismissNotification(_ item: KCDRemoteNotification) {
-        guard !dismissingNotificationIDs.contains(item.id) else { return }
-        dismissingNotificationIDs.insert(item.id)
-        if expandedNotificationID == item.id { expandedNotificationID = nil }
+        guard dismissalState.begin(item.id) else { return }
+        // Keep the reply layout as-is during dismissal: collapsing it while the
+        // card is already fading produces the visible jump the user reported.
         Task { @MainActor in
             do {
                 try await notificationController.dismiss(item)
-                // Wait for the phone's cancellation event before removing the
-                // card; IPC acceptance alone is not a delivery acknowledgement.
-                dismissingNotificationIDs.remove(item.id)
+                // The in-flight mark stays until the authoritative
+                // notification list removes the card. IPC acceptance alone is
+                // not a delivery acknowledgement.
             } catch {
-                dismissingNotificationIDs.remove(item.id)
+                // The card remains present and usable after a failed request.
+                dismissalState.fail(item.id)
             }
         }
     }
@@ -812,9 +813,10 @@ private struct PanelPreview: View {
     var body: some View {
         let client = IPCClient()
         let store = DeviceStore()
+        let pairing = PairingController(client: client, deviceStore: store)
         PanelView(state: state, capabilities: nil, daemonControl: DaemonControl(),
-                  pairing: PairingController(client: client, deviceStore: store),
-                  notificationController: NotificationController(client: client, store: store),
+                  pairing: pairing,
+                  notificationController: NotificationController(client: client, store: store, pairing: pairing),
                   devices: devices, quickActions: QuickActionsController(client: client, deviceStore: store))
     }
 }

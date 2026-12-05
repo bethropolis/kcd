@@ -402,3 +402,78 @@ as sufficient, and investigated the connection icon independently.
   `-race` was unavailable because the container has no C compiler. Swift/KCDBar
   was not compiled here; issues 006 and 007 stay open for the user's Mac/phone
   retest.
+
+## SFTP reconnect behavior clarification — 2026-12-05
+
+The user reports that on a later reconnect attempt the volume remounted
+automatically, but the bar action still said **Mount**. They do not want the
+phone's reconnect to auto-mount its files. The behavior contract is:
+
+- Reconnecting a device must not initiate a mount. A user explicitly chooses
+  Mount; that action requests credentials and mounts.
+- The action label must match the verified live mount: Mount when unmounted,
+  Unmount only when a live mount exists.
+- If the phone reconnects and a mount is retained/live, show Unmount; if
+  disconnect cleanup released it, show Mount. Do not auto-remount to hide a
+  stale-state problem.
+- Establish whether the reported automatic remount is a real Finder volume and
+  appears in `kcd sftp status`, or only a stale/inaccurate UI state. Trace any
+  reconnect-triggered mount request and correct state/event reconciliation.
+
+OpenCode: incorporate this clarification in issue 006 and the implementation
+plan. Add coverage preventing reconnect from initiating a mount where feasible,
+and preserve tests that ensure labels reflect the daemon's actual live mount.
+Ask the user to retest only after recording this behavior in the build/report.
+
+## OpenCode update — 2026-12-05 (SFTP no-auto-remount + pairing notifications)
+
+Addressed the reconnect clarification and started the queued pairing feature.
+
+- SFTP: no daemon path mounts on connect. The volume could reappear because the
+  native WebDAV/SSH session kept its own reconnect loop, and `MountedPath` fell
+  through to adopt a native kernel entry without a live WebDAV session (its
+  cached branch also returned it). Disconnect cleanup now stops the native
+  session before releasing the kernel mount, and `MountedPath` suppresses/clears
+  stale native entries. Reconnect leaves the device unmounted until the user
+  clicks Mount. Issue 006 stays open for the native no-auto-remount and label
+  retest.
+- Pairing notifications: incoming `PAIR_REQUESTED_BY_PEER` devices get one
+  native notification with the real device name and exact code, Accept/Deny,
+  and a default tap that opens the existing panel. Actions reuse the existing
+  `PairingController` IPC path; stale codes/terminal states are rejected,
+  duplicate actions are guarded, and reconciliation removes/updates on
+  accept/reject/timeout/disconnect/removal. Cold-start actions wait for the
+  initial snapshot.
+- Review record:
+  `docs/review/kcdbar-pairing-request-notifications/IMPLEMENTATION.md`.
+- Go checks pass: `gofmt`, `go vet ./...`, `go build ./...`, focused
+  SFTP/IPC/daemon tests, full `CGO_ENABLED=0 go test ./...`, Darwin arm64
+  cross-build, SFTP/IPC Darwin test compilation, `git diff --check`. `-race`
+  was unavailable (no C compiler). Swift/KCDBar was not compiled here; native
+  Notification Center/phone and no-auto-remount checks remain for the user.
+
+## Latest notification dismissal report — 2026-12-05
+
+The user reports that clicking **X** on a notification makes the close control
+flicker/glitch briefly before the card disappears. Track this in
+`docs/features/issues/008-kcdbar-notification-dismiss-button-flickers.md`.
+
+OpenCode: inspect the dismiss button state, card-level transition, notification
+identity, and the `notify_dismiss` response / `notification.canceled` event
+sequence. Identify the source before changing animation behavior. Keep the X
+stable or use a deliberate smooth in-flight state; animate/remove the card once
+on authoritative success, and retain it with retryable feedback on failure.
+Preserve accessibility and the real dismiss semantics. Add platform-independent
+coverage where possible, update the notification implementation report, run
+Linux-capable checks, and list the native macOS visual dismissal retest. Do not
+change other notification or panel behavior.
+
+## OpenCode update — 2026-12-05 (issue 008 dismiss flicker)
+
+Fixed the reported X flicker at its two sources: the card no longer swaps the X
+for a spinner, and the in-flight mark now stays until the authoritative
+notification list removes the card instead of clearing it on IPC acceptance.
+Dismiss also no longer collapses an open reply composer, removing a simultaneous
+layout jump. `KCDNotificationDismissalState` covers duplicate clicks, failure
+recovery, and retention until removal. KCDBar/Swift was not compiled here;
+native visual dismissal remains for the user's checklist.

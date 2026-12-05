@@ -252,3 +252,26 @@ Implemented:
 Regression coverage: shared in-flight release timeout and `waitForUnmount`
 context behavior, disconnect credential eviction, and snapshot omission for an
 offline device with a mount supplier.
+
+## Reconnect auto-remount follow-up
+
+The user reported the volume reappearing after reconnect while the bar said
+**Mount**, and does not want automatic remount. No daemon path requests a mount
+on connect; the retained native session and stale-state adoption explained it.
+
+- Disconnect cleanup stops the native WebDAV/SSH session before releasing the
+  kernel mount, so the session's reconnect loop cannot revive the volume.
+- `MountedPath` no longer falls through to adopt a native kernel entry without a
+  live session, and no longer returns a cached native path whose session is
+  gone. If the kernel already dropped it, the cache is cleared and
+  `sftp.unmounted` is published.
+- Reconnect alone remains mount-free; explicit Mount still requests credentials
+  and mounts.
+- Added Darwin coverage for the cached/no-live and kernel-dropped native cases,
+  plus a cross-platform test for the kcd-native path predicate.
+
+Checks for this follow-up: `gofmt`, `go vet ./...`, `go build ./...`, focused
+SFTP/IPC/daemon tests, full `CGO_ENABLED=0 go test ./...`, Darwin arm64
+cross-build, SFTP/IPC Darwin test compilation, and `git diff --check` passed.
+`-race` was unavailable because the container has no C compiler. Native
+Finder/NetFS reconnect behavior remains for the user.

@@ -22,46 +22,49 @@ Never report native macOS verification Codex did not perform.
 
 ## Active feature
 
-The latest user retest (issue 006 and new issue 007) is implemented and awaiting
-native verification:
+Incoming pairing-request notifications are implemented in source at
+[`docs/review/kcdbar-pairing-request-notifications/IMPLEMENTATION.md`](docs/review/kcdbar-pairing-request-notifications/IMPLEMENTATION.md):
 
-- Issue 006: the disconnect path no longer waits for SFTP `umount`. The plugin
-  evicts credentials, starts one coalesced background release, and returns so
-  `device.disconnected` is published immediately. `sftp_unmount` has a bounded
-  IPC reply (15 s), KCDBar commands have client timeouts, and snapshots omit
-  `sftp` for disconnected devices. The bar should show **Mount** after a drop,
-  and a stale **Unmount** click must return with an error instead of freezing.
-- Issue 007: `DeviceStore` now notifies the menu-bar/panel on every state
-  commit, replacing the one-shot Observation refresh. Presentation prefers a
-  connected paired device over a pending pair request, so reconnect requests do
-  not leave the discovery glyph stuck.
-- Regression tests cover shared-release timeout/wait, credential eviction,
-  snapshot omission, presentation precedence, and the state callback.
-- Both issues remain open until the user's Mac/phone retest.
+- Only connected `PAIR_REQUESTED_BY_PEER` devices notify. Outgoing, paired,
+  offline, rejected, and expired requests do not.
+- One stable notification per device with the real name and exact verification
+  code, native Accept/Deny, and a default tap that opens the existing panel.
+- Actions reuse `PairingController.accept/refuse`; the store changes only after
+  IPC success. The current code and pending state are checked first, stale
+  actions are discarded, and the busy guard prevents duplicate requests.
+- Reconcile-on-state-commit removes cards on accept/reject/timeout/disconnect/
+  removal and updates a changed code without stacking duplicates.
+- Cold-start actions wait briefly for the initial snapshot instead of treating
+  an empty store as stale.
 
-The KCDBar notification-center redesign (icons, card hierarchy, Reply/actions,
-in-flight dismiss) and media 003/004/005 fixes also still await native checks.
-Records live under [`docs/review/`](docs/review/) and
-[`docs/features/issues/`](docs/features/issues/). Issues 001/002 remain fixed.
+The latest SFTP clarification is also implemented: reconnect never initiates a
+mount, disconnect stops the native WebDAV/SSH session before releasing the
+kernel entry, and `MountedPath` no longer adopts or reports a native kernel
+mount without a live session. Issue 006 remains open for native verification of
+no-auto-remount and truthful Mount/Unmount labels. Issue 007's state-commit
+callback and presentation precedence also remain open for the Mac icon retest.
+
+Issue 008's notification X flicker is code-fixed: the X keeps its frame and
+only dims while dismissing, the in-flight mark stays until the authoritative
+list removal, and an open reply composer is no longer collapsed during the
+dismiss. `KCDNotificationDismissalState` has KCDKit tests; native visual
+verification remains.
+
+All KCDBar/Swift work still needs a macOS build and native checks; media
+003/004/005, notifications, and the SFTP checklist remain pending there.
 
 ## Queued feature
 
-Incoming pairing-request notifications are queued after the current KCDBar
-SFTP reconnect/action and connection-icon issues are retested and recorded.
-The brief is
-[`docs/feature/kcdbar-pairing-request-notifications.md`](docs/feature/kcdbar-pairing-request-notifications.md).
-It specifies native Accept/Deny actions using the existing pairing controller,
-the actual verification key, stale-request protection, and preservation of the
-in-panel controls. The user has authorized planning and handoff, not source-code
-implementation by Codex.
+None. Finish the native retest lists before starting unrelated work.
 
 ## Read first
 
 1. [`AGENTS.md`](AGENTS.md) for repository invariants and the OpenCode workflow.
 2. This handoff for current task and repository state.
 3. [`bridge.md`](bridge.md) for latest user-to-OpenCode conversation updates.
-4. [`docs/feature/kcdbar-notification-center-redesign.md`](docs/feature/kcdbar-notification-center-redesign.md)
-   and the notification implementation record for scope/behavior/checks.
+4. [`docs/feature/kcdbar-notification-center-redesign.md`](docs/feature/kcdbar-notification-center-redesign.md),
+   [`docs/feature/kcdbar-pairing-request-notifications.md`](docs/feature/kcdbar-pairing-request-notifications.md),
+   and their implementation records.
 5. The media implementation record and the SFTP records for remaining manual
    Mac/phone verification.
 6. KCDBar sources under `macos/KCDBar/Sources/`, and SFTP sources under
@@ -102,7 +105,9 @@ No extra macOS permission is expected for SFTP. For writes, set
    `/Volumes/<name>-kcd-<16hex>.localhost` mount.
 2. Disconnect the phone while mounted; expect the mount and WebDAV/SSH
    resources to be released.
-3. Reconnect and mount again; expect success against the saved host-key pin.
+3. Reconnect without mounting; expect **Mount** and no volume in Finder/
+   `kcd sftp status`. Then mount explicitly; expect success against the saved
+   host-key pin.
 4. Change the phone's SFTP host key and mount; expect rejection with both
    fingerprints while the original pin survives. Restoring the key must work.
 5. Restart the daemon with a mount active; expect startup cleanup to report
@@ -123,6 +128,10 @@ No extra macOS permission is expected for SFTP. For writes, set
   could wait forever).
 - Two-device test is blocked because only an Unmount action was available;
   retry after the rebuild.
+- On a later reconnect attempt, the user observed an automatic remount while
+  the action said Mount. Automatic remount is not desired: reconnect must leave
+  files unmounted until an explicit Mount action. The label must reflect the
+  verified live mount state; check Finder and `kcd sftp status`.
 - The menu-bar discovery icon did not visibly update after connection; tracked
   separately in issue 007, with a state-commit callback and presentation
   precedence fix.
@@ -154,11 +163,12 @@ Full setup and expected results are in the KCDBar implementation record.
 
 ## Working tree and branch
 
-`feat/macos-support` includes commit `b69ae80` with the native media and SFTP
-work. The KCDBar feature implementation, the preceding SFTP lifecycle work, and
-the two SFTP review fixes are currently uncommitted in the working tree. Check
-`git status` and recent commits before editing; preserve any new user changes.
-Do not assume a clean tree or reset it.
+`feat/macos-support` includes `34d8538` (SFTP reconnect/action and menu-bar
+icon investigation) after `7234d20` (SFTP lifecycle, media, notifications). The
+pairing-request notification implementation, the no-auto-remount SFTP fix, and
+their documentation are in the working tree for review and are not yet
+committed. Check `git status` and recent commits before editing; preserve any
+new user changes. Do not assume a clean tree or reset it.
 
 ## Completion and review
 

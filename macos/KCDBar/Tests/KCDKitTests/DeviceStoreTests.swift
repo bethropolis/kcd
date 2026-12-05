@@ -267,6 +267,15 @@ struct DeviceStoreTests {
         #expect(DeviceStoreReducer.presentation(for: state).symbolName == "iphone.radiowaves.left.and.right")
     }
 
+    @Test @MainActor func snapshotReadinessTracksInitialState() throws {
+        let store = DeviceStore()
+        #expect(!store.hasReceivedSnapshot)
+
+        let snapshot = try decodeEvent(#"{"type":"state.snapshot","payload":{"devices":[]}}"#)
+        store.apply(.event(snapshot))
+        #expect(store.hasReceivedSnapshot)
+    }
+
     @Test @MainActor func deviceStoreNotifiesOnEveryStateCommit() throws {
         let store = DeviceStore()
         var changes = 0
