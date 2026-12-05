@@ -67,6 +67,11 @@
 # link, and "last" reconnects whichever transport dropped.
 # Default: "lan"
 # bluetooth.prefer = "lan"
+# Under "lan", how long a dropped LAN session is retried before falling back
+# to Bluetooth. Keep it above the dial and handshake budgets so a slow but
+# healthy LAN reconnect is not pre-empted.
+# Default: "20s"
+# bluetooth.lan_fallback_after = "20s"
 
 # ─── Pairing ──────────────────────────────────────────────────────────────────
 

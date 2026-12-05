@@ -275,14 +275,26 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 				log.String("device_id", sender.ID()))
 			return
 		}
-		if sender.TransportKind() == transport.KindBluetooth && sender.BluetoothAddress() != "" && env.bluetoothAvailable() {
+		btTarget := sender.BluetoothAddress() != "" && env.bluetoothAvailable()
+		if sender.TransportKind() == transport.KindBluetooth && btTarget {
 			go env.ReconnectBluetoothWithBackoff(ctx, sender)
 			return
 		}
-		// Bluetooth is disabled or unavailable: fall back to the last LAN
-		// address instead of leaving a paired device permanently offline.
+		// A dropped LAN session is not proof that LAN is the only path: when
+		// Bluetooth is explicitly preferred, start that loop directly.
+		if btTarget && opts.Bluetooth.Prefer == "bluetooth" {
+			go env.ReconnectBluetoothWithBackoff(ctx, sender)
+			return
+		}
+		// Otherwise retry the last LAN address. Under the default "lan"
+		// preference the loop falls back to Bluetooth after
+		// bluetooth.lan_fallback_after if LAN never reconnects.
 		lastIP := sender.LastIP()
 		if lastIP == nil {
+			if btTarget && opts.Bluetooth.Prefer != "last" {
+				go env.ReconnectBluetoothWithBackoff(ctx, sender)
+				return
+			}
 			sender.ReconnectDone()
 			return
 		}

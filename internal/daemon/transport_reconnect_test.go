@@ -96,6 +96,33 @@ func testReconnectWithBackoff(ctx context.Context, dev *device.Device, ip net.IP
 
 // A device silent past the stale horizon must exit without dialling:
 // zero timers for pairs that will never return.
+func TestBluetoothFallbackReady(t *testing.T) {
+	cases := []struct {
+		name      string
+		prefer    string
+		available bool
+		address   string
+		elapsed   time.Duration
+		window    time.Duration
+		want      bool
+	}{
+		{"lan after window", "lan", true, "AA:BB:CC:DD:EE:FF", 20 * time.Second, 20 * time.Second, true},
+		{"lan before window", "lan", true, "AA:BB:CC:DD:EE:FF", 10 * time.Second, 20 * time.Second, false},
+		{"lan without address", "lan", true, "", 20 * time.Second, 20 * time.Second, false},
+		{"lan unavailable", "lan", false, "AA:BB:CC:DD:EE:FF", 20 * time.Second, 20 * time.Second, false},
+		{"last stays on transport", "last", true, "AA:BB:CC:DD:EE:FF", 20 * time.Second, 20 * time.Second, false},
+		{"bluetooth reconnects directly", "bluetooth", true, "AA:BB:CC:DD:EE:FF", 20 * time.Second, 20 * time.Second, false},
+		{"zero window disables", "lan", true, "AA:BB:CC:DD:EE:FF", 20 * time.Second, 0, false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := bluetoothFallbackReady(tc.prefer, tc.available, tc.address, tc.elapsed, tc.window); got != tc.want {
+				t.Fatalf("bluetoothFallbackReady = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestReconnectStaleHorizonGivesUp(t *testing.T) {
 	ac := newAcceptCounter(t)
 	dev := parkedDevice(t, "stale-1")

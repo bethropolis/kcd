@@ -44,6 +44,9 @@ type BluetoothConfig struct {
 	// replace Bluetooth, "bluetooth" keeps a working Bluetooth link, and
 	// "last" reconnects whichever transport dropped.
 	Prefer string `toml:"prefer"`
+	// LANFallbackAfter is how long a dropped LAN session is retried before
+	// falling back to Bluetooth under the "lan" preference.
+	LANFallbackAfter string `toml:"lan_fallback_after"`
 }
 
 // MPRISConfig controls local media polling. The D-Bus watcher itself is
@@ -89,6 +92,7 @@ func (c *Config) validateDurations() error {
 		{"mpris.position_interval", c.MPRIS.PositionInterval},
 		{"bluetooth.settle_delay", c.Bluetooth.SettleDelay},
 		{"bluetooth.connect_timeout", c.Bluetooth.ConnectTimeout},
+		{"bluetooth.lan_fallback_after", c.Bluetooth.LANFallbackAfter},
 	} {
 		d, err := time.ParseDuration(setting.value)
 		if err != nil {

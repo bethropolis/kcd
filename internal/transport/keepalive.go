@@ -11,6 +11,10 @@ const (
 	DefaultKeepAliveIdle = 30 * time.Second
 	keepAliveInterval    = 10 * time.Second
 	keepAliveCount       = 3
+	// tcpUserTimeout bounds unacknowledged data. Keepalive never fires while
+	// the writer keeps sending small packets, so a half-open link can outlive
+	// its network by many minutes without this.
+	tcpUserTimeout = 30 * time.Second
 )
 
 // SetTCPKeepAlive enables keepalive probing with the given idle delay (or
@@ -32,4 +36,5 @@ func SetTCPKeepAlive(conn net.Conn, idle time.Duration) {
 		_ = tcpConn.SetKeepAlive(true)
 		_ = tcpConn.SetKeepAlivePeriod(idle)
 	}
+	setTCPUserTimeout(tcpConn, tcpUserTimeout)
 }

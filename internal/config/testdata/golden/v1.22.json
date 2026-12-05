@@ -33,7 +33,8 @@
     "Adapter": "",
     "SettleDelay": "500ms",
     "ConnectTimeout": "15s",
-    "Prefer": "lan"
+    "Prefer": "lan",
+    "LANFallbackAfter": "20s"
   },
   "Cache": {
     "SMSAttachmentsDir": "",
