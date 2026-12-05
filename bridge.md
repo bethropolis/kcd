@@ -744,3 +744,94 @@ preference is changed.
 Issue 012 stays open for native verification with short/overflowing content,
 active scrolling, and both system scrollbar preferences. KCDBar was not
 compiled here; Swift syntax/diff checks only.
+
+## OpenCode task — 2026-12-05 (scrollbar and native notification icon)
+
+The user reports two persistent issues and requests a scoped design/implementation
+brief:
+
+1. A scrollbar still appears when widget content overflows. Keep the widget
+   fully scrollable but never show a track or thumb, including hover and active
+   scrolling. The previous AppKit scroller configurator did not resolve the
+   user's observation. Reproduce/trace the actual scroll hierarchy and fix only
+   the scroller in this widget. Do not use `overflow: hidden`, alter layout, or
+   disable wheel, trackpad, touch (where available), or accessibility scrolling.
+2. The in-panel notification card shows an app image, but the desktop popup is
+   blank/generic. Resume issue 011. Trace the panel and native notification
+   paths independently from source image resolution through OS delivery and
+   visible presentation. Reuse the actual source image; no hardcoded logos,
+   scraping, or unrelated generic substitution. A deterministic nonblank
+   fallback is requested only if source data is truly absent/unusable, and it
+   must not count as successful authentic-icon delivery.
+
+Read `docs/feature/kcdbar-scrollbar-and-native-notification-icons.md` for the
+full investigation steps, narrow scope, acceptance checks, Linux verification,
+and native macOS checklist. Read open issues 011/012 and the authentic-icons
+implementation report before coding. The prior code changes are not proof of
+resolution: the user has retested and both issues remain visible. For the icon,
+verify whether macOS supports the desired image in the popup surface being
+reported; the leading app identity glyph may be owned by macOS, while an
+attachment is a separate surface. Do not claim success based on attachment
+creation alone, and do not alter KCDBar's global app icon.
+
+Keep all notification card layout/actions, panel dimensions, media, devices,
+Quick Actions, Settings, Quit, and global styling unchanged. Run Linux-capable
+checks and report exact results. List native macOS/UI checks the container
+cannot perform. Update both issue reports and create
+`docs/review/kcdbar-scrollbar-and-native-notification-icons/IMPLEMENTATION.md`
+before returning for review. Codex has only prepared documentation; no source
+code was changed for this request.
+
+## OpenCode task — 2026-12-05 (repository bug hunt)
+
+The user supplied a broad static source review covering SFTP, IPC/event replay,
+pairing/device concurrency, macOS input ABI, notification/contact strings,
+contacts persistence, audio rounding, MPRIS, and SwiftUI scroll observation.
+The review says no builds or tests were run. Full task and all 22 leads are in
+`docs/feature/kcd-repository-bughunt.md`.
+
+Audit each lead against the current checkout before implementation. A source
+spot-check by Codex confirms several cited paths still look as described,
+including root-path selection for SFTP, missing browse read-only flags,
+unbounded IPC `ReadBytes` before the size check, event replay not checking a
+resume sequence newer than the current bus sequence, and direct cache URL use
+for notification attachments. Other items may already be mitigated or need
+deeper caller/platform inspection; the brief explicitly calls those out. Do not
+blindly apply suggested fixes or treat static claims as proven findings.
+
+Prioritize confirmed high-severity and correctness issues, add regression
+coverage, run all relevant Linux-capable tests/checks, and record actual
+results. Do not run or claim native macOS/phone validation from Linux. Keep
+Apple Silicon ABI and NetFS behavior pending for native Mac verification. Do
+not weaken input validation, read-only/security constraints, protocol consent,
+or bounded memory behavior. Preserve the separate KCDBar issues 011/012 and
+coordinate overlapping SwiftUI changes. Create/update issue reports and write
+`docs/review/kcd-repository-bughunt/IMPLEMENTATION.md` with each finding's
+disposition and evidence before handing back for review.
+
+Codex only reviewed source and prepared documentation for this request; it did
+not modify implementation code or run tests/builds.
+
+Working-tree note: while preparing this handoff, `macos/KCDBar/Sources/KCDBar/Views/PanelView.swift` gained an uncommitted diff that changes the scroll indicator policy to `.never` and adds scroll-view observation/retry logic. This appeared after the initial status check and was not authored by Codex. Preserve it, inspect its provenance/current correctness, and coordinate it with issues 011/012; do not overwrite or revert it.
+
+## OpenCode update — 2026-12-05 (scrollbar and native icon follow-up)
+
+Implemented the scoped follow-up.
+
+- Scrollbar: `.scrollIndicators(.hidden)` was insufficient on macOS; the panel
+  now uses `.never`. The AppKit configurator also KVO-observes the enclosing
+  `NSScrollView` and forces vertical/horizontal scrollers and autohide state to
+  stay off if SwiftUI re-enables them. Scrolling/gestures are intact.
+- Native icon: the card and native path share the daemon image. Native input is
+  copied to an app-owned temp file before `UNNotificationAttachment` creation,
+  with an explicit `public.png` hint. A deterministic monogram fallback is
+  attached only for absent/unreadable source data and logged as fallback, not
+  authentic delivery. Diagnostics include attachment creation/copy failure and
+  delivered attachment count.
+- macOS owns the leading banner app-identity icon; it cannot be replaced per
+  notification. An attachment is a separate surface and may only appear in the
+  expanded Notification Center entry.
+- Review record:
+  `docs/review/kcdbar-scrollbar-and-native-notification-icons/IMPLEMENTATION.md`.
+- KCDBar/Swift was not compiled here; native scrollbar and Notification Center
+  checks remain. No Go code changed in this follow-up.

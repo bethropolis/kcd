@@ -56,16 +56,17 @@ other the IPC socket KCDBar read. Codex cleaned this to one daemon and rebuilt
 from current source; the watch snapshot/subscription race fix also landed.
 Native reconnect verification remains.
 
-Issue 012 (visible panel scrollbar) is code-fixed: a small AppKit configurator
-disables the enclosing `NSScrollView` scrollers after SwiftUI's
-`.scrollIndicators(.hidden)` proved insufficient. Scrolling/gestures remain;
-native overflow and scrollbar-preference verification remains.
+Issue 012 (visible panel scrollbar) had an AppKit configurator added, but the
+user reports the scrollbar still appears when content overflows. Treat the
+attempt as unresolved; identify the actual visible scroller and why the
+configurator did not suppress it.
 
-Issue 011 (native banner leading icon) is diagnosed: macOS owns that leading
-icon and it cannot be replaced per notification. Native attachment diagnostics,
-an explicit `public.png` type hint, and shared attachment-file validation/tests
-were added so attachment delivery can be distinguished from macOS not rendering
-it in the transient banner. Native banner/expanded-center verification remains.
+Issue 011 (native notification source icon) remains unresolved. The in-panel
+card shows the source image, but the user reports the desktop popup remains
+blank/generic. Attachment diagnostics and validation exist; inspect the actual
+delivered attachment and popup surface. macOS may own the leading app identity
+icon, but determine what native attachment surface is supported and do not
+claim the issue fixed while the user's popup remains without source identity.
 
 Issue 009's authentic icon follow-up is code-fixed at the update path: the
 daemon remembers the last validated icon per `deviceID|notificationID` and
@@ -78,12 +79,23 @@ monogram/popup still lacks the image, collect the evidence listed in the
 issue/review (Android version, per-app image permission, daemon/KCDBar debug
 logs).
 
-Current UI task: issue 012 records the user's requirement that the KCDBar
-panel/widget remain scrollable but never display a scrollbar when notifications
-or other content overflow. `PanelView` already applies
-`.scrollIndicators(.hidden)`, so OpenCode must identify the actual AppKit/SwiftUI
-scroller before changing code. Native banner icon issue 011 is pinned for later;
-do not let it displace this current task.
+Most recent OpenCode task: audit and address the user-provided repository bug
+hunt in
+[`docs/feature/kcd-repository-bughunt.md`](docs/feature/kcd-repository-bughunt.md).
+Treat each supplied finding as a lead and verify it against current code before
+editing; the review is static and no tests/builds were run for it. Keep prior
+KCDBar scrollbar/native-notification issues 011/012 open and preserve their
+brief; coordinate any overlap rather than dropping them.
+
+Prior KCDBar UI task: implement the focused brief
+[`docs/feature/kcdbar-scrollbar-and-native-notification-icons.md`](docs/feature/kcdbar-scrollbar-and-native-notification-icons.md),
+which reopens issue 012 (scrollbar still visible) and resumes issue 011 (native
+popup still lacks source icon). Inspect both existing implementations before
+editing. Preserve the widget layout and all unrelated UI. The scrollbar must
+remain fully hidden while scrolling remains functional. The native popup must
+use the authentic source image on the surface macOS supports; distinguish this
+from macOS's app-owned leading identity icon and document any verified OS
+boundary rather than counting a generic icon as success.
 
 All KCDBar/Swift work still needs a macOS build and native checks; media
 003/004/005, notifications, and the SFTP checklist remain pending there.

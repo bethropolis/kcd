@@ -695,7 +695,7 @@ private struct CollapsingMediaScrollContainer<Player: View, Content: View>: View
                                 .allowsHitTesting(false)
                         }
                     }
-                    .scrollIndicators(.hidden)
+                    .scrollIndicators(.never)
 
                     if hasPlayer {
                         player(progress)
@@ -752,6 +752,11 @@ private struct PanelScrollConfigurator: NSViewRepresentable {
 }
 
 private final class PanelScrollConfiguratorView: NSView {
+    private weak var observedScrollView: NSScrollView?
+    private var observations: [NSKeyValueObservation] = []
+    private var scheduledRetry = false
+    private var retryCount = 0
+
     override func viewDidMoveToSuperview() {
         super.viewDidMoveToSuperview()
         configureScrollView()
@@ -760,23 +765,71 @@ private final class PanelScrollConfiguratorView: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         configureScrollView()
+        scheduleRetry()
     }
 
     override func layout() {
         super.layout()
-        configureScrollView()
+        enforceHiddenScrollers()
     }
 
     func configureScrollView() {
-        guard let scrollView = enclosingScrollView else { return }
-        guard scrollView.hasVerticalScroller ||
-              scrollView.hasHorizontalScroller ||
-              !scrollView.autohidesScrollers else {
+        guard let scrollView = enclosingScrollView else {
+            scheduleRetry()
             return
         }
-        scrollView.hasVerticalScroller = false
-        scrollView.hasHorizontalScroller = false
-        scrollView.autohidesScrollers = true
+        scheduledRetry = false
+        retryCount = 0
+        if observedScrollView !== scrollView {
+            observations.removeAll()
+            observedScrollView = scrollView
+            observations = [
+                scrollView.observe(\.hasVerticalScroller, options: [.new]) { [weak self] _, _ in
+                    self?.enforceHiddenScrollers()
+                },
+                scrollView.observe(\.hasHorizontalScroller, options: [.new]) { [weak self] _, _ in
+                    self?.enforceHiddenScrollers()
+                },
+                scrollView.observe(\.autohidesScrollers, options: [.new]) { [weak self] _, _ in
+                    self?.enforceHiddenScrollers()
+                },
+            ]
+        }
+        enforceHiddenScrollers()
+    }
+
+    private func enforceHiddenScrollers() {
+        guard let scrollView = observedScrollView ?? enclosingScrollView else {
+            scheduleRetry()
+            return
+        }
+        if observedScrollView == nil {
+            configureScrollView()
+            return
+        }
+        if scrollView.hasVerticalScroller {
+            scrollView.hasVerticalScroller = false
+        }
+        if scrollView.hasHorizontalScroller {
+            scrollView.hasHorizontalScroller = false
+        }
+        if !scrollView.autohidesScrollers {
+            scrollView.autohidesScrollers = true
+        }
+    }
+
+    /// The SwiftUI hierarchy can attach this probe before its enclosing
+    /// NSScrollView exists. Retry once on the next run-loop turn instead of
+    /// polling or installing repeated timers.
+    private func scheduleRetry() {
+        guard !scheduledRetry, retryCount < 3 else { return }
+        scheduledRetry = true
+        retryCount += 1
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.scheduledRetry = false
+            self.configureScrollView()
+        }
     }
 }
 
