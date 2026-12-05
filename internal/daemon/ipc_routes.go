@@ -143,7 +143,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 			return ipc.Response{OK: false, Error: "exactly one of ip or bluetooth is required"}
 		}
 		if p.Bluetooth != "" {
-			if err := env.DialBluetooth(ctx, p.Bluetooth, ""); err != nil {
+			if err := env.DialBluetooth(ctx, p.Bluetooth, "", true); err != nil {
 				logger.Warn("bluetooth: manual connect failed",
 					log.String("address", p.Bluetooth),
 					log.Error(err))

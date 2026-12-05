@@ -21,6 +21,36 @@ func (env *transportEnv) bluetoothAvailable() bool {
 	return env.bluetooth != nil && env.bluetooth.Available()
 }
 
+// bluetoothLANProbeDelay lets the peer's LAN listener come up after a
+// Bluetooth handshake. Android broadcasts on a network change, but a daemon or
+// Bluetooth reconnect can happen after that broadcast was already sent; one
+// probe gives LAN its preference without a periodic timer.
+const bluetoothLANProbeDelay = 5 * time.Second
+
+// probeLANAfterBluetooth makes one LAN attempt after a Bluetooth session is
+// established. A successful dial replaces the Bluetooth session; a failed one
+// leaves it in place.
+func (env *transportEnv) probeLANAfterBluetooth(ctx context.Context, dev *device.Device) {
+	timer := time.NewTimer(bluetoothLANProbeDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return
+	case <-timer.C:
+	}
+	if env.cfg.Bluetooth.Prefer != "lan" || !dev.UsesBluetooth() || dev.State() != device.StatePaired {
+		return
+	}
+	ip := dev.LastIP()
+	if ip == nil {
+		return
+	}
+	env.logger.Debug("bluetooth: probing LAN before settling on Bluetooth",
+		log.String("device_id", dev.ID()),
+		log.String("ip", ip.String()))
+	env.Dial(ctx, ip, reconnectPort(dev, env.cfg.TCPPort), dev.ID(), protocol.ProtocolVersion, false)
+}
+
 // bluetoothReconnectCap is the maximum wait between Bluetooth dials. A
 // sighting-driven loop parks until fallback_max, matching the LAN loop, so an
 // absent phone does not page the radio every max_backoff interval.
@@ -81,7 +111,7 @@ func startBluetooth(ctx context.Context, env *transportEnv, certificate string) 
 func (env *transportEnv) handleBluetoothLink(ctx context.Context, link *bluetooth.Link) {
 	conn := transport.NewBluetoothConn(link.Conn, link.Address, nil)
 	conn.SetPayloadLink(link.Payload)
-	if err := env.HandleBluetoothConnection(ctx, conn, ""); err != nil {
+	if err := env.HandleBluetoothConnection(ctx, conn, "", false); err != nil {
 		env.logger.Warn("bluetooth: connection rejected",
 			log.String("address", link.Address),
 			log.Error(err))
@@ -91,7 +121,7 @@ func (env *transportEnv) handleBluetoothLink(ctx context.Context, link *bluetoot
 
 // DialBluetooth connects to a known BlueZ device and performs the identity
 // exchange. The caller owns the resulting device connection through the registry.
-func (env *transportEnv) DialBluetooth(ctx context.Context, address, expectedPeerID string) error {
+func (env *transportEnv) DialBluetooth(ctx context.Context, address, expectedPeerID string, manual bool) error {
 	if env.bluetooth == nil {
 		return fmt.Errorf("bluetooth transport is not enabled")
 	}
@@ -117,7 +147,7 @@ func (env *transportEnv) DialBluetooth(ctx context.Context, address, expectedPee
 	conn.SetPayloadLink(link.Payload)
 	// Use the caller's lifetime for the session; the connect timeout only
 	// bounds BlueZ service discovery, not the device read/write loops.
-	if err := env.HandleBluetoothConnection(ctx, conn, expectedPeerID); err != nil {
+	if err := env.HandleBluetoothConnection(ctx, conn, expectedPeerID, manual); err != nil {
 		_ = conn.Close()
 		return err
 	}
@@ -225,7 +255,7 @@ func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev 
 			log.String("device_id", dev.ID()),
 			log.String("address", address),
 			log.Int("attempt", attempt+1))
-		if err := env.DialBluetooth(ctx, address, dev.ID()); err != nil {
+		if err := env.DialBluetooth(ctx, address, dev.ID(), false); err != nil {
 			cause := err.Error()
 			// Surface the first failure and any new cause at warn: a 65-minute
 			// outage must not need debug logging to explain itself.

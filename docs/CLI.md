@@ -333,7 +333,10 @@ performs the same connect and then sends the KDE Connect pair request, so you
 do not need to copy the ID.
 
 LAN is preferred by default: once the phone is visible on the LAN, kcd switches
-to it and keeps Bluetooth as the fallback (see `bluetooth.prefer`). Set
+to it and keeps Bluetooth as the fallback (see `bluetooth.prefer`). After a
+Bluetooth session connects, kcd makes one LAN attempt once the link settles, so
+a reconnect that arrives after Android's Wi-Fi join broadcast can still switch.
+An explicit `kcd connect --bluetooth` skips that probe for the session. Set
 `bluetooth.prefer = "bluetooth"` to keep a working Bluetooth link, or `"last"`
 to reconnect whichever transport dropped.
 

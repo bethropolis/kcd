@@ -63,7 +63,7 @@ func (env *transportEnv) HandleNewConnection(ctx context.Context, conn *transpor
 	if peerCert == nil {
 		return fmt.Errorf("no peer certificate presented")
 	}
-	return env.finishConnection(ctx, conn, *peerBody, peerCert)
+	return env.finishConnection(ctx, conn, *peerBody, peerCert, false)
 }
 
 // HandleBluetoothConnection runs the certificate-in-identity handshake used by
@@ -71,7 +71,7 @@ func (env *transportEnv) HandleNewConnection(ctx context.Context, conn *transpor
 // reading the peer's: BlueZ's Profile1 callbacks do not say whether an RFCOMM
 // link was inbound or outbound, so two sides that dialled at the same time
 // would otherwise both wait to read and deadlock until the handshake timeout.
-func (env *transportEnv) HandleBluetoothConnection(ctx context.Context, conn *transport.Conn, expectedPeerID string) error {
+func (env *transportEnv) HandleBluetoothConnection(ctx context.Context, conn *transport.Conn, expectedPeerID string, manual bool) error {
 	deadline := time.Now().Add(config.Duration(env.cfg.Network.HandshakeTimeout))
 	if err := conn.SetWriteDeadline(deadline); err != nil {
 		return fmt.Errorf("set bluetooth handshake write deadline: %w", err)
@@ -106,7 +106,7 @@ func (env *transportEnv) HandleBluetoothConnection(ctx context.Context, conn *tr
 		return err
 	}
 	conn.SetPeerCert(peerCert)
-	return env.finishConnection(ctx, conn, *peerBody, peerCert)
+	return env.finishConnection(ctx, conn, *peerBody, peerCert, manual)
 }
 
 // validateBluetoothPeerIdentity authenticates the peer's certificate before
@@ -160,7 +160,7 @@ func readPeerIdentity(conn *transport.Conn) (*protocol.IdentityBody, error) {
 	return &peerBody, nil
 }
 
-func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.Conn, peerBody protocol.IdentityBody, peerCert *x509.Certificate) error {
+func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.Conn, peerBody protocol.IdentityBody, peerCert *x509.Certificate, manualBluetooth bool) error {
 	opts := env.cfg
 	devices := env.devices
 	plugins := env.plugins
@@ -306,6 +306,9 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 	// lose a Bluetooth address learned during this session.
 	if env.requestSave != nil && dev.State() == device.StatePaired {
 		env.requestSave()
+	}
+	if conn.Kind() == transport.KindBluetooth && opts.Bluetooth.Prefer == "lan" && !manualBluetooth {
+		go env.probeLANAfterBluetooth(ctx, dev)
 	}
 	return nil
 }

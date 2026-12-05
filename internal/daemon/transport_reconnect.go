@@ -114,7 +114,7 @@ func (env *transportEnv) ReconnectWithBackoff(ctx context.Context, dev *device.D
 				log.String("device_id", dev.ID()),
 				log.Duration("lan_window", lanFallbackAfter))
 			lastDial = time.Now()
-			if err := env.DialBluetooth(ctx, dev.BluetoothAddress(), dev.ID()); err != nil {
+			if err := env.DialBluetooth(ctx, dev.BluetoothAddress(), dev.ID(), false); err != nil {
 				logger.Warn("auto-reconnect: bluetooth fallback failed",
 					log.String("device_id", dev.ID()),
 					log.Int("attempt", attempt+1),

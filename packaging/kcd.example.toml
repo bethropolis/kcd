@@ -64,7 +64,9 @@
 # bluetooth.connect_timeout = "15s"
 # Automatic transport preference: "lan" (default) lets a LAN sighting replace
 # Bluetooth after the flap threshold, "bluetooth" keeps a working Bluetooth
-# link, and "last" reconnects whichever transport dropped.
+# link, and "last" reconnects whichever transport dropped. Under "lan", kcd
+# also makes one LAN attempt after a Bluetooth session connects, covering a
+# reconnect that arrives after the phone's Wi-Fi join broadcast.
 # Default: "lan"
 # bluetooth.prefer = "lan"
 # Under "lan", how long a dropped LAN session is retried before falling back

@@ -65,8 +65,8 @@ func TestHandleBluetoothConnectionAuthenticatesPeers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	errs := make(chan error, 2)
-	go func() { errs <- serverEnv.HandleBluetoothConnection(ctx, serverConn, "") }()
-	go func() { errs <- clientEnv.HandleBluetoothConnection(ctx, clientConn, "") }()
+	go func() { errs <- serverEnv.HandleBluetoothConnection(ctx, serverConn, "", false) }()
+	go func() { errs <- clientEnv.HandleBluetoothConnection(ctx, clientConn, "", false) }()
 	for range 2 {
 		if err := <-errs; err != nil {
 			t.Fatalf("handshake: %v", err)
@@ -133,7 +133,7 @@ func TestHandleBluetoothConnectionFailsWithoutReadCredit(t *testing.T) {
 		"AA:BB:CC:DD:EE:FF", nil,
 	)
 	start := time.Now()
-	err := env.HandleBluetoothConnection(context.Background(), conn, "")
+	err := env.HandleBluetoothConnection(context.Background(), conn, "", false)
 	if err == nil {
 		t.Fatal("handshake succeeded without read credit")
 	}
@@ -187,7 +187,7 @@ func TestHandleBluetoothConnectionRejectsMissingCertificate(t *testing.T) {
 	defer cancel()
 	errs := make(chan error, 1)
 	go func() {
-		errs <- env.HandleBluetoothConnection(ctx, transport.NewBluetoothConn(serverRaw, "", nil), "")
+		errs <- env.HandleBluetoothConnection(ctx, transport.NewBluetoothConn(serverRaw, "", nil), "", false)
 	}()
 	clientConn := transport.NewBluetoothConn(clientRaw, "", nil)
 	if _, err := clientConn.ReadPacket(); err != nil {
