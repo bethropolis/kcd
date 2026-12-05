@@ -34,6 +34,9 @@ const (
 	maxChannelCredit = 1 << 20
 	writeQueueSize   = 256
 	controlQueueSize = 256
+	// closeFrameTimeout bounds how long Close waits for queue space. A CLOSE
+	// that never reaches the peer strands the channel on its side.
+	closeFrameTimeout = 5 * time.Second
 )
 
 // ChannelID is the 16-byte UUID identifying a multiplexed channel.
@@ -136,8 +139,6 @@ type Mux struct {
 	controlCh chan *frameBuffer
 	done      chan struct{}
 	closeOnce sync.Once
-	writerWG  sync.WaitGroup
-	readerWG  sync.WaitGroup
 	onClose   func()
 }
 
@@ -157,9 +158,7 @@ func NewMux(conn net.Conn) *Mux {
 	def.delivered = true
 	m.channels[DefaultChannelID] = def
 	def.readCredit = channelWindow
-	m.writerWG.Add(1)
 	go m.writerLoop()
-	m.readerWG.Add(1)
 	go m.readerLoop()
 	// The default channel is implicit; only the version and initial credit
 	// are sent. An explicit OPEN for it would be a duplicate on the peer.
@@ -380,9 +379,9 @@ func (m *Mux) sendCredit(id ChannelID, credit int) error {
 	return m.queueFrame(frameReadCredit, id, payload[:])
 }
 
-func (m *Mux) queueFrame(typ byte, id ChannelID, payload []byte) error {
+func (m *Mux) buildFrame(typ byte, id ChannelID, payload []byte) (*frameBuffer, error) {
 	if len(payload) > 0xffff {
-		return fmt.Errorf("bluetooth: frame payload too large")
+		return nil, fmt.Errorf("bluetooth: frame payload too large")
 	}
 	frame := acquireFrame(frameHeaderLen + len(payload))
 	b := frame.b
@@ -390,23 +389,19 @@ func (m *Mux) queueFrame(typ byte, id ChannelID, payload []byte) error {
 	binary.BigEndian.PutUint16(b[1:3], uint16(len(payload)))
 	copy(b[3:frameHeaderLen], id[:])
 	copy(b[frameHeaderLen:], payload)
+	return frame, nil
+}
+
+func (m *Mux) queueFrame(typ byte, id ChannelID, payload []byte) error {
+	frame, err := m.buildFrame(typ, id, payload)
+	if err != nil {
+		return err
+	}
 	// CLOSE shares the data queue with WRITE. Moving it to the priority
 	// control queue would let it overtake already-queued payload bytes, and
 	// the peer would then discard the tail as writes for a closed channel.
 	if typ == frameWrite || typ == frameCloseChannel {
-		select {
-		case m.writeCh <- frame:
-			return nil
-		case <-m.done:
-			releaseFrame(frame)
-			return ErrMuxClosed
-		default:
-			// Data may be dropped only with an error so the caller can return
-			// the credit and report the failure. Control frames must never be
-			// dropped: losing READ credit stalls the peer forever.
-			releaseFrame(frame)
-			return fmt.Errorf("bluetooth: write queue full")
-		}
+		return m.queueDataFrame(frame, time.Time{})
 	}
 	select {
 	case m.controlCh <- frame:
@@ -415,6 +410,8 @@ func (m *Mux) queueFrame(typ byte, id ChannelID, payload []byte) error {
 		releaseFrame(frame)
 		return ErrMuxClosed
 	default:
+		// Control frames must never be dropped: losing READ credit stalls the
+		// peer forever. Batching keeps normal reads from filling this queue.
 		releaseFrame(frame)
 		err := fmt.Errorf("bluetooth: control queue full")
 		m.fail(err)
@@ -422,8 +419,63 @@ func (m *Mux) queueFrame(typ byte, id ChannelID, payload []byte) error {
 	}
 }
 
+// queueDataFrame waits for space in the data queue instead of failing on a
+// transient burst. A full queue is backpressure: the writer goroutine is still
+// draining frames to the peer. A zero deadline waits indefinitely.
+func (m *Mux) queueDataFrame(frame *frameBuffer, deadline time.Time) error {
+	if deadline.IsZero() {
+		select {
+		case m.writeCh <- frame:
+			return nil
+		case <-m.done:
+			releaseFrame(frame)
+			return ErrMuxClosed
+		}
+	}
+	wait := time.Until(deadline)
+	if wait <= 0 {
+		releaseFrame(frame)
+		return timeoutError{read: false}
+	}
+	// Space is usually already available; skip the timer on the fast path.
+	select {
+	case m.writeCh <- frame:
+		return nil
+	case <-m.done:
+		releaseFrame(frame)
+		return ErrMuxClosed
+	default:
+	}
+	timer := waitTimerPool.Get().(*time.Timer)
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	timer.Reset(wait)
+	defer func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		waitTimerPool.Put(timer)
+	}()
+	select {
+	case m.writeCh <- frame:
+		return nil
+	case <-m.done:
+		releaseFrame(frame)
+		return ErrMuxClosed
+	case <-timer.C:
+		releaseFrame(frame)
+		return timeoutError{read: false}
+	}
+}
+
 func (m *Mux) writerLoop() {
-	defer m.writerWG.Done()
 	writeFrame := func(frame *frameBuffer) bool {
 		err := writeFull(m.conn, frame.b)
 		releaseFrame(frame)
@@ -462,7 +514,6 @@ func (m *Mux) writerLoop() {
 }
 
 func (m *Mux) readerLoop() {
-	defer m.readerWG.Done()
 	header := make([]byte, frameHeaderLen)
 	// handleFrame copies WRITE payloads into the channel buffer and only reads
 	// control payloads, so one frame buffer can be reused for the link's life.
@@ -637,13 +688,17 @@ type Channel struct {
 	closed     bool
 	// delivered is guarded by mux.mu: true once the application holds this
 	// channel, so a later CLOSE can drop it instead of parking it for a waiter.
-	delivered     bool
-	sendCredit    int64
-	readCredit    int64
-	readNotify    chan struct{}
-	writeNotify   chan struct{}
-	readDeadline  time.Time
-	writeDeadline time.Time
+	delivered  bool
+	sendCredit int64
+	readCredit int64
+	// pendingReadCredit holds bytes the consumer has consumed but whose READ
+	// credit has not reached the peer yet. Batching keeps a trickle reader
+	// from queueing one control frame per Read.
+	pendingReadCredit int
+	readNotify        chan struct{}
+	writeNotify       chan struct{}
+	readDeadline      time.Time
+	writeDeadline     time.Time
 }
 
 func newChannel(m *Mux, id ChannelID) *Channel {
@@ -750,15 +805,32 @@ func (c *Channel) Read(p []byte) (int, error) {
 		if len(c.recv) > 0 {
 			n := copy(p, c.recv)
 			if n == len(c.recv) {
-				// Keep the backing array so the next receive does not allocate
-				// another 4 KiB buffer for every consumed frame.
 				c.recv = c.recv[:0]
 			} else {
-				c.recv = c.recv[n:]
+				// Shift the tail in place instead of reslicing. Reslicing
+				// shrinks cap and makes the next receive allocate a new 4 KiB
+				// buffer, losing the zero-alloc hot path.
+				copy(c.recv, c.recv[n:])
+				c.recv = c.recv[:len(c.recv)-n]
+			}
+			c.pendingReadCredit += n
+			// One READ frame per tiny read overflows the control queue and
+			// fails the whole link. Flush at half a window, or when the
+			// consumer has drained the buffer and may otherwise wait for bytes
+			// the peer is not yet allowed to send.
+			grant := 0
+			if c.pendingReadCredit >= channelWindow/2 || len(c.recv) == 0 {
+				grant = c.pendingReadCredit
+				c.pendingReadCredit = 0
 			}
 			c.mu.Unlock()
-			if n > 0 {
-				if err := c.grantRead(n); err != nil {
+			if grant > 0 {
+				if err := c.grantRead(grant); err != nil {
+					// Keep the credit for the next flush; grantRead already
+					// rolled back its reservation.
+					c.mu.Lock()
+					c.pendingReadCredit += grant
+					c.mu.Unlock()
 					return n, fmt.Errorf("bluetooth: grant read credit: %w", err)
 				}
 			}
@@ -807,10 +879,15 @@ func (c *Channel) writeChunk(p []byte) (int, error) {
 				n = int(c.sendCredit)
 			}
 			c.sendCredit -= int64(n)
+			deadline := c.writeDeadline
 			c.mu.Unlock()
-			if err := c.mux.queueFrame(frameWrite, c.id, p[:n]); err != nil {
+			frame, err := c.mux.buildFrame(frameWrite, c.id, p[:n])
+			if err == nil {
+				err = c.mux.queueDataFrame(frame, deadline)
+			}
+			if err != nil {
 				// The WRITE never left this side; restore the reservation so
-				// a transient queue-full error cannot permanently eat credit.
+				// a transient queue error cannot permanently eat credit.
 				c.mu.Lock()
 				c.sendCredit += int64(n)
 				c.signalWrite()
@@ -844,7 +921,11 @@ func (c *Channel) Close() error {
 	if c.id == DefaultChannelID {
 		return c.mux.Close()
 	}
-	if err := c.mux.queueFrame(frameCloseChannel, c.id, nil); err != nil {
+	frame, err := c.mux.buildFrame(frameCloseChannel, c.id, nil)
+	if err == nil {
+		err = c.mux.queueDataFrame(frame, time.Now().Add(closeFrameTimeout))
+	}
+	if err != nil {
 		// Without a CLOSE the peer would keep a half-dead channel forever.
 		c.mux.fail(fmt.Errorf("bluetooth: queue channel close: %w", err))
 		return err
