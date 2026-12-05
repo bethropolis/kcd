@@ -56,6 +56,7 @@ func (p *profile) Release() {
 	}
 	p.manager.links = make(map[string]*Link)
 	p.manager.pending = make(map[string]chan *Link)
+	p.manager.available = false
 	p.manager.mu.Unlock()
 	for _, wait := range pending {
 		select {

@@ -174,7 +174,7 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 			// A working Bluetooth transport owns reconnect; a LAN sighting
 			// must not create a second session. If Bluetooth is disabled or
 			// unavailable, fall through so the LAN path can recover it.
-			if dev.UsesBluetooth() && env.bluetooth != nil {
+			if dev.UsesBluetooth() && env.bluetoothAvailable() {
 				dev.SetLastSeen(time.Now())
 				return
 			}
@@ -182,7 +182,7 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 			// disconnected or roamed, ignore same-IP (read-idle cannot tell
 			// zombies from healthy sessions). Setup re-verifies the cert.
 			dev.SetLastSeen(time.Now())
-			syncReconnectBroadcastUntil(ctx, devices, bc, config.Duration(opts.Reconnect.StaleAfter), env.bluetooth != nil)
+			syncReconnectBroadcastUntil(ctx, devices, bc, config.Duration(opts.Reconnect.StaleAfter), env.bluetoothAvailable())
 			bc.ResetBackoff()
 			if dev.NoteSighting(ip) {
 				dev.ResetReconnectAttempt()

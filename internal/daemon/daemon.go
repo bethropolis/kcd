@@ -176,7 +176,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		var timer *time.Timer
 		var timerC <-chan time.Time
 		reset := func() {
-			expires := syncReconnectBroadcastUntil(ctx, devices, bc, config.Duration(cfg.Reconnect.StaleAfter), env.bluetooth != nil)
+			expires := syncReconnectBroadcastUntil(ctx, devices, bc, config.Duration(cfg.Reconnect.StaleAfter), env.bluetoothAvailable())
 			if expires.IsZero() {
 				if timer != nil {
 					timer.Stop()
