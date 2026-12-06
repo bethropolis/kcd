@@ -3,6 +3,7 @@ package share
 import (
 	"context"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime/debug"
@@ -31,10 +32,19 @@ func (p *SharePlugin) SendFile(ctx context.Context, dev device.Peer, filePath st
 		return fmt.Errorf("share: directory transfer is not supported")
 	}
 
-	// Bind to an available side-channel port (using config range)
-	ln, port, err := transport.ListenSidechannel(ctx, p.cfg.PortMin, p.cfg.PortMax)
-	if err != nil {
-		return err
+	var sender transport.PayloadSender
+	var legacyListener net.Listener
+	var legacyPort int
+	if peer, ok := device.AsPayloadPeer(dev); ok {
+		sender, err = peer.PreparePayloadSend(ctx, filePath, stat.Size())
+		if err != nil {
+			return err
+		}
+	} else {
+		legacyListener, legacyPort, err = transport.ListenSidechannel(ctx, p.cfg.PortMin, p.cfg.PortMax)
+		if err != nil {
+			return err
+		}
 	}
 
 	var onProgress func(int64, int64)
@@ -44,21 +54,26 @@ func (p *SharePlugin) SendFile(ctx context.Context, dev device.Peer, filePath st
 	}
 	expectedFP := cert.PinnedFingerprint(dev.PeerCert())
 
-	// Handle the transfer in the background so IPC returns instantly
+	// Handle the transfer in the background so IPC returns instantly.
 	go func() {
 		defer debug.FreeOSMemory()
 
-		timeout := time.Duration(p.cfg.AcceptTimeoutSecs) * time.Second
-		if timeout == 0 {
-			timeout = 2 * time.Minute
+		var err error
+		if sender != nil {
+			err = sender.Send(context.Background(), onProgress)
+			_ = sender.Close()
+		} else {
+			timeout := time.Duration(p.cfg.AcceptTimeoutSecs) * time.Second
+			if timeout == 0 {
+				timeout = 2 * time.Minute
+			}
+			err = transport.AcceptAndSend(legacyListener, filePath, p.TLSConfig, dev.ID(), expectedFP, timeout, onProgress, p.Logger, p.cfg.PortMin, p.cfg.PortMax, p.sidechannel)
 		}
-		err := transport.AcceptAndSend(ln, filePath, p.TLSConfig, dev.ID(), expectedFP, timeout, onProgress, p.Logger, p.cfg.PortMin, p.cfg.PortMax, p.sidechannel)
 
 		if err != nil {
 			p.Logger.Error("share: send failed",
 				log.String("device_id", dev.ID()),
 				log.String("file", filepath.Base(filePath)),
-				log.Int("port", port),
 				log.Error(err),
 			)
 		} else {
@@ -90,23 +105,43 @@ func (p *SharePlugin) SendFile(ctx context.Context, dev device.Peer, filePath st
 		CreationTime:     modTime,
 	})
 	if err != nil {
-		ln.Close()
+		if sender != nil {
+			_ = sender.Close()
+		} else {
+			_ = legacyListener.Close()
+		}
 		return err
 	}
 
 	pkt.PayloadSize = stat.Size()
-	pkt.PayloadTransferInfo = &protocol.TransferInfo{
-		Port: port,
+	if sender != nil {
+		pkt.PayloadTransferInfo = sender.TransferInfo()
+	} else {
+		pkt.PayloadTransferInfo = &protocol.TransferInfo{Port: legacyPort}
 	}
 
-	p.Logger.Info("share: sending transfer invitation",
+	fields := []log.Field{
 		log.String("device_id", dev.ID()),
-		log.String("path", filePath),
+		log.String("file", filepath.Base(filePath)),
 		log.Int64("size", pkt.PayloadSize),
-		log.Int("port", port),
-	)
+	}
+	if pkt.PayloadTransferInfo.Port > 0 {
+		fields = append(fields, log.Int("port", pkt.PayloadTransferInfo.Port))
+	}
+	if pkt.PayloadTransferInfo.UUID != "" {
+		fields = append(fields, log.String("uuid", pkt.PayloadTransferInfo.UUID))
+	}
+	p.Logger.Info("share: sending transfer invitation", fields...)
 
-	return dev.Send(pkt)
+	if err := dev.Send(pkt); err != nil {
+		if sender != nil {
+			_ = sender.Close()
+		} else {
+			_ = legacyListener.Close()
+		}
+		return err
+	}
+	return nil
 }
 
 // SendText sends a text snippet to the remote device.

@@ -17,6 +17,11 @@ import (
 const writeTimeout = 10 * time.Second
 
 func (d *Device) Send(p *protocol.Packet) error {
+	// Serialize against session replacement: otherwise Send can observe an
+	// open done and enqueue into a channel whose writer is already exiting.
+	d.sendMu.Lock()
+	defer d.sendMu.Unlock()
+
 	d.mu.RLock()
 	connected := d.conn != nil
 	sendChan := d.sendChan
@@ -82,11 +87,11 @@ func (d *Device) readLoop(ctx context.Context, conn *transport.Conn) {
 				d.logger.Debug("dropping packet from unpaired device", log.String("type", pkt.Type))
 				protocol.ReleasePacket(pkt)
 			} else if dispatch(ctx, d, pkt) {
-				// Plugin completed within timeout — safe to recycle.
+				// No worker accepted the packet, so the read loop owns it.
 				protocol.ReleasePacket(pkt)
 			}
-			// Dispatch timed out, so its goroutine still holds the packet: skip
-			// ReleasePacket (a data race) and let the GC take it.
+			// A queued packet is released by its plugin worker; releasing here
+			// would hand the same packet to two consumers.
 		} else {
 			// Don't leak memory; return the packet to pool after dispatch returns.
 			// Handlers shouldn't keep references to the original packet struct.
@@ -96,7 +101,8 @@ func (d *Device) readLoop(ctx context.Context, conn *transport.Conn) {
 }
 
 // writerLoop is the sole socket writer, resolving the session per packet so
-// promotions need no restart; write timeouts fail it, other errors loop on.
+// promotions need no restart. Any write failure ends the session: a stream
+// that cannot carry one packet will not carry the next either.
 func (d *Device) writerLoop(ctx context.Context) {
 	d.mu.RLock()
 	sendChan := d.sendChan
@@ -135,13 +141,10 @@ func (d *Device) writerLoop(ctx context.Context) {
 					// Stuck socket: fail the session now instead of
 					// blocking the writer forever behind Send-Q.
 					d.logger.Info("write timed out, dropping zombie connection")
-					protocol.ReleasePacket(pkt)
-					d.disconnectConn(conn)
-					continue
 				}
-				// Any other write failure means this session is no longer
-				// usable; continue only after tearing it down.
+				protocol.ReleasePacket(pkt)
 				d.disconnectConn(conn)
+				continue
 			}
 			protocol.ReleasePacket(pkt)
 		}

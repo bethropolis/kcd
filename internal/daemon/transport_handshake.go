@@ -3,8 +3,10 @@ package daemon
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
 	"fmt"
+	"net"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/cert"
@@ -31,36 +33,25 @@ func handleNewConnection(ctx context.Context, conn *transport.Conn, identity *pr
 }
 
 func (env *transportEnv) HandleNewConnection(ctx context.Context, conn *transport.Conn, preTLS *protocol.IdentityBody, expectedPeerID string) error {
-	opts := env.cfg
-	identity := env.identity
-	devices := env.devices
-	plugins := env.plugins
-	logger := env.logger
-	if err := conn.SetReadDeadline(time.Now().Add(config.Duration(opts.Network.HandshakeTimeout))); err != nil {
+	deadline := time.Now().Add(config.Duration(env.cfg.Network.HandshakeTimeout))
+	if err := conn.SetReadDeadline(deadline); err != nil {
 		return fmt.Errorf("set handshake read deadline: %w", err)
 	}
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return fmt.Errorf("set handshake write deadline: %w", err)
+	}
 	defer conn.SetReadDeadline(time.Time{})
+	defer conn.SetWriteDeadline(time.Time{})
 
-	if err := conn.WritePacket(identity); err != nil {
+	if err := conn.WritePacket(env.identity); err != nil {
 		return fmt.Errorf("failed to send identity: %w", err)
 	}
-
-	peerPkt, err := conn.ReadPacket()
+	peerBody, err := readPeerIdentity(conn)
 	if err != nil {
-		return fmt.Errorf("failed to read peer identity: %w", err)
-	}
-	defer protocol.ReleasePacket(peerPkt)
-
-	if peerPkt.Type != protocol.TypeIdentity {
-		return fmt.Errorf("expected identity packet, got %s", peerPkt.Type)
+		return err
 	}
 	if preTLS == nil {
 		return fmt.Errorf("missing pre-TLS identity")
-	}
-
-	var peerBody protocol.IdentityBody
-	if err := json.Unmarshal(peerPkt.Body, &peerBody); err != nil {
-		return fmt.Errorf("failed to unmarshal peer identity: %w", err)
 	}
 	if !protocol.ValidDeviceID(peerBody.DeviceID) {
 		return fmt.Errorf("invalid device ID %q", peerBody.DeviceID)
@@ -77,14 +68,122 @@ func (env *transportEnv) HandleNewConnection(ctx context.Context, conn *transpor
 	if peerCert == nil {
 		return fmt.Errorf("no peer certificate presented")
 	}
-
-	certCN := peerCert.Subject.CommonName
 	if !cert.MatchesDeviceID(peerCert, peerBody.DeviceID) {
-		return fmt.Errorf("certificate CN (%s) doesn't match device ID (%s)", certCN, peerBody.DeviceID)
+		return fmt.Errorf("certificate CN (%s) doesn't match device ID (%s)", peerCert.Subject.CommonName, peerBody.DeviceID)
 	}
+	return env.finishConnection(ctx, conn, *peerBody, peerCert, false)
+}
+
+// HandleBluetoothConnection runs the certificate-in-identity handshake used by
+// the native Bluetooth transport. Both directions write their identity while
+// reading the peer's: BlueZ's Profile1 callbacks do not say whether an RFCOMM
+// link was inbound or outbound, so two sides that dialled at the same time
+// would otherwise both wait to read and deadlock until the handshake timeout.
+func (env *transportEnv) HandleBluetoothConnection(ctx context.Context, conn *transport.Conn, expectedPeerID string, manual bool) error {
+	deadline := time.Now().Add(config.Duration(env.cfg.Network.HandshakeTimeout))
+	if err := conn.SetWriteDeadline(deadline); err != nil {
+		return fmt.Errorf("set bluetooth handshake write deadline: %w", err)
+	}
+	if err := conn.SetReadDeadline(deadline); err != nil {
+		return fmt.Errorf("set bluetooth handshake read deadline: %w", err)
+	}
+	defer conn.SetWriteDeadline(time.Time{})
+	defer conn.SetReadDeadline(time.Time{})
+
+	identity := env.bluetoothIdentity
+	if identity == nil {
+		identity = env.identity
+	}
+
+	// The identity carries only public metadata (device ID, name, capabilities,
+	// certificate), and BlueZ RequireAuthentication already binds the RFCOMM
+	// link to an OS-level bonded device. Sending it concurrently with the read
+	// is what lets a simultaneous pair of dials complete.
+	writeErr := make(chan error, 1)
+	go func() { writeErr <- conn.WritePacket(identity) }()
+
+	peerBody, err := readPeerIdentity(conn)
+	if err != nil {
+		// The writer may still be blocked on the mux credit window. Expire
+		// its deadline and join it before the deferred deadline clear runs;
+		// otherwise the goroutine outlives the connection setup.
+		_ = conn.SetWriteDeadline(time.Now())
+		<-writeErr
+		return err
+	}
+	if err := <-writeErr; err != nil {
+		return fmt.Errorf("failed to send bluetooth identity: %w", err)
+	}
+	peerCert, err := validateBluetoothPeerIdentity(env.localID, peerBody, expectedPeerID)
+	if err != nil {
+		return err
+	}
+	conn.SetPeerCert(peerCert)
+	return env.finishConnection(ctx, conn, *peerBody, peerCert, manual)
+}
+
+// validateBluetoothPeerIdentity authenticates the peer's certificate from its
+// identity packet before the link is handed to the connection lifecycle.
+func validateBluetoothPeerIdentity(localID string, peerBody *protocol.IdentityBody, expectedPeerID string) (*x509.Certificate, error) {
+	if !protocol.ValidDeviceID(peerBody.DeviceID) {
+		return nil, fmt.Errorf("invalid bluetooth device ID %q", peerBody.DeviceID)
+	}
+	if peerBody.ProtocolVersion <= 0 {
+		return nil, fmt.Errorf("bluetooth identity has invalid protocol version %d", peerBody.ProtocolVersion)
+	}
+	if peerBody.TargetDeviceID != "" && peerBody.TargetDeviceID != localID {
+		return nil, fmt.Errorf("bluetooth identity is addressed to another device")
+	}
+	if expectedPeerID != "" && peerBody.DeviceID != expectedPeerID {
+		return nil, fmt.Errorf("bluetooth device ID %q does not match target %q", peerBody.DeviceID, expectedPeerID)
+	}
+	if peerBody.Certificate == "" {
+		return nil, fmt.Errorf("bluetooth identity has no certificate")
+	}
+	peerCert, err := cert.ParsePEMCertificate(peerBody.Certificate)
+	if err != nil {
+		return nil, err
+	}
+	now := time.Now()
+	if now.Before(peerCert.NotBefore) {
+		return nil, fmt.Errorf("bluetooth certificate not valid before %s", peerCert.NotBefore.Format(time.RFC3339))
+	}
+	if now.After(peerCert.NotAfter) {
+		return nil, fmt.Errorf("bluetooth certificate expired at %s", peerCert.NotAfter.Format(time.RFC3339))
+	}
+	if !cert.MatchesDeviceID(peerCert, peerBody.DeviceID) {
+		return nil, fmt.Errorf("bluetooth certificate CN (%s) doesn't match device ID (%s)", peerCert.Subject.CommonName, peerBody.DeviceID)
+	}
+	return peerCert, nil
+}
+
+func readPeerIdentity(conn *transport.Conn) (*protocol.IdentityBody, error) {
+	peerPkt, err := conn.ReadPacketBounded(protocol.MaxIdentityPacketSize)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read peer identity: %w", err)
+	}
+	defer protocol.ReleasePacket(peerPkt)
+	if peerPkt.Type != protocol.TypeIdentity {
+		return nil, fmt.Errorf("expected identity packet, got %s", peerPkt.Type)
+	}
+	var peerBody protocol.IdentityBody
+	if err := json.Unmarshal(peerPkt.Body, &peerBody); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal peer identity: %w", err)
+	}
+	return &peerBody, nil
+}
+
+func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.Conn, peerBody protocol.IdentityBody, peerCert *x509.Certificate, manualBluetooth bool) error {
+	opts := env.cfg
+	devices := env.devices
+	plugins := env.plugins
+	logger := env.logger
 
 	dev, ok := devices.Get(peerBody.DeviceID)
 	safeDeviceName := protocol.SanitizeDeviceName(peerBody.DeviceName)
+	if safeDeviceName == "" {
+		return fmt.Errorf("empty device name")
+	}
 	if !ok {
 		dev = device.NewDevice(peerBody.DeviceID, safeDeviceName, peerBody.DeviceType, logger)
 		devices.Add(dev)
@@ -95,27 +194,47 @@ func (env *transportEnv) HandleNewConnection(ctx context.Context, conn *transpor
 	dev.SetLastSeen(time.Now())
 
 	certFP := cert.Fingerprint(peerCert)
+	if conn.Kind() == transport.KindTCP && conn.Payload() == nil && env.tls != nil {
+		var peerIP net.IP
+		if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
+			peerIP = tcpAddr.IP
+		}
+		sidechannel := transport.SidechannelOptions{
+			Timeout:        config.Duration(env.cfg.Network.SidechannelTimeout),
+			IdleTimeout:    config.Duration(env.cfg.Network.TransferIdleTimeout),
+			KeepAliveIdle:  config.Duration(env.cfg.Network.KeepAliveIdle),
+			MaxPayloadSize: env.cfg.Share.MaxFileSize,
+			PortMin:        env.cfg.Share.PortMin,
+			PortMax:        env.cfg.Share.PortMax,
+		}
+		acceptTimeout := time.Duration(env.cfg.Share.AcceptTimeoutSecs) * time.Second
+		conn.SetPayloadLink(transport.NewLANPayloadLink(
+			peerBody.DeviceID, certFP, peerIP, env.tls, env.logger, sidechannel, acceptTimeout,
+		))
+	}
 	if currentCert := dev.PeerCert(); currentCert != nil && cert.Fingerprint(currentCert) != certFP {
 		return fmt.Errorf("certificate fingerprint mismatch on live link (possible MITM)")
 	}
 	switch dev.State() {
 	case device.StatePaired:
-		if dev.CertFP != "" && dev.CertFP != certFP {
+		current := dev.CertFingerprint()
+		if current == "" || current != certFP {
 			return fmt.Errorf("certificate fingerprint mismatch (possible MITM)")
 		}
 	case device.StatePairRequested, device.StatePairRequestedByPeer:
-		if dev.CertFP == "" {
-			dev.CertFP = certFP
-		} else if dev.CertFP != certFP {
+		current := dev.CertFingerprint()
+		if current == "" {
+			dev.SetCertFingerprint(certFP)
+		} else if current != certFP {
 			return fmt.Errorf("certificate fingerprint mismatch during pairing")
 		}
 	default:
-		dev.CertFP = certFP
+		dev.SetCertFingerprint(certFP)
 	}
 
-	// Remember the peer's listening port from the authenticated exchange, so
-	// paired auto-dials use it instead of trusting later announcements.
-	if validDialPort(peerBody.TCPPort) {
+	// A Bluetooth identity's TCP port is not a reachable dial target. Only
+	// remember the port from an authenticated LAN handshake.
+	if conn.Kind() == transport.KindTCP && validDialPort(peerBody.TCPPort) {
 		dev.SetLastPort(peerBody.TCPPort)
 	}
 
@@ -125,40 +244,89 @@ func (env *transportEnv) HandleNewConnection(ctx context.Context, conn *transpor
 	logger.Debug("device connected",
 		log.String("device_id", peerBody.DeviceID),
 		log.String("device_name", safeDeviceName),
+		log.String("transport", string(conn.Kind())),
 		log.Int("protocol_version", peerBody.ProtocolVersion))
 
+	// Enqueue returns true only when the read loop still owns the packet;
+	// queued packets are released by the plugin worker.
 	dispatch := func(ctx context.Context, sender *device.Device, pkt *protocol.Packet) bool {
-		return plugins.Dispatch(ctx, sender, pkt)
+		return plugins.Enqueue(ctx, sender, pkt)
 	}
 
-	onConnect := func(sender *device.Device) { notifyPluginsConnected(plugins, sender) }
+	onConnect := func(sender *device.Device) {
+		// Open the dispatch gate only after Connect has installed this
+		// session, and tie it to that session's generation. Opening it
+		// earlier leaves a window where the old session's asynchronous
+		// OnDisconnect closes the gate again, dropping every packet for the
+		// new session.
+		plugins.OpenDevice(sender.ID(), sender.SessionGeneration())
+		notifyPluginsConnected(plugins, sender)
+	}
 
-	onDisconnect := func(sender *device.Device) {
+	onDisconnect := func(sender *device.Device, generation uint64) {
+		// OnDisconnect runs asynchronously so slow plugin cleanup cannot
+		// delay reconnect. Skip cleanup if a replacement session already
+		// won the race; the generation check makes a late callback unable
+		// to close the new session's gate.
+		if sender.IsConnected() || sender.SessionGeneration() != generation {
+			return
+		}
+		if !plugins.CloseDevice(sender.ID(), generation) {
+			return
+		}
+		// CloseDevice and the plugin callbacks are separate steps; re-check
+		// so a session that won in between does not receive OnDisconnect
+		// after its OnConnect.
+		if sender.IsConnected() || sender.SessionGeneration() != generation {
+			return
+		}
 		notifyPluginsDisconnected(plugins, sender)
-		// Only attempt reconnection for paired devices whose last IP we know.
-		// Unpaired or manually-disconnected devices are left alone.
 		if sender.State() != device.StatePaired {
 			return
 		}
-		lastIP := sender.LastIP()
-		if lastIP == nil {
-			return
-		}
-		// A connection that lived long enough resets the backoff; a quick
-		// flap keeps the counter so it escalates instead of hammering.
 		if sender.ConnectionAge() >= config.Duration(opts.Reconnect.FlapThreshold) {
 			sender.ResetReconnectAttempt()
 		}
-		// Prevent multiple concurrent reconnect goroutines for the same device.
 		if !sender.TryReconnect() {
 			logger.Debug("auto-reconnect: already reconnecting, skipping",
 				log.String("device_id", sender.ID()))
+			return
+		}
+		btTarget := sender.BluetoothAddress() != "" && env.bluetoothAvailable()
+		if sender.TransportKind() == transport.KindBluetooth && btTarget {
+			go env.ReconnectBluetoothWithBackoff(ctx, sender)
+			return
+		}
+		// A dropped LAN session is not proof that LAN is the only path: when
+		// Bluetooth is explicitly preferred, start that loop directly.
+		if btTarget && opts.Bluetooth.Prefer == "bluetooth" {
+			go env.ReconnectBluetoothWithBackoff(ctx, sender)
+			return
+		}
+		// Otherwise retry the last LAN address. Under the default "lan"
+		// preference the loop falls back to Bluetooth after
+		// bluetooth.lan_fallback_after if LAN never reconnects.
+		lastIP := sender.LastIP()
+		if lastIP == nil {
+			if btTarget && opts.Bluetooth.Prefer != "last" {
+				go env.ReconnectBluetoothWithBackoff(ctx, sender)
+				return
+			}
+			sender.ReconnectDone()
 			return
 		}
 		go env.ReconnectWithBackoff(ctx, sender, lastIP)
 	}
 
 	dev.Connect(ctx, conn, dispatch, onConnect, onDisconnect)
+	// Persist the winning transport and its dial target so a restart does not
+	// lose a Bluetooth address learned during this session.
+	if env.requestSave != nil && dev.State() == device.StatePaired {
+		env.requestSave()
+	}
+	if conn.Kind() == transport.KindBluetooth && opts.Bluetooth.Prefer == "lan" && !manualBluetooth {
+		go env.probeLANAfterBluetooth(ctx, dev)
+	}
 	return nil
 }
 

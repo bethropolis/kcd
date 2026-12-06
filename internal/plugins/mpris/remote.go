@@ -202,41 +202,149 @@ func (p *MPRISPlugin) ActivePlayers() []string {
 	return players
 }
 
-func (p *MPRISPlugin) requestPlayerListPeriodic(dev device.Peer) {
+func (p *MPRISPlugin) requestPlayerListOnce(dev device.Peer) {
 	if !dev.IsConnected() {
 		return
 	}
-	p.requestPlayerList(dev)
-	timer := time.NewTimer(3 * time.Second)
-	<-timer.C
-	if !dev.IsConnected() {
+	if err := p.requestPlayerList(dev); err != nil {
+		p.logger.Debug("mpris: player list request failed", log.Error(err))
+	}
+}
+
+// playerListRetryBackoff covers the gap between RFCOMM settling, the phone's
+// media-session listener arming, and its MPRIS plugin becoming ready. The
+// first request can legitimately arrive before any of that exists, and
+// Android does not resend an unanswered player-list request.
+var playerListRetryBackoff = []time.Duration{2 * time.Second, 4 * time.Second}
+
+// requestPlayerListUntilReady sends a bounded number of player-list requests
+// until the phone answers with a player list or a media state. It exits on
+// disconnect, cancellation, or once data arrives, so it adds no idle timer.
+func (p *MPRISPlugin) requestPlayerListUntilReady(ctx context.Context, dev device.Peer) {
+	for attempt := 0; ; attempt++ {
+		if ctx.Err() != nil || !dev.IsConnected() || p.hasRemoteData(dev.ID()) {
+			return
+		}
+		if err := p.requestPlayerList(dev); err != nil {
+			p.logger.Debug("mpris: player list request failed",
+				log.String("device_id", dev.ID()), log.Error(err))
+		}
+		if attempt >= len(playerListRetryBackoff) {
+			return
+		}
+		timer := time.NewTimer(playerListRetryBackoff[attempt])
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func (p *MPRISPlugin) hasRemoteData(deviceID string) bool {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	state := p.remoteStates[deviceID]
+	return p.remoteLists[deviceID] || (state != nil && !state.Stale)
+}
+
+// requestMissingRemoteStates covers a subscriber that attaches after the
+// connect-time requests were missed: the 5s poller only refreshes players it
+// already knows, so a first mpris.update audience must seed discovery.
+func (p *MPRISPlugin) requestMissingRemoteStates() {
+	p.mu.RLock()
+	var missing []device.Peer
+	for id, dev := range p.devices {
+		state := p.remoteStates[id]
+		if (state == nil || state.Stale) && dev.IsConnected() {
+			missing = append(missing, dev)
+		}
+	}
+	p.mu.RUnlock()
+	for _, dev := range missing {
+		go p.requestPlayerListOnce(dev)
+	}
+}
+
+// RefreshRemoteStates requests state for connected devices and waits briefly
+// for the asynchronous replies. Without the wait, the first `kcd mpris`
+// immediately after a Bluetooth connect returns an empty cache even though
+// the phone answered a moment later.
+func (p *MPRISPlugin) RefreshRemoteStates(ctx context.Context, devices []device.Peer, timeout time.Duration) {
+	if timeout <= 0 {
+		timeout = 1500 * time.Millisecond
+	}
+	if p.bus == nil {
+		for _, dev := range devices {
+			if dev.IsConnected() {
+				_ = p.RequestState(dev, "")
+			}
+		}
 		return
 	}
-	p.requestPlayerList(dev)
-	timer.Reset(7 * time.Second)
-	<-timer.C
-	if !dev.IsConnected() {
+
+	// Subscribe before sending so a fast reply cannot slip between the send
+	// and the subscription.
+	sub := p.bus.Subscribe(16, events.TypeMprisUpdate)
+	defer sub.Close()
+
+	pending := make(map[string]bool)
+	for _, dev := range devices {
+		if !dev.IsConnected() {
+			continue
+		}
+		if state := p.RemoteState(dev.ID()); state == nil || state.Stale {
+			pending[dev.ID()] = true
+		}
+		if err := p.RequestState(dev, ""); err != nil {
+			p.logger.Debug("mpris: refresh request failed",
+				log.String("device_id", dev.ID()), log.Error(err))
+			delete(pending, dev.ID())
+		}
+	}
+	if len(pending) == 0 {
 		return
 	}
-	p.requestPlayerList(dev)
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			return
+		case event := <-sub.C:
+			if pending[event.DeviceID] {
+				delete(pending, event.DeviceID)
+				if len(pending) == 0 {
+					return
+				}
+			}
+		}
+	}
 }
 
 // syncRemotePoller runs the remote-state poller only while mpris.update has
 // an audience; pollRemoteStates keeps its own guard against racing unsubscribes.
 func (p *MPRISPlugin) syncRemotePoller() {
+	started := false
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.bus.HasExplicitSubscribers(events.TypeMprisUpdate) {
 		if p.remotePollCancel == nil {
 			ctx, cancel := context.WithCancel(p.watchCtx)
 			p.remotePollCancel = cancel
+			started = true
 			go p.runRemoteStatePoller(ctx)
 		}
-		return
-	}
-	if p.remotePollCancel != nil {
+	} else if p.remotePollCancel != nil {
 		p.remotePollCancel()
 		p.remotePollCancel = nil
+	}
+	p.mu.Unlock()
+	if started {
+		p.requestMissingRemoteStates()
 	}
 }
 

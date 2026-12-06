@@ -141,33 +141,28 @@ func TestDevice_ConnectionAge(t *testing.T) {
 	d.Disconnect()
 }
 
-func TestDeviceConnectedEventIncludesConnectedSince(t *testing.T) {
-	bus := events.NewBus(log.Nop())
-	sub := bus.Subscribe(0, events.TypeDeviceConnected)
-	defer sub.Close()
-	conn, peer := pipeConn(t)
-	defer peer.Close()
-
-	d := NewDevice("phone", "Phone", "phone", log.Nop())
-	d.SetBus(bus)
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	d.Connect(ctx, conn, nil, nil, nil)
-	defer d.Disconnect()
-
-	select {
-	case event := <-sub.C:
-		payload, ok := event.Payload.(map[string]interface{})
-		if !ok {
-			t.Fatalf("connected payload is %T, want map", event.Payload)
-		}
-		connectedSince, ok := payload["connectedSince"].(int64)
-		if !ok || connectedSince == 0 {
-			t.Fatalf("connectedSince = %#v, want a nonzero Unix nanosecond timestamp", payload["connectedSince"])
-		}
-	case <-time.After(time.Second):
-		t.Fatal("device.connected event was not published")
+func TestTCPConnectRetainsBluetoothAddress(t *testing.T) {
+	d := NewDevice("123", "Phone", "phone", log.NewTest(t))
+	btLocal, btPeer := net.Pipe()
+	defer btPeer.Close()
+	btConn := transport.NewBluetoothConn(btLocal, "AA:BB:CC:DD:EE:FF", nil)
+	d.Connect(context.Background(), btConn, nil, nil, nil)
+	if got := d.BluetoothAddress(); got != "AA:BB:CC:DD:EE:FF" {
+		t.Fatalf("bluetooth address after BT connect = %q", got)
 	}
+
+	tcpConn, tcpPeer := pipeConn(t)
+	defer tcpPeer.Close()
+	d.Connect(context.Background(), tcpConn, nil, nil, nil)
+	if got := d.BluetoothAddress(); got != "AA:BB:CC:DD:EE:FF" {
+		t.Fatalf("TCP connect erased bluetooth address: %q", got)
+	}
+	if got := d.TransportKind(); got != transport.KindTCP {
+		t.Fatalf("active transport = %q, want tcp", got)
+	}
+
+	d.Disconnect()
+	waitConnected(t, d, false)
 }
 
 func TestDevice_BatterySeen(t *testing.T) {
@@ -331,13 +326,13 @@ func TestDevice_ReplaceOnNewAuth(t *testing.T) {
 	a, rightA := pipeConn(t)
 	d.Connect(ctx, a, nil,
 		func(*Device) { connects.Add(1) },
-		func(*Device) { disconnects.Add(1) })
+		func(*Device, uint64) { disconnects.Add(1) })
 	// Second session while one is live: replaces the dead socket
 	// immediately (matching LanDeviceLink::reset).
 	b, rightB := pipeConn(t)
 	d.Connect(ctx, b, nil,
 		func(*Device) { connects.Add(1) },
-		func(*Device) { disconnects.Add(1) })
+		func(*Device, uint64) { disconnects.Add(1) })
 
 	if !d.IsConnected() {
 		t.Fatal("device must stay connected after replace")
@@ -381,9 +376,9 @@ func TestDevice_SupersededDisconnectSilent(t *testing.T) {
 	defer cancel()
 
 	a, rightA := pipeConn(t)
-	d.Connect(ctx, a, nil, nil, func(*Device) { disconnects.Add(1) })
+	d.Connect(ctx, a, nil, nil, func(*Device, uint64) { disconnects.Add(1) })
 	b, rightB := pipeConn(t)
-	d.Connect(ctx, b, nil, nil, func(*Device) { disconnects.Add(1) })
+	d.Connect(ctx, b, nil, nil, func(*Device, uint64) { disconnects.Add(1) })
 
 	// The first session was already superseded; its peer closing is silent.
 	_ = rightA.Close()
@@ -488,5 +483,60 @@ func TestDevice_NoteSightingRoamConfirm(t *testing.T) {
 	// Alternation never confirms either.
 	if d.NoteSighting(other) {
 		t.Fatal("wobble must not confirm a roam")
+	}
+}
+
+// The dispatch gate is opened from Connect's onConnect callback. It must see
+// the session already installed, or an older session's asynchronous
+// OnDisconnect can close the gate after the new connection starts.
+func TestConnectRunsOnConnectAfterSessionInstalled(t *testing.T) {
+	dev := NewDevice("connect-order", "Phone", "phone", log.Nop())
+	left, right := net.Pipe()
+	defer right.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	called := make(chan struct{})
+	dev.Connect(ctx, transport.NewBluetoothConn(left, "AA:BB:CC:DD:EE:FF", nil), nil, func(d *Device) {
+		if !d.IsConnected() {
+			t.Error("onConnect ran before the session was installed")
+		}
+		close(called)
+	}, nil)
+
+	select {
+	case <-called:
+	case <-time.After(time.Second):
+		t.Fatal("onConnect did not run")
+	}
+	dev.Disconnect()
+}
+
+func TestDeviceConnectedEventIncludesConnectedSince(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	sub := bus.Subscribe(0, events.TypeDeviceConnected)
+	defer sub.Close()
+	conn, peer := pipeConn(t)
+	defer peer.Close()
+
+	d := NewDevice("phone", "Phone", "phone", log.Nop())
+	d.SetBus(bus)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.Connect(ctx, conn, nil, nil, nil)
+	defer d.Disconnect()
+
+	select {
+	case event := <-sub.C:
+		payload, ok := event.Payload.(map[string]interface{})
+		if !ok {
+			t.Fatalf("connected payload is %T, want map", event.Payload)
+		}
+		connectedSince, ok := payload["connectedSince"].(int64)
+		if !ok || connectedSince == 0 {
+			t.Fatalf("connectedSince = %#v, want a nonzero Unix nanosecond timestamp", payload["connectedSince"])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("device.connected event was not published")
 	}
 }

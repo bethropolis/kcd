@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"time"
 
+	"github.com/bethropolis/kcd/internal/bluetooth"
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
@@ -44,6 +45,9 @@ func Run() []Check {
 
 	// cert file exists
 	checks = append(checks, checkCertFile())
+
+	// optional Bluetooth transport
+	checks = append(checks, checkBluetooth())
 
 	return checks
 }
@@ -167,4 +171,20 @@ func checkCertFile() Check {
 		return Check{Name: "cert file exists", Pass: true}
 	}
 	return Check{Name: "cert file exists", Detail: "not found at " + cfg.CertFile + " (will be generated on first daemon start)", Pass: false}
+}
+
+func checkBluetooth() Check {
+	cfg, err := config.Load(config.DefaultConfigPath())
+	if err != nil {
+		return Check{Name: "Bluetooth (BlueZ)", Detail: "could not load config: " + err.Error(), Pass: false}
+	}
+	if !cfg.Bluetooth.Enabled {
+		return Check{Name: "Bluetooth (BlueZ)", Detail: "disabled in config", Pass: true}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), doctorProbeTimeout)
+	defer cancel()
+	if err := bluetooth.Probe(ctx, cfg.Bluetooth.Adapter); err != nil {
+		return Check{Name: "Bluetooth (BlueZ)", Detail: err.Error(), Pass: false}
+	}
+	return Check{Name: "Bluetooth (BlueZ)", Pass: true}
 }

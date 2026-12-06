@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"encoding/json"
 	"regexp"
 	"strings"
 	"unicode"
@@ -120,6 +121,9 @@ type IdentityBody struct {
 	OutgoingCapabilities  []string `json:"outgoingCapabilities,omitempty"`
 	TargetDeviceID        string   `json:"targetDeviceId,omitempty"`
 	TargetProtocolVersion FlexInt  `json:"targetProtocolVersion,omitempty"`
+	// Certificate carries the PEM-encoded TLS certificate on transports that
+	// do not have a TLS handshake (Bluetooth). LAN identities leave it empty.
+	Certificate string `json:"certificate,omitempty"`
 }
 
 // NewIdentityPacket creates a fully-formed identity packet ready for the wire.
@@ -144,5 +148,30 @@ func NewIdentityPacket(
 	}
 	// Identity packets traditionally use id=0 in some implementations,
 	// but using a timestamp is also fine. We keep the timestamp default.
+	return pkt, nil
+}
+
+// NewIdentityPacketWithCertificate creates an identity packet carrying the
+// local certificate PEM for transports without a TLS handshake.
+func NewIdentityPacketWithCertificate(
+	deviceID, deviceName, deviceType string,
+	tcpPort int,
+	incoming, outgoing []string,
+	certificate string,
+) (*Packet, error) {
+	pkt, err := NewIdentityPacket(deviceID, deviceName, deviceType, tcpPort, incoming, outgoing)
+	if err != nil {
+		return nil, err
+	}
+	var body IdentityBody
+	if err := json.Unmarshal(pkt.Body, &body); err != nil {
+		return nil, err
+	}
+	body.Certificate = certificate
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return nil, err
+	}
+	pkt.Body = raw
 	return pkt, nil
 }

@@ -68,9 +68,13 @@ type NowPlaying struct {
 	CanPlay        bool   `json:"canPlay"`
 	CanSeek        bool   `json:"canSeek"`
 	PlaybackStatus string `json:"playbackStatus"`
-	Shuffle        *bool  `json:"shuffle,omitempty"`
-	LoopStatus     string `json:"loopStatus,omitempty"`
-	trackID        string
+	// Stale marks a retained remote state during a short transport outage.
+	// Fresh updates clear it; clients can keep displaying the last track
+	// without pretending the phone is still reachable.
+	Stale      bool   `json:"stale,omitempty"`
+	Shuffle    *bool  `json:"shuffle,omitempty"`
+	LoopStatus string `json:"loopStatus,omitempty"`
+	trackID    string
 }
 
 // DeepCopy returns a fully independent copy of NowPlaying; pointer fields
@@ -121,3 +125,7 @@ type DebugStatus struct {
 // remoteStatePollInterval paces now-playing re-requests so clients stay
 // pure-push: fresh state within one interval, no client-side polling.
 const remoteStatePollInterval = 5 * time.Second
+
+// remoteStateStaleGrace keeps the last track visible across a short Bluetooth
+// reconnect, then expires it so a dead session cannot masquerade as live.
+var remoteStateStaleGrace = 30 * time.Second

@@ -31,14 +31,20 @@ var Version = "dev"
 const shutdownUnmountBudget = 5 * time.Second
 
 // syncReconnectBroadcast runs UDP broadcast while any paired device is offline.
+// Tests use it without a Bluetooth manager, so assume Bluetooth is available.
 func syncReconnectBroadcast(ctx context.Context, devices *device.Registry, bc *discovery.BroadcasterController) {
-	syncReconnectBroadcastUntil(ctx, devices, bc, 0)
+	syncReconnectBroadcastUntil(ctx, devices, bc, 0, true)
 }
 
-func syncReconnectBroadcastUntil(ctx context.Context, devices *device.Registry, bc *discovery.BroadcasterController, staleAfter time.Duration) time.Time {
+func syncReconnectBroadcastUntil(ctx context.Context, devices *device.Registry, bc *discovery.BroadcasterController, staleAfter time.Duration, bluetoothAvailable bool) time.Time {
 	var earliest time.Time
 	wanted := false
 	for _, dev := range devices.List() {
+		// A working Bluetooth transport owns its reconnect. Without one,
+		// include the device so UDP can still find it over LAN.
+		if bluetoothAvailable && dev.UsesBluetooth() {
+			continue
+		}
 		if dev.State() == device.StatePaired && !dev.IsConnected() {
 			lastSeen := dev.LastSeen()
 			if staleAfter > 0 && !lastSeen.IsZero() && time.Since(lastSeen) >= staleAfter {
@@ -147,13 +153,29 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 
 	env := &transportEnv{
-		tls:      tlsCfg,
-		identity: identity,
-		devices:  devices,
-		plugins:  plugins,
-		localID:  cfg.DeviceID,
-		cfg:      cfg,
-		logger:   logger,
+		tls:         tlsCfg,
+		identity:    identity,
+		devices:     devices,
+		plugins:     plugins,
+		localID:     cfg.DeviceID,
+		cfg:         cfg,
+		logger:      logger,
+		requestSave: requestSave,
+	}
+
+	var localCertPEM string
+	if len(certPair.Certificate) > 0 {
+		localCertPEM = certificatePEM(certPair.Certificate[0])
+	}
+	if err := startBluetooth(ctx, env, localCertPEM); err != nil {
+		logger.Warn("bluetooth transport unavailable", log.Error(err))
+	}
+	if env.bluetooth != nil {
+		defer func() {
+			if err := env.bluetooth.Close(); err != nil {
+				logger.Warn("bluetooth shutdown", log.Error(err))
+			}
+		}()
 	}
 
 	bc := discovery.NewBroadcasterController(identity, protocol.DefaultDiscoveryPort, config.Duration(cfg.Discovery.BroadcastInterval), logger, devices.AllPairedDevicesConnected, config.Duration(cfg.Discovery.BroadcastIdleInterval))
@@ -172,7 +194,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		var timer *time.Timer
 		var timerC <-chan time.Time
 		reset := func() {
-			expires := syncReconnectBroadcastUntil(ctx, devices, bc, config.Duration(cfg.Reconnect.StaleAfter))
+			expires := syncReconnectBroadcastUntil(ctx, devices, bc, config.Duration(cfg.Reconnect.StaleAfter), env.bluetoothAvailable())
 			if expires.IsZero() {
 				if timer != nil {
 					timer.Stop()
@@ -224,23 +246,23 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	ipcServer := ipc.NewServer(cfg.SocketPath, handler, logger)
 
-	// Start IPC in background
-	go func() {
-		if err := ipcServer.Listen(ctx); err != nil {
-			logger.Error("ipc server error", log.Error(err))
-		}
-	}()
+	// Bind synchronously: a daemon without its control socket is unusable and
+	// must not report systemd readiness. Start owns the accept loop afterwards.
+	if err := ipcServer.Start(ctx); err != nil {
+		return fmt.Errorf("start ipc server: %w", err)
+	}
 	if cfg.IPC.ReadOnlySocket != "" && cfg.IPC.ReadOnlySocket != cfg.SocketPath {
 		readOnlyServer := ipc.NewReadOnlyServer(cfg.IPC.ReadOnlySocket, handler, logger)
-		go func() {
-			if err := readOnlyServer.Listen(ctx); err != nil {
-				logger.Error("read-only ipc server error", log.Error(err))
-			}
-		}()
+		if err := readOnlyServer.Start(ctx); err != nil {
+			logger.Warn("read-only ipc server unavailable", log.Error(err))
+		}
 	}
 
 	// 6. Transport Layer
 	go runTransport(ctx, env, bc, tcpListener)
+	// A restart leaves paired Bluetooth devices offline; redial them instead
+	// of waiting for the phone to find us.
+	env.StartBluetoothReconnects(ctx)
 
 	notifySystemdReady()
 
@@ -258,6 +280,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		pl.(*sftp.SftpPlugin).UnmountAll(unmountCtx)
 		unmountCancel()
 	}
+	plugins.Close()
 
 	acquires, misses := protocol.PoolStats()
 	hits := acquires - misses

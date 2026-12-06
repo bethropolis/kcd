@@ -43,8 +43,11 @@ func TestPairFlowIntegration(t *testing.T) {
 	dir := testutil.ShortTempDir(t)
 	t.Setenv("XDG_STATE_HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_CACHE_HOME", dir)
 
 	cfg := config.Defaults()
+	cfg.TCPPort = daemonstart.FreeTCPPort(t)
 	cfg.SocketPath = dir + "/kcd.sock"
 	cfg.CertFile = dir + "/cert.pem"
 	cfg.KeyFile = dir + "/key.pem"
@@ -91,7 +94,7 @@ func TestPairFlowIntegration(t *testing.T) {
 	peerTlsCfg := cert.TLSConfig(peerCertPair)
 
 	peer := testutil.NewMockPeer(t, peerTlsCfg)
-	conn := peer.Dial("127.0.0.1:1716")
+	conn := peer.Dial(daemonstart.TCPAddr(cfg))
 	defer conn.Close()
 
 	// Read daemon identity
@@ -157,8 +160,11 @@ func TestPairInitiateReturnsVerificationKeyIntegration(t *testing.T) {
 	dir := testutil.ShortTempDir(t)
 	t.Setenv("XDG_STATE_HOME", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("XDG_RUNTIME_DIR", dir)
+	t.Setenv("XDG_CACHE_HOME", dir)
 
 	cfg := config.Defaults()
+	cfg.TCPPort = daemonstart.FreeTCPPort(t)
 	cfg.SocketPath = dir + "/kcd.sock"
 	cfg.CertFile = dir + "/cert.pem"
 	cfg.KeyFile = dir + "/key.pem"
@@ -191,7 +197,7 @@ func TestPairInitiateReturnsVerificationKeyIntegration(t *testing.T) {
 		t.Fatalf("peer cert: %v", err)
 	}
 	peer := testutil.NewMockPeer(t, cert.TLSConfig(peerCertPair))
-	conn := peer.Dial("127.0.0.1:1716")
+	conn := peer.Dial(daemonstart.TCPAddr(cfg))
 	defer conn.Close()
 
 	_, _ = peer.ReadPacket(conn)

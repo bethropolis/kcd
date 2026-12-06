@@ -1,13 +1,17 @@
 package daemon
 
 import (
+	"context"
 	"fmt"
+	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/plugins/mpris"
 )
+
+const mprisRefreshTimeout = 1500 * time.Millisecond
 
 func registerMprisRoutes(handler *ipc.Handler, devices *device.Registry, plugins *plugin.Registry) {
 	handler.Register(ipc.CmdMprisAction, func(req ipc.Request) ipc.Response {
@@ -72,12 +76,15 @@ func registerMprisRoutes(handler *ipc.Handler, devices *device.Registry, plugins
 		// listing below reflects current bus truth.
 		mprisPl.RequestReconcile()
 
-		// Request fresh state from all connected devices (fires requests asynchronously)
-		for _, d := range devices.List() {
-			if d.IsConnected() {
-				_ = mprisPl.RequestState(d, "")
-			}
+		// A user query should reflect the current phone state, not just the
+		// cache left by the last push. Wait only when a connected device has
+		// no cached state; otherwise the background refresh is enough.
+		devs := devices.List()
+		peers := make([]device.Peer, 0, len(devs))
+		for _, d := range devs {
+			peers = append(peers, d)
 		}
+		mprisPl.RefreshRemoteStates(context.Background(), peers, mprisRefreshTimeout)
 
 		remoteStates := mprisPl.RemoteStates()
 		players := make([]ipc.MprisRemotePlayer, 0)
@@ -104,6 +111,7 @@ func registerMprisRoutes(handler *ipc.Handler, devices *device.Registry, plugins
 				CanPlay:        state.CanPlay,
 				CanPause:       state.CanPause,
 				CanControl:     state.CanControl,
+				Stale:          state.Stale,
 			})
 		}
 

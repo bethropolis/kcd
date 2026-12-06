@@ -34,7 +34,7 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		// The phone responds to requestAlbumArt with a side-channel transfer.
 		if body.TransferringAlbumArt && pkt.PayloadSize > 0 && pkt.PayloadTransferInfo != nil {
 			go p.receiveAlbumArt(ctx, dev, body.Player, body.AlbumArtUrl,
-				pkt.PayloadSize, pkt.PayloadTransferInfo.Port)
+				pkt.PayloadSize, *pkt.PayloadTransferInfo)
 			return nil
 		}
 	default:

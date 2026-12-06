@@ -1,71 +1,77 @@
-# Sift project configuration for kcd.
-# Primary context: Go daemon/CLI, KCDBar macOS client, tests, protocol schemas,
-# packaging, CI, and only the root README/AGENTS documentation.
+# Context dump for kcd, a headless KDE Connect v8 daemon and CLI.
+# Top-level keys must appear before the first table.
 default_profile = "full"
 
 [sift]
 style = "xml"
 output = "codebase.xml"
-budget = 150000
+# The tracked source, tests and build config total about 433k tokens. A
+# smaller budget silently drops build files and then tests, so leave headroom.
+budget = 500_000
 compress_mode = "full"
+fallback_mode = "signatures"
+fallback_threshold = 0.9
 smart_filter = false
+# Keep CI, lint and release config while excluding the hidden review-spec
+# scratch directory below.
 ignore_hidden = false
 ignore_git = true
 secret_scan = true
-fallback_mode = "signatures"
-fallback_threshold = 0.9
 ignore = [
-  # Documentation policy: root README/AGENTS only. Nested docs and working
-  # notes stay out of the normal source context.
+  "codebase.xml",
+  "guidance-context.xml",
+  # Keep the agent instructions and public README; drop the rest of the docs.
   "**/*.md",
   "!/README.md",
   "!/AGENTS.md",
-
-  # Confirmed generated/build artifacts.
-  "**/.build/**",
-  "**/.gotool/**",
-  "bin/**",
-  "dist/**",
-  "/kcd",
-  "codebase.xml",
-  "docs-context.xml",
-  "guidance-context.xml",
-  ".sift.toml",
 ]
 
 [profiles.full]
-prompt = """This repository is kcd: a headless Go implementation of KDE Connect protocol v8 with a CLI/daemon and a native macOS KCDBar client. Read AGENTS.md first as the source of project invariants and workflow, then use README.md for the feature and platform overview.
+prompt = """kcd is a headless Go implementation of the KDE Connect protocol v8. One
+static binary is both the daemon (`kcd daemon`) and the CLI (every other
+subcommand, built with urfave/cli/v3); clients also talk to the daemon over a
+Unix-socket NDJSON IPC protocol.
 
-For Go work, trace from cmd/kcd/main.go through command registration, internal/daemon setup, device/transport handshakes, protocol packet framing, the plugin registry, and the specific internal/plugins/<name> handler. Follow IPC requests through internal/ipc and pkg/client, and follow daemon events through internal/events into watch streams and KCDBar's DeviceStore. For KCDBar, start at macos/KCDBar/Sources/KCDBar (app model/status item) and KCDKit (IPC client, models, reducers), then the panel/media/notification views.
+Trace behavior from `cmd/kcd/main.go` into command registration, then from
+`internal/daemon` (`daemon.Run`, `plugins.go`, `transport*.go`, `bluetooth.go`)
+through plugin registration, transport setup, the device read/write loops, and
+`internal/plugin` dispatch. Follow a packet from `internal/protocol` framing
+through the device session, the plugin's `Handle`, the event bus
+(`internal/events`), and out to IPC watchers in `internal/ipc` or `pkg/client`.
 
-Treat build tags and platform variants as evidence, not assumptions: Go files may target Linux, macOS, or other systems, and Swift/KCDBar code is only active on macOS. Respect config toggles and plugin registration when deciding whether code runs.
+Key boundaries to inspect when changing behavior:
+- `internal/plugins/<name>` are independent plugins; they must not import one
+  another, and shared helpers belong in `internal/transport` or a neutral
+  package.
+- `internal/transport` (TLS over TCP) and `internal/bluetooth` (BlueZ RFCOMM
+  plus the multiplexer) are separate transports with a shared payload link.
+- `internal/device` owns device state, sessions, the send channel and
+  `devices.json` persistence; `internal/discovery` owns UDP broadcast and mDNS.
+- `internal/config` defaults and validation, `packaging/` units and example
+  config, and `docs/` describe the runtime contract even though nested
+  Markdown is excluded from this dump.
 
-Pay special attention to security and concurrency: packet and payload sizes are untrusted; TLS identity is pinned by fingerprint; device writes go through dev.Send; payloads must stream; plugin Handle must return promptly; one reader goroutine owns each connection; dispatch is sequential per device; the event bus is non-blocking; and existing kcd.toml, devices.json, IPC clients, and CLI flags must remain compatible.
+Respect the project invariants: CGO disabled for shipped binaries, payloads
+streamed and never buffered, peer-declared sizes capped, one writer goroutine
+per device, bounded per-(device, plugin) workers, self-signed TLS with pinned
+fingerprints, and no idle tickers or polling. Check build tags and
+platform-specific files before assuming code is compiled on Linux.
 
-Use tests, fixtures, docs/schema JSON, protocol definitions, packaging units, CI workflows, and platform-specific files as evidence. Distinguish verified code behavior from inference, and call out missing evidence rather than inventing architecture. Only the root README.md and AGENTS.md are included from Markdown documentation; nested docs and working notes are intentionally excluded from this source dump."""
+Use tests (`*_test.go`, `internal/testutil`, `internal/integration` with the
+`integration` build tag) and the protocol schema as evidence of intended
+behavior. Distinguish verified behavior from inference, and state what the
+included files do not establish instead of inventing it."""
 
 [[targets]]
-name = "docs"
+name = "guidance"
 profile = "full"
-output = "docs-context.xml"
+output = "guidance-context.xml"
 style = "xml"
-budget = 80000
-compress_mode = "full"
 extensions = ["md"]
-override_ignore = true
-prompt = """Summarize only the included high-value project documentation: root README.md and AGENTS.md plus the architecture, IPC, CLI, client, container, D-Bus, macOS, performance, and protocol-compatibility documents. Extract documented behavior, interfaces, commands, platform limitations, testing requirements, and contribution constraints. Preserve the documents' terminology. Separate explicit statements from inference, identify gaps, and do not imply that feature/review issue notes or other excluded Markdown were read."""
-ignore = [
-  "**/*.md",
-  "!/README.md",
-  "!/AGENTS.md",
-  "!/docs/ARCHITECTURE.md",
-  "!/docs/CLI.md",
-  "!/docs/CLIENT_GUIDE.md",
-  "!/docs/CONTAINER.md",
-  "!/docs/DBUS.md",
-  "!/docs/IPC_PROTOCOL.md",
-  "!/docs/MACOS_SUPPORT.md",
-  "!/docs/MACOS_TESTING.md",
-  "!/docs/PERFORMANCE.md",
-  "!/docs/PROTOCOL_COMPAT.md",
-]
+budget = 20_000
+compress_mode = "full"
+prompt = """Summarize only the included repository-root README.md and AGENTS.md.
+Extract the project purpose, architecture, build/test commands, code
+conventions, and contribution guidance. Preserve the documents' terminology.
+Separate explicit statements from inference. Nested Markdown under docs/ and
+protocol/ is intentionally excluded and was not read."""

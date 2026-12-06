@@ -40,11 +40,14 @@ go.work.sum
 bin/
 dist/
 /kcd
+
+# container tests
 /downloads
 /reference/
+
+# sift
+codebase.xml
+guidance-context.xml
+
 /refrence/
 codegrab-output.md
-
-
-# Sift context dump output
-codebase.xml

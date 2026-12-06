@@ -2,7 +2,6 @@ package sftp
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"runtime"
 	"time"
@@ -16,7 +15,10 @@ import (
 // start its SFTP server and return credentials.
 func (p *SftpPlugin) RequestMount(dev device.Peer) error {
 	if dev.State() != device.StatePaired {
-		return errors.New("sftp: device is not paired")
+		return fmt.Errorf("sftp: device is not paired")
+	}
+	if device.PeerUsesBluetooth(dev) {
+		return fmt.Errorf("sftp: not supported over Bluetooth")
 	}
 	pkt, err := protocol.NewPacket("kdeconnect.sftp.request", map[string]any{
 		"startBrowsing": true,

@@ -38,6 +38,7 @@ type NowPlaying struct {
 	PlaybackStatus string `json:"playbackStatus"`
 	Shuffle        *bool  `json:"shuffle,omitempty"`
 	LoopStatus     string `json:"loopStatus,omitempty"`
+	Stale          bool   `json:"stale,omitempty"`
 }
 
 // MediaState is the cached now-playing state plus its age, so clients can
@@ -89,16 +90,20 @@ func SummarizeDevice(dev *device.Device, plugins *plugin.Registry) DeviceSummary
 	}
 	sum := DeviceSummary{
 		DeviceInfo: device.DeviceInfo{
-			ID:        dev.ID(),
-			Name:      dev.Name(),
-			Type:      dev.Type,
-			State:     dev.State(),
-			LastSeen:  lastSeen,
-			Connected: dev.IsConnected(),
+			ID:               dev.ID(),
+			Name:             dev.Name(),
+			Type:             dev.Type,
+			State:            dev.State(),
+			CertFP:           dev.CertFingerprint(),
+			LastSeen:         lastSeen,
+			Connected:        dev.IsConnected(),
+			LastPort:         dev.LastPort(),
+			Transport:        string(dev.TransportKind()),
+			BluetoothAddress: dev.BluetoothAddress(),
 		},
 	}
-	if connectedSince := dev.ConnectedSince(); !connectedSince.IsZero() {
-		sum.ConnectedSince = connectedSince.UnixNano()
+	if ip := dev.LastIP(); ip != nil {
+		sum.LastIP = ip.String()
 	}
 
 	// Omit battery until the first real packet: the zero values are not
