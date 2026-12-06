@@ -72,6 +72,9 @@ func (p *MousepadPlugin) worker() {
 		if moveTimer != nil {
 			moveTimer.Stop()
 		}
+		if p.done != nil {
+			close(p.done)
+		}
 	}()
 
 	flushMove := func() {
@@ -173,7 +176,12 @@ func (p *MousepadPlugin) Close() error {
 			p.nativeLeftHeld.Store(false)
 		}
 	}
-	p.cancel()
+	if p.cancel != nil {
+		p.cancel()
+	}
+	if p.done != nil {
+		<-p.done
+	}
 	p.xdotoolMu.Lock()
 	if p.xdotoolIn != nil {
 		_ = p.xdotoolIn.Close()
@@ -186,5 +194,13 @@ func (p *MousepadPlugin) Close() error {
 		p.ydotoolConn = nil
 	}
 	p.ydotoolMu.Unlock()
+	if p.mouse != nil {
+		_ = p.mouse.Close()
+		p.mouse = nil
+	}
+	if p.keyboard != nil {
+		_ = p.keyboard.Close()
+		p.keyboard = nil
+	}
 	return nil
 }

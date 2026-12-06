@@ -12,6 +12,16 @@ import (
 	"github.com/bethropolis/kcd/internal/log"
 )
 
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("/tmp", "kcd-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	return dir
+}
+
 func waitUnixListener(t *testing.T, path string) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
@@ -28,7 +38,7 @@ func waitUnixListener(t *testing.T, path string) {
 }
 
 func TestStartRefusesSecondDaemon(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortSocketDir(t)
 	path := filepath.Join(dir, "kcd.sock")
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	defer cancel1()
@@ -48,7 +58,7 @@ func TestStartRefusesSecondDaemon(t *testing.T) {
 }
 
 func TestStartReplacesStaleSocket(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortSocketDir(t)
 	path := filepath.Join(dir, "kcd.sock")
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "unix", path)
@@ -67,7 +77,7 @@ func TestStartReplacesStaleSocket(t *testing.T) {
 }
 
 func TestCleanupPreservesReplacementSocket(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortSocketDir(t)
 	path := filepath.Join(dir, "kcd.sock")
 	oldPath := filepath.Join(dir, "old.sock")
 	if err := os.WriteFile(oldPath, []byte("old"), 0600); err != nil {
@@ -95,7 +105,7 @@ func TestCleanupPreservesReplacementSocket(t *testing.T) {
 }
 
 func TestSocketLiveReportsRefusedAsStale(t *testing.T) {
-	dir := t.TempDir()
+	dir := shortSocketDir(t)
 	path := filepath.Join(dir, "kcd.sock")
 	var lc net.ListenConfig
 	ln, err := lc.Listen(context.Background(), "unix", path)
@@ -117,7 +127,7 @@ func TestSocketLiveReportsRefusedAsStale(t *testing.T) {
 }
 
 func TestSocketLiveRejectsMissingPath(t *testing.T) {
-	live, err := socketLive(filepath.Join(t.TempDir(), "missing.sock"))
+	live, err := socketLive(filepath.Join(shortSocketDir(t), "missing.sock"))
 	if err != nil {
 		t.Fatalf("missing probe: %v", err)
 	}

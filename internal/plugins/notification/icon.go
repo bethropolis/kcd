@@ -29,7 +29,10 @@ func sanitizeNotifID(id string) string {
 func (p *NotificationPlugin) notifKey(devID, id string) string { return devID + "|" + id }
 
 func (p *NotificationPlugin) iconCachePath(appName, notifID, payloadHash string) (string, bool) {
-	if p.iconDir == "" {
+	p.mu.RLock()
+	iconDir := p.iconDir
+	p.mu.RUnlock()
+	if iconDir == "" {
 		return "", false
 	}
 	cacheName := fmt.Sprintf("%s-%s", nonAlphaNumeric.ReplaceAllString(appName, "_"), sanitizeNotifID(notifID))
@@ -39,8 +42,8 @@ func (p *NotificationPlugin) iconCachePath(appName, notifID, payloadHash string)
 		}
 		cacheName = strings.ToLower(payloadHash)
 	}
-	path := filepath.Join(p.iconDir, cacheName+".png")
-	rel, err := filepath.Rel(p.iconDir, path)
+	path := filepath.Join(iconDir, cacheName+".png")
+	rel, err := filepath.Rel(iconDir, path)
 	if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
 		return "", false
 	}
@@ -48,7 +51,7 @@ func (p *NotificationPlugin) iconCachePath(appName, notifID, payloadHash string)
 }
 
 func (p *NotificationPlugin) iconPath(appName, notifID string, payloadHash ...string) string {
-	if !p.cfg.FetchIcons || p.iconDir == "" {
+	if !p.cfg.FetchIcons {
 		return ""
 	}
 	hash := ""

@@ -51,9 +51,12 @@ func (p *NotificationPlugin) notificationsHandled() bool { return p.handlers.Loa
 
 // Close removes the icon temp directory and stops deferred closes.
 func (p *NotificationPlugin) Close() error {
-	if p.iconDir != "" {
-		_ = os.RemoveAll(p.iconDir)
-		p.iconDir = ""
+	p.mu.Lock()
+	iconDir := p.iconDir
+	p.iconDir = ""
+	p.mu.Unlock()
+	if iconDir != "" {
+		_ = os.RemoveAll(iconDir)
 	}
 	p.pendingCloses.Range(func(k, v any) bool {
 		if t, ok := v.(*time.Timer); ok {

@@ -102,6 +102,9 @@ func SummarizeDevice(dev *device.Device, plugins *plugin.Registry) DeviceSummary
 			BluetoothAddress: dev.BluetoothAddress(),
 		},
 	}
+	if connectedSince := dev.ConnectedSince(); !connectedSince.IsZero() {
+		sum.ConnectedSince = connectedSince.UnixNano()
+	}
 	if ip := dev.LastIP(); ip != nil {
 		sum.LastIP = ip.String()
 	}
