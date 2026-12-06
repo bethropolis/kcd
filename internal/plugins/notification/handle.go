@@ -167,7 +167,7 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 	// Handlers must not block — all I/O in a goroutine.
 	go func() {
 		iconPath := ""
-		if p.cfg.ShowIcons && (showPopup || wantEventIcon) {
+		if wantEventIcon || (showPopup && p.cfg.ShowIcons) {
 			dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
 			iconPath = p.fetchIconFor(dlCtx, dev, appName, body.ID, transferInfo, payloadSize, hasIcon, body.PayloadHash)

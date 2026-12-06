@@ -136,6 +136,7 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		LoopStatus:     body.LoopStatus,
 	}
 	p.mu.Lock()
+	p.clearStaleLocked(dev.ID())
 	tracker, ok := p.positionTrackers[dev.ID()]
 	if !ok {
 		tracker = &remotePositionTracker{}
@@ -146,6 +147,13 @@ func (p *MPRISPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 	tracker.playing = body.IsPlaying
 	state.PosAnchorMs = tracker.lastPositionAt.UnixMilli()
 	previous := p.remoteStates[dev.ID()]
+	if state.PlaybackStatus == "" {
+		metadata := body.Title != "" || body.Artist != "" || body.Album != ""
+		if previous != nil && previous.Player == body.Player && previous.Title != "" {
+			metadata = true
+		}
+		state.PlaybackStatus = normalizePlaybackStatus("", body.IsPlaying, metadata)
+	}
 	mergeMissingRemoteMetadata(state, previous)
 	shouldPublish := shouldPublishRemoteState(time.Now().UnixMilli(), previous, state)
 	p.remoteStates[dev.ID()] = state
@@ -210,6 +218,19 @@ func mergeMissingRemoteMetadata(state, previous *NowPlaying) {
 			state.PlaybackStatus = "Paused"
 		}
 	}
+}
+
+func normalizePlaybackStatus(status string, isPlaying bool, metadata bool) string {
+	if status != "" {
+		return status
+	}
+	if isPlaying {
+		return "Playing"
+	}
+	if metadata {
+		return "Paused"
+	}
+	return "Stopped"
 }
 
 func shouldPublishRemoteState(nowMs int64, last, current *NowPlaying) bool {
