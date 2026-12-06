@@ -82,24 +82,30 @@ type DeviceInfo struct {
 	CertFP    string       `json:"cert_fp"`
 	LastSeen  time.Time    `json:"last_seen"`
 	Connected bool         `json:"connected"`
-	// LastIP/LastPort is the dial target from the last good connection, so
-	// auto-dial survives restarts. Validated on load; garbage is dropped.
+	// LastIP/LastPort is the LAN dial target from the last good connection,
+	// so auto-dial survives restarts. Validated on load; garbage is dropped.
 	LastIP   string `json:"last_ip,omitempty"`
 	LastPort int    `json:"last_port,omitempty"`
+	// Transport is the last successful transport ("tcp" or "bluetooth").
+	Transport string `json:"transport,omitempty"`
+	// BluetoothAddress is the peer address for Bluetooth auto-reconnect.
+	BluetoothAddress string `json:"bluetooth_address,omitempty"`
 }
 
 // Info builds the serialisable view of a device, matching what the devices
 // command and state.snapshot expose.
 func (d *Device) Info() DeviceInfo {
 	info := DeviceInfo{
-		ID:        d.ID(),
-		Name:      d.Name(),
-		Type:      d.Type,
-		State:     d.State(),
-		CertFP:    d.CertFP,
-		LastSeen:  d.LastSeen(),
-		Connected: d.IsConnected(),
-		LastPort:  d.LastPort(),
+		ID:               d.ID(),
+		Name:             d.Name(),
+		Type:             d.Type,
+		State:            d.State(),
+		CertFP:           d.CertFingerprint(),
+		LastSeen:         d.LastSeen(),
+		Connected:        d.IsConnected(),
+		LastPort:         d.LastPort(),
+		Transport:        string(d.TransportKind()),
+		BluetoothAddress: d.BluetoothAddress(),
 	}
 	// net.IP.String() on nil renders "<nil>" -- store empty instead.
 	if ip := d.LastIP(); ip != nil {

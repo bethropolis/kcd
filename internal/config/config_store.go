@@ -16,6 +16,7 @@ import (
 // EnsureDeviceID generates a UUIDv4-style device ID if one is not already set,
 // and persists it separately from the user's TOML file.
 func (c *Config) EnsureDeviceID(configPath string) error {
+	configPath = expandUserPath(configPath)
 	if c.DeviceID != "" {
 		return nil
 	}
@@ -85,6 +86,7 @@ func writeDeviceID(path, id string) error {
 // The write goes to a temp file renamed into place, so a crash mid-write
 // leaves either the old config or the new one, never a truncation.
 func (c *Config) Save(path string) error {
+	path = expandUserPath(path)
 	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("config: create dir %s: %w", dir, err)

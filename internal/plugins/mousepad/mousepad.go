@@ -34,6 +34,7 @@ func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors .
 		queueWake: make(chan struct{}, 1),
 		ctx:       ctx,
 		cancel:    cancel,
+		done:      make(chan struct{}),
 	}
 
 	if runtime.GOOS == "darwin" && (cfg.Backend == "auto" || cfg.Backend == "native" || cfg.Backend == "cliclick") {

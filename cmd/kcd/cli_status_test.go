@@ -20,9 +20,9 @@ func TestFormatStatus(t *testing.T) {
 		ConnectedCount: 1,
 		Devices: []ipc.StatusDevice{
 			{
-				ID: "9a5c23ea_7195_4da1_b766_282b7256a02d", Name: "BETHRÖ",
+				ID: "a1b2c3d4_e5f6_7890_abcd_ef1234567890", Name: "Pixel 8 Pro",
 				Type: "phone", State: "PAIRED", Connected: true,
-				Addr:     "192.168.1.134:1716",
+				Addr:     "192.0.2.10:1716",
 				Battery:  &ipc.StatusBattery{Charge: 78, Charging: true},
 				LastSeen: time.Now().Add(-3 * time.Second).UTC().Format(time.RFC3339),
 			},
@@ -38,7 +38,7 @@ func TestFormatStatus(t *testing.T) {
 		"\nSocket:   /run/user/1000/kcd/kcd.sock",
 		"Listen:   tcp :1716",
 		"\nDevices:  2 known, 1 connected",
-		"BETHRÖ", "9a5c23ea", "PAIRED", "192.168.1.134:1716", "78%+",
+		"Pixel 8 Pro", "a1b2c3d4", "PAIRED", "192.0.2.10:1716", "78%+",
 		"Old Laptop", "UNPAIRED", "—", "never",
 		"Plugins (2): Pair, Battery",
 	} {

@@ -133,6 +133,28 @@ func validateLoadedCertificate(cert *tls.Certificate, deviceID string) error {
 	return nil
 }
 
+// ParsePEMCertificate decodes a single PEM certificate from an identity
+// packet. Bluetooth identities carry the certificate instead of using TLS.
+func ParsePEMCertificate(data string) (*x509.Certificate, error) {
+	block, _ := pem.Decode([]byte(data))
+	if block == nil {
+		// Android and the KDE desktop both tolerate a bare base64 body in the
+		// Bluetooth identity; some versions omit the PEM envelope.
+		trimmed := strings.TrimSpace(data)
+		if trimmed != "" && !strings.Contains(trimmed, "-----BEGIN") {
+			block, _ = pem.Decode([]byte("-----BEGIN CERTIFICATE-----\n" + trimmed + "\n-----END CERTIFICATE-----\n"))
+		}
+	}
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, fmt.Errorf("cert: identity does not contain a PEM certificate")
+	}
+	parsed, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("cert: parse identity certificate: %w", err)
+	}
+	return parsed, nil
+}
+
 // Fingerprint returns the SHA256 hex string of the given certificate.
 // This is used for verifying device identity after pairing.
 func Fingerprint(cert *x509.Certificate) string {

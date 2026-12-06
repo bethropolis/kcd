@@ -3,6 +3,7 @@ package notification
 import (
 	"context"
 	"crypto/tls"
+	"io"
 	"os"
 	"os/exec"
 	"regexp"
@@ -15,6 +16,8 @@ import (
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/transport"
 )
+
+var _ io.Closer = (*NotificationPlugin)(nil)
 
 // NotificationPlugin handles incoming notifications and displays them on the desktop.
 type NotificationPlugin struct {
@@ -46,10 +49,11 @@ func (p *NotificationPlugin) AcquireNotificationHandler() func() {
 
 func (p *NotificationPlugin) notificationsHandled() bool { return p.handlers.Load() > 0 }
 
-// Close removes the icon temp directory. Call when the plugin is no longer needed.
-func (p *NotificationPlugin) Close() {
+// Close removes the icon temp directory and stops deferred closes.
+func (p *NotificationPlugin) Close() error {
 	if p.iconDir != "" {
 		_ = os.RemoveAll(p.iconDir)
+		p.iconDir = ""
 	}
 	p.pendingCloses.Range(func(k, v any) bool {
 		if t, ok := v.(*time.Timer); ok {
@@ -57,6 +61,7 @@ func (p *NotificationPlugin) Close() {
 		}
 		return true
 	})
+	return nil
 }
 
 // SetFilters atomically replaces the per-app notification filter map.

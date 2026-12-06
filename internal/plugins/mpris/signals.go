@@ -1,11 +1,11 @@
 package mpris
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/log"
-	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/godbus/dbus/v5"
 )
 
@@ -112,18 +112,14 @@ func (p *MPRISPlugin) handleSeeked(sig *dbus.Signal, uniqueToDisplay map[string]
 		return
 	}
 
-	pkt, _ := protocol.NewPacket("kdeconnect.mpris", map[string]interface{}{
+	pktBody, err := json.Marshal(map[string]interface{}{
 		"player": displayName,
 		"pos":    pos / 1000,
 	})
-
-	p.mu.RLock()
-	for _, dev := range p.devices {
-		if dev.IsConnected() {
-			_ = dev.Send(pkt)
-		}
+	if err != nil {
+		return
 	}
-	p.mu.RUnlock()
+	p.sendToConnected("kdeconnect.mpris", pktBody)
 }
 
 func (p *MPRISPlugin) handlePropertiesChanged(sig *dbus.Signal, uniqueToDisplay map[string]string) {

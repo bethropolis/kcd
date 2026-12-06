@@ -36,9 +36,11 @@ type Packet struct {
 	PayloadTransferInfo *TransferInfo   `json:"payloadTransferInfo,omitempty"`
 }
 
-// TransferInfo holds the port for side-channel file transfers.
+// TransferInfo identifies the payload channel. LAN peers use a TCP port; the
+// Bluetooth multiplexer uses a channel UUID.
 type TransferInfo struct {
-	Port int `json:"port"`
+	Port int    `json:"port,omitempty"`
+	UUID string `json:"uuid,omitempty"`
 }
 
 // Pool diagnostics: acquires counts AcquirePacket calls, misses count fresh
@@ -138,7 +140,32 @@ func readLineBounded(r *bufio.Reader, max int) ([]byte, error) {
 		return nil, fmt.Errorf("protocol: invalid packet limit %d", max)
 	}
 
+	// Most packets fit in the bufio buffer. ReadSlice's slice aliases that
+	// buffer and stays valid until the next read, which is after Unmarshal.
+	// Returning it directly avoids a 4 KiB allocation per packet.
+	chunk, err := r.ReadSlice('\n')
+	if err == nil {
+		if len(chunk) > max {
+			discardLine(r, chunk, err)
+			return nil, fmt.Errorf("%w (%d bytes, max %d)", ErrPacketTooLarge, len(chunk), max)
+		}
+		return chunk, nil
+	}
 	line := make([]byte, 0, min(max, 4096))
+	if len(chunk) > max {
+		discardLine(r, chunk, err)
+		return nil, fmt.Errorf("%w (%d bytes, max %d)", ErrPacketTooLarge, len(chunk), max)
+	}
+	line = append(line, chunk...)
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		if errors.Is(err, io.EOF) {
+			if len(line) == 0 {
+				return nil, fmt.Errorf("protocol: read: %w", err)
+			}
+			return nil, fmt.Errorf("protocol: read: truncated packet missing newline")
+		}
+		return nil, fmt.Errorf("protocol: read: %w", err)
+	}
 	for {
 		chunk, err := r.ReadSlice('\n')
 		if len(chunk) > max-len(line) {
@@ -154,9 +181,6 @@ func readLineBounded(r *bufio.Reader, max int) ([]byte, error) {
 			continue
 		}
 		if errors.Is(err, io.EOF) {
-			if len(line) == 0 {
-				return nil, fmt.Errorf("protocol: read: %w", err)
-			}
 			return nil, fmt.Errorf("protocol: read: truncated packet missing newline")
 		}
 		return nil, fmt.Errorf("protocol: read: %w", err)

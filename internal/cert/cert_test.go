@@ -11,6 +11,24 @@ import (
 	"testing"
 )
 
+func TestParsePEMCertificateAcceptsBareBase64(t *testing.T) {
+	generated, err := GenerateSelfSigned("bare-cert-device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: generated.Certificate[0]})
+	start := strings.Index(string(encoded), "\n") + 1
+	end := strings.LastIndex(string(encoded), "-----END")
+	bare := strings.TrimSpace(string(encoded)[start:end])
+	parsed, err := ParsePEMCertificate(bare)
+	if err != nil {
+		t.Fatalf("bare certificate: %v", err)
+	}
+	if parsed.Subject.CommonName != "bare-cert-device" {
+		t.Fatalf("CN = %q", parsed.Subject.CommonName)
+	}
+}
+
 func TestGenerateSelfSigned(t *testing.T) {
 	deviceID := "test_device_12345"
 	cert, err := GenerateSelfSigned(deviceID)

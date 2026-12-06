@@ -3,12 +3,10 @@ package notification
 import (
 	"context"
 	"encoding/json"
-	"net"
 	"strings"
 	"time"
 	"unicode/utf8"
 
-	"github.com/bethropolis/kcd/internal/cert"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/protocol"
@@ -159,30 +157,20 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 	}
 
 	// Capture payload info before the goroutine — pkt may be released.
-	var (
-		hasIcon     = pkt.PayloadSize > 0 && pkt.PayloadTransferInfo != nil
-		payloadSize = pkt.PayloadSize
-		payloadPort int
-		remoteIP    net.IP
-		expectedFP  string
-	)
+	hasIcon := pkt.PayloadSize > 0 && pkt.PayloadTransferInfo != nil
+	payloadSize := pkt.PayloadSize
+	var transferInfo protocol.TransferInfo
 	if hasIcon {
-		payloadPort = pkt.PayloadTransferInfo.Port
-		remoteIP = dev.RemoteIP()
-		if remoteIP == nil {
-			hasIcon = false
-		} else {
-			expectedFP = cert.PinnedFingerprint(dev.PeerCert())
-		}
+		transferInfo = *pkt.PayloadTransferInfo
 	}
 
 	// Handlers must not block — all I/O in a goroutine.
 	go func() {
-		var iconPath string
-		if wantEventIcon || (showPopup && p.cfg.ShowIcons) {
+		iconPath := ""
+		if p.cfg.ShowIcons && (showPopup || wantEventIcon) {
 			dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
 			defer cancel()
-			iconPath = p.fetchIcon(dlCtx, dev.ID(), appName, body.ID, remoteIP, payloadPort, payloadSize, hasIcon, expectedFP, body.PayloadHash)
+			iconPath = p.fetchIconFor(dlCtx, dev, appName, body.ID, transferInfo, payloadSize, hasIcon, body.PayloadHash)
 		}
 		if wantEventIcon && iconPath != "" && publish != nil {
 			publish(iconPath, true)

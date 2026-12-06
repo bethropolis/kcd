@@ -10,6 +10,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/bendahl/uinput"
@@ -304,11 +305,10 @@ const (
 )
 
 type linuxInputEvent struct {
-	TimeSec  int64
-	TimeUsec int64
-	Type     uint16
-	Code     uint16
-	Value    int32
+	Time  syscall.Timeval
+	Type  uint16
+	Code  uint16
+	Value int32
 }
 
 func findYdotoolSocket() string {

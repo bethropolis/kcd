@@ -105,6 +105,23 @@ func TestWritePacket_Valid(t *testing.T) {
 	}
 }
 
+func TestTransferInfoJSONModes(t *testing.T) {
+	lan, err := json.Marshal(TransferInfo{Port: 1740})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(lan) != `{"port":1740}` {
+		t.Fatalf("LAN transfer info = %s", lan)
+	}
+	bt, err := json.Marshal(TransferInfo{UUID: "a0d0aaf4-1072-4d81-aa35-902a954b1266"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(bt) != `{"uuid":"a0d0aaf4-1072-4d81-aa35-902a954b1266"}` {
+		t.Fatalf("Bluetooth transfer info = %s", bt)
+	}
+}
+
 func TestIdentityPacketVersion(t *testing.T) {
 	pkt, err := NewIdentityPacket("id1", "name1", "desktop", 1716, nil, nil)
 	if err != nil {

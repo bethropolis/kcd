@@ -21,17 +21,18 @@ var _ plugin.Plugin = (*SftpPlugin)(nil)
 
 func NewSftpPlugin(cfg config.SFTPConfig, bus *events.Bus, logger log.Logger) *SftpPlugin {
 	p := &SftpPlugin{
-		cfg:           cfg,
-		bus:           bus,
-		logger:        logger.With(log.String("plugin", "sftp")),
-		lastBody:      make(map[string]SftpBody),
-		deviceNames:   make(map[string]string),
-		pending:       make(map[string]chan sftpResult),
-		mountPoints:   make(map[string]string),
-		mountReadOnly: make(map[string]bool),
-		mountPIDs:     make(map[string]int),
-		nativeMounts:  make(map[string]*nativeMount),
-		unmounts:      make(map[string]*unmountCall),
+		cfg:               cfg,
+		bus:               bus,
+		logger:            logger.With(log.String("plugin", "sftp")),
+		lastBody:          make(map[string]SftpBody),
+		pending:           make(map[string]chan sftpResult),
+		mountPoints:       make(map[string]string),
+		mountReadOnly:     make(map[string]bool),
+		mountPIDs:         make(map[string]int),
+		deviceNames:       make(map[string]string),
+		nativeMounts:      make(map[string]*nativeMount),
+		unmounts:          make(map[string]*unmountCall),
+		bluetoothNotified: make(map[string]bool),
 	}
 	p.runSSHFS = p.defaultRunSSHFS
 	return p
@@ -68,6 +69,7 @@ func (p *SftpPlugin) OnDisconnect(dev device.Peer) {
 	// lifetime past the connection.
 	p.mu.Lock()
 	delete(p.lastBody, deviceID)
+	delete(p.bluetoothNotified, deviceID)
 	p.mu.Unlock()
 
 	// Via MountedPath, so a mount adopted from the kernel is cleaned up too

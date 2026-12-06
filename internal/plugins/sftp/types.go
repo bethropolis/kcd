@@ -28,10 +28,11 @@ type SftpPlugin struct {
 	mountReadOnly map[string]bool
 	// warnedDirs records mount directories the document-folder warning has
 	// already fired for, so it is logged once per location per run.
-	warnedDirs   map[string]bool
-	mountPIDs    map[string]int // deviceID -> sshfs PID for graceful shutdown
-	runSSHFS     func(ctx context.Context, args []string, password, mountPoint, deviceID string) error
-	nativeMounts map[string]*nativeMount
+	warnedDirs        map[string]bool
+	bluetoothNotified map[string]bool
+	mountPIDs         map[string]int // deviceID -> sshfs PID for graceful shutdown
+	runSSHFS          func(ctx context.Context, args []string, password, mountPoint, deviceID string) error
+	nativeMounts      map[string]*nativeMount
 	// unmounts coalesces concurrent releases for one device. A wedged network
 	// filesystem can hold umount indefinitely, and without this the disconnect
 	// cleanup and a user retry would race each other.

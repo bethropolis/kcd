@@ -160,6 +160,49 @@ When a device is discovered via UDP/mDNS, the daemon dials out to the device's T
 
 `transport.Conn` wraps a `net.Conn` with buffered JSON framing. Packets are newline-delimited JSON. The `ReadPacket` / `WritePacket` methods acquire from the `protocol.PacketPool` to minimise allocations on the hot path.
 
+### Bluetooth transport (`internal/bluetooth`)
+
+Bluetooth is an experimental, opt-in second transport (`[bluetooth] enabled =
+true`) built on BlueZ's `org.bluez.Profile1` D-Bus API. It is not yet
+release-grade: some adapter/phone combinations drop RFCOMM links, and the
+reconnect path can race BlueZ's "already connected" profile state. Keep LAN
+enabled as the fallback: when Bluetooth is disabled or unavailable, a device
+whose last transport was Bluetooth falls back to its last LAN address and to
+the UDP reconnect broadcast. kcd registers the KDE Connect RFCOMM
+service UUID (`185f3df4-3268-4e3f-9fca-d4d5059915bd`) for both incoming and
+outgoing connections. The phone must be paired at the OS level; use
+`bluetoothctl` or the desktop's Bluetooth settings for the bond, then
+`kcd connect <mac>` or `kcd pair --bluetooth <mac>` for the transport and
+KDE Connect pairing. The daemon owns the profile connection, and kcd's
+certificate pinning is an additional application-level check.
+
+The RFCOMM stream is multiplexed using KDE Connect's protocol v1: a 19-byte
+header (type, big-endian length, 16-byte UUID), a version frame, and
+open/close/read-credit/write frames. The default channel UUID is
+`a0d0aaf4-1072-4d81-aa35-902a954b1266` and carries the same NDJSON packets as
+TCP. Payload channels use random UUIDs and advertise them in the packet's
+`payloadTransferInfo.uuid` instead of `port`.
+
+There is no TLS on this transport. Each identity packet includes the local
+certificate PEM in a `certificate` field. Both sides require the certificate CN
+to equal the identity's `deviceId`, pin the fingerprint for paired devices, and
+use trust-on-first-use for unpaired devices. The accepting side sends its
+identity first after a short settle delay; the dialing side reads it first.
+The link's confidentiality depends on the Bluetooth pairing/encryption, so
+treat an unpaired or untrusted adapter as an untrusted network.
+
+Outgoing profile connects are serialized per address. If BlueZ reports
+`br-connection-already-connected`, kcd calls `DisconnectProfile`, waits briefly
+for the stale profile to clear, and retries once. Link teardown logs the address,
+direction, lifetime and multiplexer close cause; run with `--log-level debug`
+and capture `btmon` when diagnosing drops. Reconnect is immediate on the first
+attempt and backs off after failures.
+
+SFTP is not supported over the native Bluetooth transport: the phone's SFTP
+server address is not reachable from the RFCOMM link. Payload plugins (share,
+clipboard files, notification icons, MPRIS art and SMS attachments) use
+multiplexed channels instead of the TCP side-channel.
+
 ### Certificate management (`internal/cert`)
 
 On first run, `cert.go` generates a 2048-bit RSA self-signed certificate stored at the paths given in config (`cert_file`, `key_file`). On subsequent runs the certificate is loaded from disk. The SHA-256 fingerprint of the peer's certificate is compared during pairing to establish trust.
@@ -182,7 +225,7 @@ All on-wire data is JSON. The top-level envelope is:
 
 A `sync.Pool` (`PacketPool`) is used for `Packet` objects; callers must call `ReleasePacket` after use.
 
-`protocol.IdentityBody` models the identity exchange that every device sends on first contact. It advertises the device's ID, name, type, protocol version, TCP port, and the list of incoming/outgoing plugin types it supports.
+`protocol.IdentityBody` models the identity exchange that every device sends on first contact. It advertises the device's ID, name, type, protocol version, TCP port, and the list of incoming/outgoing plugin types it supports. Bluetooth identities also carry the local certificate PEM so the peer can pin it without TLS.
 
 ---
 
@@ -255,9 +298,9 @@ type Plugin interface {
 
 ### Routing
 
-`plugin.Registry.Dispatch` receives every inbound packet and calls `Handle` on the registered plugin for that `pkt.Type`. Dispatch is sequential per device — one packet at a time per connection. Any plugin that performs I/O (disk writes, subprocess execution, D-Bus calls) **must** spawn a goroutine internally, so it doesn't block the TCP read loop.
+`plugin.Registry.Enqueue` receives every inbound packet after the connection read loop has decoded it. Packets are queued per `(device, plugin)` worker: one slow plugin cannot stall the read loop or another packet type, while packets for the same plugin and device stay ordered. The queue is bounded; a full queue drops the packet with a warning rather than blocking the transport.
 
-Plugin execution is wrapped in a context with the plugin's declared `Timeout()` deadline.
+Any plugin that performs slow I/O should still return quickly: blocking its own worker delays later packets of the same type for that device. Plugin execution is wrapped in a context with the declared `Timeout()` deadline; a handler that outlives it keeps ownership of its packet until it returns.
 
 ### Subprocess policy
 
@@ -299,7 +342,7 @@ Plugins depend on these neutral packages, never on each other.
 | `findmyphone` | `kdeconnect.findmyphone.request` | Runs `paplay` or `aplay` |
 | `lockdevice` | `kdeconnect.lock.request` | Linux uses `loginctl`; macOS uses `pmset displaysleepnow` and reports lock state as unknown (`false`) |
 | `mousepad` | `kdeconnect.mousepad.request` | Native Core Graphics events on macOS; `ydotool` (Wayland) / `xdotool` (X11) elsewhere |
-| `mpris` | `kdeconnect.mpris.request`, `kdeconnect.mpris` | D-Bus MPRIS2 discovery/control on Linux and other session-bus desktops; macOS exposes a running Music.app through JavaScript for Automation. Receives phone NowPlaying via `kdeconnect.mpris` (requires Android notification access). Dual-sends `mpris.request` + `mpris` for legacy compatibility. `CanonicalAction` maps the documented lowercase names to the phone's casing. A relative `Seek` is resolved against the tracked position and sent as `SetPosition`, which is what phones implement — and which errors when there is no tracked position, rather than silently seeking by a field the phone ignores. |
+| `mpris` | `kdeconnect.mpris.request`, `kdeconnect.mpris` | D-Bus MPRIS2 discovery/control on Linux and other session-bus desktops; macOS exposes a running Music.app through JavaScript for Automation. Native D-Bus via `godbus`; controls any MPRIS2 player. Discovers players via D-Bus `NameOwnerChanged` signals. Receives phone NowPlaying via `kdeconnect.mpris` (requires Android notification access). Requests use `kdeconnect.mpris.request`; the phone answers with `kdeconnect.mpris`. Connect-time discovery retries a bounded three times until a player list or state arrives, because Android drops an early request with no reply. Android omits `playbackStatus`, so the plugin derives `Playing`/`Paused` from `isPlaying` and metadata. On disconnect the last remote state is retained for a 30-second grace period with `stale:true`, then cleared; a fresh update clears the flag. `CanonicalAction` maps the documented lowercase names to the phone's casing. A relative `Seek` is resolved against the tracked position and sent as `SetPosition`, which is what phones implement — and which errors when there is no tracked position, rather than silently seeking by a field the phone ignores. |
 | `notification` | `kdeconnect.notification` | Downloads icon payload over TLS side-channel; per-app filter via `SetFilters()`; `notify-send --help` probe for `--print-id` support; `tlsConfig` + `logger` required in constructor |
 | `pair` | `kdeconnect.pair` | Manages the pairing handshake and certificate fingerprint verification |
 | `ping` | `kdeconnect.ping` | Fires `ping.received`; can be sent outbound |
@@ -381,6 +424,14 @@ Each `Subscriber` holds a buffered channel (capacity 64). If a subscriber falls 
 
 The daemon opens a Unix domain socket at `$XDG_RUNTIME_DIR/kcd/kcd.sock` (typically `/run/user/1000/kcd/kcd.sock`). The CLI (`cmd/kcd`) connects to this socket as a client.
 
+The socket is owned for the process lifetime through a non-blocking `flock` on
+`<socket>.lock`. Startup probes an existing path and only removes it when the
+socket is stale/refused; a live listener makes startup fail instead of silently
+running without IPC. Shutdown removes the path only when its inode still matches
+the one this daemon created, so an older process cannot unlink a replacement
+daemon's socket. Systemd socket activation adopts the passed listener and never
+unlinks it.
+
 ### Request / Response
 
 Commands are single JSON objects followed by a newline:
@@ -447,21 +498,18 @@ kcd watch [--events=...] [--json]  — stream live events
 
 `daemon.Run` wires subsystems in this exact sequence:
 
-1. Build the logger: `log.New(cfg.LogLevel)`.
+1. Default `GOMEMLIMIT` to 64 MiB when unset, build the logger (`log.New(cfg.LogLevel)`), and validate the config (an invalid config is fatal).
 2. Load or generate the TLS certificate (`cert.LoadOrGenerate`), and build `cert.TLSConfig`.
-3. Create the event bus (`events.NewBus`).
-4. Create the device registry (`device.NewRegistry`), load `devices.json` (with migrations), and prune stale unpaired devices.
-5. Create the plugin registry (`plugin.NewRegistry`).
-6. Register plugins (`setupPlugins`): **pair first**, then each one enabled in `cfg.Plugins`.
-7. Build the identity packet from `plugins.Capabilities()`.
-8. Create the broadcaster controller. Start the mDNS advertisement (always on) and the reconnect-broadcast sync on connect/disconnect events.
-9. Create the IPC handler (`ipc.NewHandler`), register IPC routes (`registerIPCRoutes`), and set the pair-dial hook.
-10. Start the IPC server.
-11. Start the transport (`runTransport`): TCP listener, UDP listener, discovery.
-12. Send `READY=1` to `$NOTIFY_SOCKET` if set (systemd `Type=notify`).
-13. Install the SIGHUP reload handler for commands, notification filters, and log levels.
-14. Block on `<-ctx.Done()`.
-15. On shutdown, call `SftpPlugin.UnmountAll` (bounded by `shutdownUnmountBudget`) and close all listeners.
+3. Create the event bus (`events.NewBus`) and the device registry (`device.NewRegistry`).
+4. Load state (`initStateManager`): acquire the state lock for the load, read `devices.json` with migrations, prune stale unpaired devices, then start the save loop.
+5. Create the plugin registry (`plugin.NewRegistry`), register plugins (`setupPlugins`: **pair first**, then each one enabled in `cfg.Plugins`), and start event hooks (`hooks.New(...).Start(ctx)`).
+6. Bind the TCP listener (`bindTCPListener`, which may fall back inside `1716–1764` and update `cfg.TCPPort`), then build the identity packet from `plugins.Capabilities()`.
+7. Start the optional Bluetooth transport (BlueZ Profile1) with a certificate-bearing identity.
+8. Create the broadcaster controller, watch network changes (netlink on Linux), start the mDNS advertisement (always on), and start the reconnect-broadcast sync on connect/disconnect events.
+9. Create the IPC handler (`ipc.NewHandler`), register pairing and plugin routes, set the pair-dial hook, and start the primary IPC server plus the optional `ipc.readonly_socket` server.
+10. Start the transport (`runTransport`: UDP listener, discovery, TCP accept loop), then start Bluetooth reconnects for paired devices left offline by a restart.
+11. Send `READY=1` to `$NOTIFY_SOCKET` if set (systemd `Type=notify`), and install the SIGHUP reload handler for commands, notification filters, and log levels.
+12. Block on `<-ctx.Done()`, wait for the state saver (`sm.wait`), then call `SftpPlugin.UnmountAll` (bounded by `shutdownUnmountBudget`), close plugins, and log pool statistics.
 
 ---
 
@@ -512,16 +560,16 @@ kcd/
 
 **No CGo.** The entire daemon is pure Go. This keeps cross-compilation trivial and the binary fully static-linkable.
 
-**No GUI / D-Bus session bus dependency.** D-Bus is used optionally by the MPRIS plugin and the `kcd dbus` compatibility adapter (both fail gracefully if the session bus is unavailable). The MPRIS plugin uses native Go D-Bus bindings (`godbus`) — not the `playerctl` CLI — for full media player discovery and control. Other plugins use subprocess calls (`wpctl`, `notify-send`, `wl-copy`, `ydotool`, etc.) so the daemon can run in a headless session or inside a container.
+**No GUI / optional D-Bus dependency.** D-Bus is used optionally by the MPRIS plugin and the `kcd dbus` compatibility adapter (both fail gracefully if the session bus is unavailable), and by the Bluetooth transport for the BlueZ system bus. The MPRIS plugin uses native Go D-Bus bindings (`godbus`) — not the `playerctl` CLI — for full media player discovery and control. Other plugins use subprocess calls (`wpctl`, `notify-send`, `wl-copy`, `ydotool`, etc.) so the daemon can run in a headless session or inside a container.
 
 **Pool-based packet allocation.** `protocol.PacketPool` eliminates per-packet heap allocation on the TCP read loop — important when receiving high-frequency events like mousepad movement.
 
-**Sequential plugin dispatch per device.** Plugins handle packets one at a time per connection. This avoids data races in plugin state without requiring locks in individual plugins. Heavy operations (disk I/O, subprocesses) are explicitly goroutine-spawned inside the plugin.
+**Ordered per-plugin dispatch, concurrent across plugins.** Each `(device, plugin)` pair has a bounded worker, so packets for one plugin keep wire order while a slow handler cannot stall other packet types. The device read loop only enqueues. Heavy operations (disk I/O, subprocesses) still run in plugin-spawned goroutines.
 
 **Separate inbound/outbound clipboard dedup fields.** `ClipboardPlugin` maintains `lastContent` (set by inbound packets from the phone) and `lastPushedContent` (set by outbound Push calls) as separate fields. Using one field would cause an inbound packet to reset the outbound dedup state, creating an echo-back bug where the phone's content gets sent straight back to it.
 
 **Progress event throttling.** Share plugin progress events are rate-limited to one per 500ms via `progressThrottle`. Without this, a 1 GB transfer over a fast LAN fires ~32,000 events (one per 32 KB io.Copy buffer), flooding kcd watch consumers and consuming measurable CPU on the bus mutex.
 
-**Adaptive broadcast interval.** Once all known devices are connected the broadcast cadence drops to 60 seconds. Broadcast is off by default (only active during `kcd pair` listen mode) so the daemon sits at 0.0% idle CPU in normal operation.
+**Adaptive broadcast interval.** Once all known devices are connected the broadcast cadence drops to 60 seconds. UDP broadcast runs only while pairing or while a paired device is offline; it stops once every paired device is connected, so the daemon sits at 0.0% idle CPU in normal operation. mDNS advertisement is responder-only and always on.
 
 **NDJSON event stream.** The `kcd watch` event stream is newline-delimited JSON, making it directly composable with standard Unix tools (`jq`, `grep`, `while read`) and Waybar's `exec` module without any custom parsing.
