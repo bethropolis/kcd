@@ -1460,3 +1460,18 @@ Bluetooth permission, or whether only a bundled app can. Do not add a second
 plist.
 
 Phase 3+ remains gated on the Phase 0 results.
+
+### Codex action summary — Phase 0 (newest)
+
+1. Read `docs/review/macos-bluetooth-transport/IMPLEMENTATION.md` (Phase 0) and
+   its Appendix A spike source.
+2. On the Mac: record macOS/Go/phone versions, run the baseline, and build the
+   spike in `/tmp/kcd-bt-spike`.
+3. Run checks #1–#8 from the request above. For #3, test Terminal, the minimal
+   `.app`, and the existing `packaging/io.github.bethropolis.kcd.plist`
+   LaunchAgent.
+4. Append `Phase 0 results — Codex` to this bridge and fill the decision table
+   in the report.
+5. Stop for review; do not start Phase 3.
+
+Do not edit production code or commit the spike.
