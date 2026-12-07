@@ -527,11 +527,17 @@ func sdpUUID(uuid [16]byte) objc.ID {
 		unsafe.Pointer(&uuid[0]), uint(len(uuid)))
 }
 
-// sdp queries all services, or the KDE Connect UUID if the one-argument
-// selector is unavailable. It must run on the locked run-loop thread.
+func deviceForAddress(addr string) objc.ID {
+	address := objc.Send[objc.ID](objc.ID(objc.GetClass("NSString")),
+		objc.RegisterName("stringWithUTF8String:"), cstr(addr))
+	return objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
+		objc.RegisterName("deviceWithAddressString:"), address)
+}
+
+// sdp queries all services, or both KDE Connect UUID byte orders if the
+// one-argument selector is unavailable. It must run on the locked run-loop thread.
 func sdp(addr string) {
-	dev := objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
-		objc.RegisterName("deviceWithAddressString:"), cstr(addr))
+	dev := deviceForAddress(addr)
 	if dev == 0 {
 		fatal("deviceWithAddressString: returned nil")
 	}
@@ -570,8 +576,7 @@ func sdp(addr string) {
 }
 
 func open(addr string, channelID int) {
-	dev := objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
-		objc.RegisterName("deviceWithAddressString:"), cstr(addr))
+	dev := deviceForAddress(addr)
 	if dev == 0 {
 		fatal("deviceWithAddressString: returned nil")
 	}
@@ -1097,3 +1102,172 @@ This is source evidence, not a native test. It means the absent macOS SDP record
 must be localized to either the Android server state or the macOS SDP callback
 before any RFCOMM work continues. The next Codex request asks for Android logcat
 proof plus the macOS run-loop/delegate fixes and both UUID queries.
+
+## Phase 7 — non-backend product integration (2026-12-07)
+
+This pass covers the documentation, doctor clarification, and test-matrix parts
+of Phase 7. The user explicitly overrode the Phase 0 gate for documentation and
+product work; no native macOS or phone verification is claimed.
+
+### What changed
+
+- **Doctor**: backend naming and behavior are unchanged. The Bluetooth check
+  still reports `Bluetooth (BlueZ)` / `Bluetooth (IOBluetooth)`, still skips the
+  probe when the transport is disabled, still renders a typed unsupported
+  backend as an optional non-failure, and still fails on a real probe error.
+  The only code change is a contract comment plus a regression test,
+  `TestCheckBluetoothDarwinUnsupportedStaysUnvalidated`, proving the macOS
+  unsupported result is never green, keeps the backend name, forwards the
+  configured adapter to the probe, and carries a reason.
+- **No new controller, permission, or bonded-device facts** are reported.
+  Doctor cannot show controller power, TCC permission, bonded counts, or
+  KCD-paired counts because the platform status API does not exist yet.
+- **No `bluetooth_status` IPC command and no `kcd bluetooth list`.** Both would
+  require a backend status/bond-enumeration API that is not present. Adding
+  them now would be dead CLI/IPC surface and could leak OS-bonded device names
+  or addresses. The gap is documented instead of implemented.
+- **Packaging**: the existing per-user LaunchAgent
+  (`packaging/io.github.bethropolis.kcd.plist`, installed by
+  `scripts/install-macos.sh`) remains the standalone-daemon test context. No
+  second plist and no `packaging/launchd/` tree was added. The docs state that
+  a launchd plist cannot carry `NSBluetoothAlwaysUsageDescription`, that the
+  grant's behavior for this LaunchAgent is unverified, and that an app bundle
+  would need usage strings plus a stable signing identity. KCDBar is not made
+  required and does not proxy permission.
+- **Docs updated**: `README.md`, `AGENTS.md`, `docs/MACOS_SUPPORT.md`,
+  `docs/MACOS_TESTING.md`, `docs/CLI.md`, `docs/ARCHITECTURE.md`,
+  `docs/PROTOCOL_COMPAT.md`, and `packaging/kcd.example.toml`. They now cover
+  the OS bond versus KCD pairing distinction, the Android-only tested scope,
+  the existing LaunchAgent path, the app-bundle permission question, and the
+  "implemented but unverified" macOS status. No config keys, defaults, schema,
+  IPC version, or events changed.
+- **New test matrix**: [`MACOS_TEST_MATRIX.md`](MACOS_TEST_MATRIX.md) is a
+  concrete, unexecuted checklist covering Phase 0 #1–#8, outgoing RFCOMM,
+  incoming callback and the OS-bond gate, MTU/throughput, power/sleep/wake,
+  doctor/CLI, and the Terminal / LaunchAgent / `.app` launch contexts. Every row
+  starts as `NOT RUN`; it records expected results and the evidence to capture.
+
+### Current-tree note
+
+The docs use the directed "macOS backend implemented, native verification
+pending" wording. A tree that still builds the Phase 2 macOS stub will report
+the typed `ErrUnsupported` state in `kcd doctor` and daemon startup; that is the
+expected honest fallback, not a verification pass. Do not flip a row to pass
+from a cross-build, a probe binary, or a paired-device listing.
+
+### Checks actually run in this container
+
+Toolchain: `/tmp/kcd-go/go` (`go1.26.10 linux/arm64`); golangci-lint 2.11.0.
+
+```text
+gofmt -w internal/doctor && gofmt -l internal/doctor cmd/kcd internal/ipc pkg/client
+  -> no output
+go test -count=1 ./internal/doctor ./cmd/kcd ./internal/ipc ./pkg/client
+  -> ok internal/doctor, cmd/kcd, internal/ipc, pkg/client
+go vet ./...
+  -> pass (no output)
+golangci-lint run
+  -> 0 issues
+CGO_ENABLED=0 go build ./...
+  -> pass
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...
+  -> pass
+git diff --check
+  -> pass
+```
+
+Not run: `-race` (no C compiler in this container), any native macOS framework
+call, permission prompt, launchd/app-bundle run, RFCOMM connection, Android
+test, MTU measurement, or sleep/wake check. Those are the matrix rows left for
+the user; this report does not claim them.
+
+## Phase 3–6 — macOS IOBluetooth backend (implemented, unverified)
+
+Status: implemented and compile/test verified on Linux; **not natively
+verified**. The user explicitly overrode the Phase 0 gate so this backend could
+be written while the Mac/Android evidence is still outstanding. Every native
+row remains `NOT RUN` in [`MACOS_TEST_MATRIX.md`](MACOS_TEST_MATRIX.md).
+
+### Implemented
+
+- New `internal/bluetooth/macbridge` package:
+  - pure-Go policy/lifecycle layer for address conversion, bounded queues,
+    callback tables, lifecycle state, incoming admission/address claims, and
+    an `RFCOMMConn` `net.Conn` adapter;
+  - CGO-free `purego/objc` bridge with framework/class/selector loading, a
+    dedicated locked `CFRunLoop` thread, a sticky run-loop source, delegate
+    class registration, callback dispatch, and autorelease-pool draining;
+  - IOBluetooth device lookup/listing, paired/bond check, SDP query for the
+    standard and byte-reversed KDE Connect UUIDs, RFCOMM open/read/write/close,
+    MTU, channel address verification, and candidate power/notification hooks.
+- `platform_darwin.go` now implements the shared `platform` seam:
+  `Export`/`Register`/`Unregister`/`Unexport`/`WatchOwner`/`Dial`/`Close`.
+  `newPlatform` returns a real backend when IOBluetooth loads; LAN continues on
+  failure. `Bridge.Done` feeds owner loss so the shared manager clears
+  `Available` if the run loop stops.
+- Outgoing dial:
+  - context-aware serialization, cancellation, and exactly-once result
+    transfer; late results and shutdown races close the conn/channel;
+  - `isPaired` OS-bond gate before SDP/RFCOMM;
+  - cached-record fast path, then async SDP with one in-flight owner;
+  - opened-channel address verification, MTU validation, and one delivery to
+    the shared manager.
+- `rfcommConn`: 1 MiB bounded ring, close-on-overflow, partial reads/writes,
+  MTU/`0xffff` chunking, read/write deadlines, close during I/O, EOF-after-drain,
+  and bounded write timeout/cleanup for a wedged radio.
+- Review fixes: dial result/cancel/close leaks, context-aware dial gate, stale
+  SDP attribution, write registry cleanup, `handleBadData` channel cleanup,
+  ObjC device/channel retention, and `ErrUnsupported` classification (only
+  framework-load failures map to unsupported).
+
+### Deliberately not implemented / fail-closed
+
+- **Incoming RFCOMM is disabled.** `IncomingSupportVerified = false`;
+  `Register` does not publish an SDP record or channel-open notification.
+  `EnableIncoming` returns a typed `ErrIncomingUnverified`. The trust helpers
+  (`AdmitIncoming`, address claims) are tested, but the native callback order
+  and SDP dictionary shape remain unproven. Treat macOS as **outgoing-only**.
+- **Power/sleep/wake recovery is not armed.** `WatchPower` is a stub and
+  `WatchOwner` only emits the measured initial controller state. Bluetooth off
+  at startup, power-off, sleep/wake, and live-link loss require a daemon restart;
+  a live link is not closed on power loss. No polling was added.
+- **No `kcd bluetooth list`/daemon status API.** There is no OS-bond
+  enumeration or structured controller/permission status command yet; docs
+  record the gap instead of adding dead surface.
+- **No synchronous RFCOMM write fallback.** Only the candidate
+  `writeAsync:length:refcon:` path is implemented; if its completion is
+  unreliable on hardware, writes fail via deadline/close rather than silently
+  truncating.
+
+### Unverified macOS APIs / assumptions
+
+Framework paths (Foundation, CoreFoundation, IOBluetooth), `CFRunLoop*` and
+`CFRunLoopSourceContext` layout, `IOBluetoothPreferenceGetControllerPowerState`,
+`IOBluetoothAddServiceDict`/`RemoveServiceWithRecordHandle`/
+`RegisterForChannelOpenNotifications`, `IOBluetoothDevice` paired/list/address/
+pair/connect selectors, `performSDPQuery:uuids:`/`performSDPQuery:`/
+`getServiceRecordForUUID:`/`getRFCOMMChannelID:`,
+`IOBluetoothSDPUUID uuidWithBytes:length:`, RFCOMM open/read/write/close/MTU
+selectors, delegate type encodings and callback signatures, address string
+format, and channel/device retain-release lifetime. All are marked as candidate
+in the source.
+
+### Checks actually run
+
+```text
+gofmt -l internal/bluetooth internal/doctor        -> no output
+go test -count=1 ./...                             -> all packages pass
+go vet ./...                                       -> pass
+golangci-lint run (v2.11.0)                        -> 0 issues
+CGO_ENABLED=0 go build ./...                       -> pass
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./... -> pass
+GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build ./... -> pass
+GOOS=darwin GOARCH=arm64 go vet ./internal/bluetooth/... -> pass
+GOOS=darwin GOARCH=amd64 go vet ./internal/bluetooth/... -> pass
+GOOS=darwin go list -deps ./internal/bluetooth/... | grep -Ei 'godbus|runtime/cgo' -> none
+GOOS=darwin ... go test -c (bluetooth, macbridge)  -> compiled
+```
+
+Not run: `-race` (no C compiler in the container), the opt-in `KCD_BT_HW=1`
+hardware test, and every native macOS/phone row in the matrix. Native ObjC
+retain/release and async-write buffer ownership remain candidate behavior.

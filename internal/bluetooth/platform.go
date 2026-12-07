@@ -1,8 +1,9 @@
 // Package bluetooth implements the KDE Connect Bluetooth transport over the
 // platform RFCOMM backend and the upstream multiplexing protocol v1.
 //
-// Linux is backed by BlueZ's Profile1 API. macOS and other platforms report
-// ErrUnsupported until their backend exists.
+// Linux is backed by BlueZ's Profile1 API. macOS is backed by IOBluetooth
+// through the macbridge package and stays outgoing-only until incoming RFCOMM
+// and recovery evidence is recorded. Other platforms report ErrUnsupported.
 package bluetooth
 
 import (

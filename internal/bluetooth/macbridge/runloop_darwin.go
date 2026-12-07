@@ -1,0 +1,167 @@
+//go:build darwin
+
+package macbridge
+
+import (
+	"context"
+	"fmt"
+	"runtime"
+	"structs"
+	"sync"
+	"sync/atomic"
+	"time"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+)
+
+// cfRunLoopSourceContext mirrors CFRunLoopSourceContext on 64-bit Darwin. The
+// layout is a candidate and must be checked against the SDK before native use.
+type cfRunLoopSourceContext struct {
+	_               structs.HostLayout
+	Version         int
+	Info            unsafe.Pointer
+	Retain          uintptr
+	Release         uintptr
+	CopyDescription uintptr
+	Equal           uintptr
+	Hash            uintptr
+	Schedule        uintptr
+	Cancel          uintptr
+	Perform         uintptr
+}
+
+// runLoop owns one locked OS thread running CFRunLoop. All Objective-C work is
+// posted through the bounded job queue so callbacks and object lifetime stay on
+// that thread.
+type runLoop struct {
+	api     *runtimeAPI
+	queue   *jobQueue
+	perform uintptr
+
+	startOnce  sync.Once
+	startErr   error
+	closeOnce  sync.Once
+	threadDone chan struct{}
+	ready      chan error
+	ref        atomic.Uintptr
+	source     atomic.Uintptr
+	lifecycle  Lifecycle
+}
+
+func newRunLoop(api *runtimeAPI) *runLoop {
+	loop := &runLoop{api: api}
+	loop.queue = newJobQueue(64, loop.wake)
+	return loop
+}
+
+func (r *runLoop) start() error {
+	r.startOnce.Do(func() {
+		if err := r.lifecycle.Start(); err != nil {
+			r.startErr = err
+			return
+		}
+		r.perform = purego.NewCallback(func(unsafe.Pointer) { r.drain() })
+		r.ready = make(chan error, 1)
+		r.threadDone = make(chan struct{})
+		go r.run()
+		r.startErr = <-r.ready
+		if r.startErr != nil {
+			r.lifecycle.Stop()
+		}
+	})
+	return r.startErr
+}
+
+func (r *runLoop) run() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	ref := r.api.cfRunLoopGetCurrent()
+	if ref == 0 {
+		r.ready <- fmt.Errorf("macbridge: CFRunLoopGetCurrent returned null")
+		close(r.threadDone)
+		return
+	}
+	r.ref.Store(ref)
+
+	context := cfRunLoopSourceContext{
+		Version: 0,
+		Info:    unsafe.Pointer(r.queue),
+		Perform: r.perform,
+	}
+	source := r.api.cfRunLoopSourceCreate(0, 0, unsafe.Pointer(&context))
+	runtime.KeepAlive(context)
+	if source == 0 {
+		r.ready <- fmt.Errorf("macbridge: CFRunLoopSourceCreate failed")
+		close(r.threadDone)
+		return
+	}
+	r.source.Store(source)
+	r.api.cfRunLoopAddSource(ref, source, r.api.commonModes)
+
+	r.ready <- nil
+	r.api.cfRunLoopRun()
+
+	r.api.cfRunLoopRemoveSource(ref, source, r.api.commonModes)
+	r.api.cfRelease(source)
+	close(r.threadDone)
+}
+
+// wake signals the sticky source and wakes the loop. A signal posted before
+// CFRunLoopRun starts is not lost.
+func (r *runLoop) wake() error {
+	if r.lifecycle.Closed() {
+		return ErrBridgeClosed
+	}
+	source := r.source.Load()
+	ref := r.ref.Load()
+	if source == 0 || ref == 0 {
+		return ErrBridgeClosed
+	}
+	r.api.cfRunLoopSourceSignal(source)
+	r.api.cfRunLoopWakeUp(ref)
+	return nil
+}
+
+func (r *runLoop) drain() {
+	if r.api.autoreleasePush != nil && r.api.autoreleasePop != nil {
+		pool := r.api.autoreleasePush()
+		defer r.api.autoreleasePop(pool)
+	}
+	r.queue.drain()
+}
+
+func (r *runLoop) Post(fn func()) error { return r.queue.post(fn) }
+
+func (r *runLoop) PostWait(ctx context.Context, fn func()) error {
+	return r.queue.postWait(ctx, fn)
+}
+
+func (r *runLoop) Done() <-chan struct{} { return r.threadDone }
+
+func (r *runLoop) stop() {
+	r.lifecycle.Stop()
+	if ref := r.ref.Load(); ref != 0 {
+		r.api.cfRunLoopStop(ref)
+	}
+}
+
+// Close stops the queue and run loop with a bounded join.
+func (r *runLoop) Close() error {
+	r.closeOnce.Do(func() {
+		r.queue.close()
+		r.stop()
+	})
+	if r.threadDone == nil {
+		return nil
+	}
+	select {
+	case <-r.threadDone:
+		return nil
+	case <-time.After(2 * time.Second):
+		return fmt.Errorf("macbridge: run loop did not stop")
+	}
+}
+
+var _ Loop = (*runLoop)(nil)

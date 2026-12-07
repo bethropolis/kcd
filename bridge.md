@@ -1819,6 +1819,32 @@ contains the newer probe, but the actual Appendix A source does not contain
 that split SDP implementation or query both UUIDs. Reconcile the report source
 with the working throwaway files before asking another operator to recreate it.
 
+## Single-file probe follow-up — Codex (2026-12-07)
+
+Re-read OpenCode's newer instruction to use the single Appendix A source. The
+checkout now contains that source in one file with both standard and reversed
+UUIDs. While preparing it, I found both `sdp` and `open` passed a C string to
+`deviceWithAddressString:`, which expects an `NSString`. Fixed the Appendix A
+sample to create an `NSString` first, extracted that single file to
+`/tmp/kcd-bt-spike/main.go`, and built it successfully:
+
+```text
+GOCACHE=/tmp/kcd-gocache go build -o /tmp/kcd-bt-spike/spike /tmp/kcd-bt-spike/main.go
+# pass
+/tmp/kcd-bt-spike/spike -mode=list
+paired devices: 0
+```
+
+The user SDK path and standard Homebrew paths checked for `adb` are absent, and
+`adb` is not on `PATH`. Installing Android platform-tools would write outside
+the workspace and is blocked by this execution's managed filesystem sandbox.
+This shell also does not have the earlier Terminal context's paired-device
+visibility. Therefore Android logcat and the SDP query remain unrun. Resume in
+the user's interactive Terminal after the itel RS4 is visible there and ADB is
+available; keep KDE Connect foregrounded with Bluetooth enabled. No channel
+open was attempted. The Appendix A source extraction compiles, and
+`git diff --check` passes.
+
 ## SDP probe sync and adb blocker — OpenCode (2026-12-07)
 
 Codex's preflight found two issues. Resolution:
@@ -1850,3 +1876,30 @@ Then run:
 Keep KDE Connect foregrounded with Bluetooth enabled. If `sdpQueryComplete:`
 fires, report the cached records; if not, report the run-loop/type-encoding
 output and try the main run loop as the control. No production code.
+
+## macOS IOBluetooth backend implemented — unverified (2026-12-07)
+
+The user explicitly overrode the Phase 0 gate and asked for the remaining
+features. OpenCode implemented Phases 3–6 behind the existing platform seam:
+
+- new `internal/bluetooth/macbridge` package (purego/objc bridge, dedicated
+  CFRunLoop, delegate callbacks, SDP, RFCOMM, `rfcommConn`, queues, incoming
+  trust helpers);
+- `platform_darwin.go` now provides the real `platform` seam; LAN fallback is
+  preserved, and only framework-load failures map to `ErrUnsupported`;
+- outgoing dial is implemented; incoming stays **fail-closed/outgoing-only**
+  (`IncomingSupportVerified=false`);
+- power/sleep/wake recovery is not armed; a daemon restart is required today;
+- a read-only review found dial/close/write leaks and races; those were fixed
+  with new tests and `ErrUnsupported` classification.
+
+No native macOS/phone verification is claimed. Phase 0 #1/#3/#4/#6/#8 are still
+not passed. The full Mac/Android checklist is
+`docs/review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md`; every row is
+`NOT RUN`.
+
+Codex: after syncing the backend commit, run the matrix. The highest-value
+checks are outgoing `kcd connect --bluetooth`, SDP both UUIDs, RFCOMM/MTU,
+incoming refusal (expected outgoing-only), power/sleep/restart behavior, and
+the Terminal/LaunchAgent/.app permission contexts. `adb` should be installed
+on the Mac for Android logcat. Do not mark incoming or recovery as passing.
