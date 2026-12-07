@@ -428,21 +428,23 @@ On macOS the daemon process also needs Bluetooth permission, and whether a
 LaunchAgent can hold that grant is still unverified (see
 [Bluetooth on macOS](docs/MACOS_SUPPORT.md#bluetooth-on-macos)).
 
-There is no `kcd bluetooth list` command yet, so copy the address from the OS
-settings (`bluetoothctl devices`, or System Settings → Bluetooth → phone →
-address). Then dial it or pair over it:
+List the OS bonds and copy an address with `kcd bluetooth list` (add `--json`
+for scripting). Then dial it or pair over it:
 
 ```bash
+kcd bluetooth list                     # OS-bonded devices and link state
 kcd connect AA:BB:CC:DD:EE:FF          # converted to a Bluetooth dial
 kcd pair --bluetooth AA:BB:CC:DD:EE:FF # connect, then pair
 ```
 
 The macOS Bluetooth backend is implemented but not yet validated on native
 hardware or a real phone. It is outgoing-only: phone-initiated RFCOMM is not
-accepted until the bond-before-data ordering is proven. Power-off, sleep/wake,
-and startup-with-Bluetooth-off recovery currently require a daemon restart.
-LAN remains preferred by default (`bluetooth.prefer = "lan"`), with Bluetooth
-as the fallback. See
+accepted until the bond-before-data ordering is proven. The daemon retains the
+Bluetooth manager and platform owner watcher when profile registration fails,
+so a later service/owner return can resume paired reconnects without a restart.
+macOS power transitions (Bluetooth off/on, sleep/wake) may still require a
+daemon restart until Phase 6 recovery is verified. LAN remains preferred by
+default (`bluetooth.prefer = "lan"`), with Bluetooth as the fallback. See
 `packaging/kcd.example.toml` for the full settings and the
 [macOS Bluetooth test matrix](docs/review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md)
 for the checks that still need evidence.

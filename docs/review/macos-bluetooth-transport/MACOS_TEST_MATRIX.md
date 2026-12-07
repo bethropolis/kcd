@@ -14,6 +14,81 @@ This matrix is the acceptance checklist for the macOS IOBluetooth backend. It
 covers Phase 0 questions #1–#8 plus the product checks that the daemon needs
 before any page may call macOS Bluetooth "verified".
 
+Current-build expectation, so the rows below are read correctly: the backend is
+**outgoing-only**. `IncomingSupportVerified = false`, `Register` publishes no SDP
+service, and `EnableIncoming` returns `ErrIncomingUnverified`. Controller power,
+sleep/wake, and live-link loss recovery are **not armed**: `WatchPower` returns a
+typed error and `WatchOwner` emits one measured initial state plus run-loop loss.
+A restart is expected to be required for those transitions until Phase 6 is
+verified. Do not read "recovered" into a row unless the log shows it.
+
+## Minimum acceptance run (do these first)
+
+This is the shortest native run that can separate "the transport opens a link"
+from "the product works". Do them in order, capture the listed evidence for
+each, and stop at the first hard failure instead of continuing on a broken
+build. Redact addresses and device names before committing anything.
+
+1. Record the environment. Run `sw_vers`, `system_profiler SPHardwareDataType
+   SPBluetoothDataType`, `git rev-parse HEAD`, `go version`, and `file bin/kcd`.
+   Capture: a filled section 1 table and the `file` line showing a static
+   binary.
+2. Start `kcd daemon` from the launch context chosen in Phase 0 #3 with
+   `[bluetooth] enabled = true`. Capture: TCC prompt text, allow/deny, and the
+   first 40 daemon log lines naming `IOBluetooth`.
+3. Run `kcd doctor`. Capture: full output; note whether `Bluetooth
+   (IOBluetooth)` is disabled, optional/unsupported, permission-denied,
+   controller-off, or a real failure. A green check alone is not evidence of
+   RFCOMM.
+4. Run `kcd devices`. Capture: output with no MAC addresses and no OS-only
+   devices.
+5. Run `kcd connect --bluetooth <redacted-address>` against the OS-bonded,
+   KCD-unpaired phone. Capture: command output, `transport=bluetooth`, device
+   ID returned, and the daemon handshake log.
+6. Run `kcd pair --bluetooth <redacted-address>` if step 5 reports needs-pair.
+   Capture: phone verification-key screenshot and the matching `kcd devices`
+   state.
+7. Run `kcd watch` and send a ping from the phone, then a phone notification.
+   Capture: ping arrival, notification event, and phone screenshot.
+8. While that session is live, turn Bluetooth off in Control Center. Capture:
+   link-close log lines, `kcd doctor`, LAN ping still working, and **restart
+   required: yes/no/unknown**.
+9. Turn Bluetooth back on. Capture: registration/redial log lines or the
+   absence of them, and whether a daemon restart was needed.
+10. Run `pmset sleepnow` with the session active, then wake. Capture: `pmset`
+    timestamps, `log stream` around sleep/wake, session state after wake, and
+    restart requirement.
+11. Move the phone out of range, then back. Capture: link-drop time, reconnect
+    time, and whether the return was sighting-driven or needed a restart.
+12. Restart the daemon with Bluetooth on and the phone in range. Capture:
+    registration count, one startup dial, and no duplicate session.
+13. Prove incoming is still off: from the phone or a second Mac, browse SDP for
+    `185f3df4-3268-4e3f-9fca-d4d5059915bd` and try to connect to the published
+    service. Capture: absent service / refused connection and the daemon log;
+    record `outgoing-only confirmed`.
+14. Leave it idle and connected for 10 minutes. Capture: Activity Monitor CPU,
+    thread count, and absence of periodic Bluetooth log lines.
+15. Archive raw logs outside the repository, then fill in the result block in
+    section 18 with redacted evidence and no claimed passes.
+
+## Do not mark a pass from
+
+None of the following is evidence for any row in this matrix:
+
+- A Linux test or a GNU/Linux BlueZ run.
+- A `GOOS=darwin` cross-build, `go vet`, or `golangci-lint` pass.
+- `system_profiler`, a paired-device listing, or the phone appearing in System
+  Settings → Bluetooth.
+- A green `kcd doctor` check, `Probe` returning nil, or the controller power
+  query reporting on.
+- An earlier run on another build, another launch context, or another phone.
+- A simulator, API documentation, or an Objective-C selector resolving at load
+  time.
+- A retry that only passed after silently clearing state or resetting TCC.
+
+Each row needs its own dated evidence from the build under test, in the launch
+context being claimed.
+
 ## 0. Rules for running it
 
 - Run on a **real Mac with a real Android phone**. Simulators, cross-builds,
@@ -278,7 +353,125 @@ then answer for the wrong process/TCC identity.
 | LAN-5 | `prefer = "last"` | The transport that dropped is reconnected | Log | NOT RUN |
 | LAN-6 | Default config after upgrade | `bluetooth.enabled = false`, `prefer = "lan"`; no config rewrite | Config diff | NOT RUN |
 
-## 14. Result recording
+## 14. Incoming — expected outgoing-only until evidence
+
+Read this section as an observation record, not an incoming acceptance run.
+The current build does not publish a service and refuses `EnableIncoming`, so
+the "pass" outcome for most rows is that **nothing inbound happens and the
+docs/doctor say outgoing-only**. A future incoming pass changes
+`IncomingSupportVerified` only after the requirements after the table are met.
+
+| ID | Check | Expected | Evidence | Result |
+|---|---|---|---|---|
+| IN-1 | Browse SDP from the phone or a second Mac for `185f3df4-3268-4e3f-9fca-d4d5059915bd` | No KDE Connect service is advertised by the current build; `Register` logged the incoming-disabled debug line | Redacted SDP browse result + daemon log | NOT RUN |
+| IN-2 | Browse for the byte-reversed UUID `bd159905-d5d4-ca9f-3f4e-6832f43d5f18` | Also absent; record whether the phone advertises either form | Both browse results | NOT RUN |
+| IN-3 | Phone (KDE Connect "reconnect") tries to initiate an RFCOMM connection | No inbound channel; kcd either never sees it or the OS refuses; no device registry mutation | Callback/daemon log, `kcd devices` before/after | NOT RUN |
+| IN-4 | Unbonded Android phone attempts the service UUID | Refused by macOS or dropped before any identity byte reaches Go; no new device, no certificate parsed, no `devices.json` change | Byte-counter/ordered log + `devices.json` diff | NOT RUN |
+| IN-5 | Remove the OS bond in System Settings while an **outgoing** session is live | Record whether macOS drops the channel, whether Go reads EOF/error, and whether the session tears down cleanly; no crash, no fabricated reconnect | Timestamped log + `kcd devices` after | NOT RUN |
+| IN-6 | Remove the OS bond while an **incoming** session exists (only if a future build enables incoming) | Rejected before identity; no state change; record the callback order | Log + `devices.json` diff | NOT RUN |
+| IN-7 | Both sides dial at the same time | One session; loser closed; no duplicate `device connected` and no double delivery | Link log with both attempts + event count | NOT RUN |
+| IN-8 | Phone sends a duplicate inbound notification for the same address/channel | `AddressClaims` keeps the first winner; the duplicate is superseded/closed, never delivered twice | Claim/callback log | NOT RUN |
+| IN-9 | Two simultaneous inbound channels from the same address | Exactly one live channel; the second is refused or closed; no leaked ObjC channel | Channel ids, close log, fd/goroutine counts | NOT RUN |
+| IN-10 | Shutdown while an inbound connect is mid-handshake (future build) | Clean exit, notification unregistered, SDP record removed, no callback after close | Shutdown log, no crash | NOT RUN |
+| IN-11 | 20 inbound connect attempts (bonded and unbonded mixed) | No leaked callbacks, channels, threads, or goroutines; no daemon restart | Run log + thread/fd counts before/after | NOT RUN |
+| IN-12 | Confirm the shipped wording and doctor result | Docs and `kcd doctor` say outgoing-only; no page claims inbound support | Doctor output + doc grep | NOT RUN |
+
+A future incoming pass requires, in this order:
+
+1. Native evidence that the OS bond/paired check and address binding happen
+   **before** the first `rfcommChannelData:` byte reaches Go, with an ordered
+   callback log and a byte counter showing zero bytes read before the gate.
+2. The verified SDP service-dictionary shape (keys, UUID encoding, channel
+   assignment handshake) that Android accepts, captured from a working peer.
+3. `RegisterForChannelOpenNotifications` proven to fire on the bridge run loop,
+   with exactly one notification per accepted channel and none after close.
+4. A proven address → stored KCD device binding before any state mutation, and
+   proof that unpaired devices stay on the pairing-only path.
+5. Proven duplicate suppression for simultaneous dials and duplicate
+   notifications, with the loser closed.
+6. Clean unregister/removal of the SDP record and notification on `Unregister`,
+   `Close`, and shutdown.
+7. All of IN-1 through IN-12 recorded on native hardware, then
+   `IncomingSupportVerified` flipped in a reviewed change. Until then, do not
+   advertise incoming and do not mark these rows passed.
+
+## 15. Recovery — record whether a restart is required
+
+The current build is expected to require a daemon restart for most of these
+transitions because `WatchPower` is a stub. A row passes only if the observed
+behaviour matches the stated expectation **and** the restart requirement is
+recorded explicitly. "It came back eventually" is not a pass if it needed a
+restart that the row did not call for.
+
+| ID | Check | Expected | Evidence | Result |
+|---|---|---|---|---|
+| REC-1 | Start the daemon with Bluetooth off | LAN works; Bluetooth reports unavailable; no dials, no crash, no retry storm | Startup log + `kcd devices`/LAN ping + restart required | NOT RUN |
+| REC-2 | Turn Bluetooth on after REC-1 | Current build: record that no live recovery occurs and a restart is required; no duplicate registration | Registration/dial log + restart required | NOT RUN |
+| REC-3 | Turn Bluetooth off while connected | Live link closes or is left stale; pending dials cancel; LAN unaffected; record which | Link-close log, `kcd doctor`, LAN ping, restart required | NOT RUN |
+| REC-4 | Turn Bluetooth on after REC-3 | Record whether the transport re-registers/redials or needs a restart; no registration storm | Registration count + dial log + restart required | NOT RUN |
+| REC-5 | Sleep with an active session (`pmset sleepnow`), then wake | Sleep is not delayed; record link state after wake; current build likely needs a restart | `pmset` timestamps, `log stream`, session state, restart required | NOT RUN |
+| REC-6 | Change the controller power state during sleep/wake | No timer/poll fires during sleep; record whether `WatchPower` error is surfaced honestly | Log stream + no periodic entries | NOT RUN |
+| REC-7 | Phone out of range while connected | Link drops; reconnect backs off and is sighting/availability driven; no manual restart claimed unless observed | Link lifetime/cause + backoff log | NOT RUN |
+| REC-8 | Phone returns after REC-7 | Reconnects per policy; no stampede; record whether a sighting or restart was needed | Return timestamp + reconnect time + restart required | NOT RUN |
+| REC-9 | Live-link power loss (controller off or adapter lost mid-session) | Record whether the live link closes, whether `Available` clears, and whether a restart is required; no crash | Log + `kcd doctor` before/after | NOT RUN |
+| REC-10 | Restart the daemon with Bluetooth on and phone in range | Registers once; one startup dial; no duplicate session | Registration/dial counts before/after | NOT RUN |
+| REC-11 | Restart the daemon with Bluetooth off | No dial; Bluetooth unavailable; LAN works; later power-on behaviour recorded | Startup log + later power-on result | NOT RUN |
+| REC-12 | 20 off/on and sleep/wake cycles | Goroutine, thread, fd, and callback counts return to baseline; no duplicate SDP/subscription; no callback after close | `ps -M`/`lsof` before/after + run log | NOT RUN |
+
+Do not add a fallback timer, periodic scan, or keepalive to make a row pass.
+If no non-polling source is proven, record the restart requirement and keep the
+transport unavailable rather than inventing recovery.
+
+## 16. Outgoing retest after the backend review fixes
+
+These rows re-check the specific fixes called out in
+[`IMPLEMENTATION.md`](IMPLEMENTATION.md#phase-36--macos-iobluetooth-backend-implemented-unverified).
+Run them on the build under test; a unit test or cross-build is not native
+evidence.
+
+| ID | Check | Expected | Evidence | Result |
+|---|---|---|---|---|
+| OUT-1 | Cancel an outgoing dial in flight (Ctrl-C / context cancel during SDP or RFCOMM open) | Dial returns promptly; late channel/conn is closed; no delivery to the manager; no leaked goroutine | Timestamped cancel log + goroutine/fd counts | NOT RUN |
+| OUT-2 | Call `Dial` after `Close` | Returns `ErrBridgeClosed`/closed error promptly; no panic; no new channel | Error text + log | NOT RUN |
+| OUT-3 | Dial after `Unregister` but before `Close` | Fails as not registered, or re-registers per current contract; record which; no orphan channel | Command/log output | NOT RUN |
+| OUT-4 | Wedged radio / write with no completion | Bounded write timeout fires, connection closes, write registry entry is removed; no hang or silent truncation | Timeout log + registry length + timings | NOT RUN |
+| OUT-5 | Close during an in-flight write | Returns promptly; no panic; late completion is discarded | Timings + log | NOT RUN |
+| OUT-6 | Kill/stop the bridge run loop while registered | `Bridge.Done` feeds owner loss; manager clears `Available`; LAN stays up; doctor reflects unavailable | `kcd doctor` before/after + log | NOT RUN |
+| OUT-7 | Late SDP completion after the dial was cancelled or superseded | Stale result is attributed to no live owner and closed; the winning dial is unaffected | Ordered SDP log + channel ids | NOT RUN |
+| OUT-8 | Late RFCOMM open completion after cancel | Channel is closed before any read; no second delivery; no duplicate `device connected` | Callback/channel log + event count | NOT RUN |
+| OUT-9 | Concurrent dials to the same address | Serialized by the dial gate; one winner; waiters cancel cleanly; no double open | Log with both attempts | NOT RUN |
+| OUT-10 | 20 cancel/dial/close cycles | Threads, fds, callbacks, and write-registry length return to baseline; no callback after close | `ps -M`/`lsof` and registry counts | NOT RUN |
+
+## 17. Status and CLI contract
+
+Doctor and the CLI currently have no daemon-owned Bluetooth status API. Rows
+ST-7 onward describe the contract a future `kcd bluetooth status`/`list` must
+satisfy; mark them `BLOCKED`/`N/A` with the reason until the command exists,
+and do not implement a CLI-side IOBluetooth probe to make them pass. A probe
+from the CLI would answer for the wrong process and TCC identity.
+
+| ID | Check | Expected | Evidence | Result |
+|---|---|---|---|---|
+| ST-1 | `[bluetooth] enabled = false`, then `kcd doctor` | `Bluetooth (IOBluetooth)` shows `disabled in config`; no probe, no prompt | Full output | NOT RUN |
+| ST-2 | Enabled + backend/framework unsupported | Optional (`•`) non-failure naming IOBluetooth and the reason; never a green check | Full output | NOT RUN |
+| ST-3 | Enabled + working backend | Passing check; no invented controller/permission/bond-count fields | Full output | NOT RUN |
+| ST-4 | Enabled + real probe error (controller off, permission denied, bond missing) | Required failure with an actionable reason; LAN still starts/stays up | Full output + daemon log | NOT RUN |
+| ST-5 | Daemon not running, then `kcd doctor` | Does not claim the transport is verified or unsupported from a failed local probe; other checks still run | Full output | NOT RUN |
+| ST-6 | Doctor privacy | No MAC address, KCD device ID, fingerprint, certificate PEM, or phone name | Output search | NOT RUN |
+| ST-7 | `kcd bluetooth` today | Command does not exist; record the discovery/status gap rather than substituting `kcd devices` | Command output | NOT RUN |
+| ST-8 | Future `kcd bluetooth status --json` | Reports `supported`, powered/permission state, bonded count, and `incoming: false`; unknown stays unknown, never inferred | JSON output + daemon log | NOT RUN |
+| ST-9 | Future `kcd bluetooth status` with controller off, permission denied, and daemon down | Distinguishes each state; never reports verified from one of the others | Three outputs | NOT RUN |
+| ST-10 | Future `kcd bluetooth list [--json]` | On-demand only: OS-bonded devices merged with KCD state; address format matches System Settings; no `--scan`, no polling | Output vs System Settings | NOT RUN |
+| ST-11 | Future `kcd bluetooth list` unbonded-but-KCD-paired device | Shows `bonded: no` (or equivalent) without hiding the KCD pairing; connect still fails clearly | Output + `kcd connect` result | NOT RUN |
+| ST-12 | Future `bluetooth_list`/status privacy boundary | `bluetooth_list` stays off the read-only socket; status exposes counts only, no raw addresses/names; `kcd devices --bluetooth` still filters as documented | Socket/schema check + output search | NOT RUN |
+| ST-13 | `kcd devices` after a Bluetooth session | Shows `transport: bluetooth` and the `bt:` address; no OS-only devices | Output | NOT RUN |
+
+Status requirements when the API lands: daemon-owned (never a CLI probe),
+additive IPC only, unknown not inferred, and no secret/device identifiers on
+the read-only socket. Any raw address or phone name in committed evidence must
+be redacted first.
+
+## 18. Result recording
 
 For every row, record:
 

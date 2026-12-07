@@ -136,9 +136,12 @@ proves the sender is OS-bonded before any identity byte is read and the
 unbonded rejection is recorded. Outgoing `kcd connect --bluetooth` is the
 documented manual path; do not wait for an Android-initiated reconnect.
 
-**Recovery.** macOS power-off, sleep/wake, and startup-with-Bluetooth-off
-recovery currently require a daemon restart; no verified power/lifecycle
-notification source is wired, and a live link is not closed on power loss.
+**Recovery.** The daemon keeps the Bluetooth manager and its platform owner
+watcher when profile registration fails, so a later service/owner return can
+re-register and resume paired reconnects without a daemon restart. macOS power
+transitions (Bluetooth off/on, sleep/wake) may still require a daemon restart
+until Phase 6 recovery is verified; no verified power/lifecycle notification
+source is wired, and a live link is not closed on power loss.
 
 **Doctor and status.** `kcd doctor` names the active backend (`Bluetooth
 (BlueZ)` or `Bluetooth (IOBluetooth)`). It reports `disabled in config` when
@@ -146,12 +149,16 @@ Bluetooth is off, a passing check when the platform probe succeeds, an optional
 non-failure for a typed unsupported state (never a green check), and a failure
 for a real probe error. On macOS the probe only loads IOBluetooth and reads the
 controller power state: a TCC permission denial or a missing OS bond can still
-show a passing backend check, so verify those by an actual dial. It does not
-report TCC permission state, bonded-device counts, or KCD-paired Bluetooth
-counts; those facts need a daemon-owned Bluetooth status API that does not exist
-yet. There is also no
-`kcd bluetooth list` command, so read the address from System Settings →
-Bluetooth.
+show a passing backend check, so verify those by an actual dial. Doctor still
+probes in the CLI process and does not report TCC permission state,
+bonded-device counts, or KCD-paired Bluetooth counts.
+
+`kcd bluetooth list` (alias `kcd bluetooth status`) asks the daemon for the
+on-demand `bluetooth_status` snapshot: enabled/available, backend, measured
+controller power, and OS-bonded devices with address, name, bond, and link
+state. It is read-only and never scans. Use it to copy an address for
+`kcd connect --bluetooth` or `kcd pair --bluetooth`; it does not expose KCD
+certificates or pairing secrets.
 
 ## Phase 4: Ship
 

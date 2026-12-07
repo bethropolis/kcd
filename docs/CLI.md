@@ -161,12 +161,12 @@ Bluetooth is reported with its backend name, `Bluetooth (BlueZ)` or
 `Bluetooth (IOBluetooth)`. With `[bluetooth] enabled = true`, the check passes
 when the platform probe succeeds, shows an optional non-failure (`•`) when the
 platform has no usable backend, and fails for a real probe error. An unsupported
-backend is never rendered as a green check. Doctor does **not** yet report
-controller power, macOS permission state, bonded-device counts, or KCD-paired
-Bluetooth counts: those need a daemon-owned Bluetooth status API that is not
-implemented. A missing bond, powered-off adapter, or denied macOS permission
-therefore surfaces through the probe error path or the daemon log, not as
-separate fields. There is no `kcd bluetooth list` command yet.
+backend is never rendered as a green check. Doctor still probes in the CLI
+process, so it does not report controller power, macOS permission state,
+bonded-device counts, or KCD-paired Bluetooth counts. Use
+[`kcd bluetooth list`](#bluetooth) for the daemon-owned snapshot (backend,
+power, availability, and OS bonds); a missing bond, powered-off adapter, or
+denied macOS permission also surfaces there and in the daemon log.
 
 ---
 
@@ -286,6 +286,46 @@ kcd devices --json | jq '.[0] | {name, transport, bluetooth_address, battery: .b
 
 ---
 
+## bluetooth
+
+Inspect the daemon-owned Bluetooth transport and list OS-bonded devices.
+
+```
+kcd bluetooth list [--json]
+kcd bluetooth status [--json]   # alias for list
+```
+
+**Flags**
+
+| Flag | Description |
+|---|---|
+| `--json` | Output the raw `bluetooth_status` response |
+
+`list` prints the OS bond list from the daemon. Each row shows the normalized
+address, OS device name, whether the OS bond exists (`PAIRED`), and whether the
+OS link is currently connected (`CONNECTED`). `PAIRED` is the OS bond, not KCD
+pairing. The command is on-demand and read-only: it does not scan, pair, or
+connect.
+
+```text
+ADDRESS            NAME      PAIRED  CONNECTED
+AA:BB:CC:DD:EE:FF  Pixel 9   yes     yes
+11:22:33:44:55:66  Tablet    yes     no
+```
+
+A disabled transport prints an explicit message instead of an empty table.
+When the daemon has no manager or the profile is not registered, the response
+carries a `note` and the command prints it; LAN remains active. `--json` returns
+`enabled`, `available`, `backend`, `powerOn`, `devices`, and an optional `note`
+or `error`.
+
+The command reads the daemon's hardware snapshot, so it must talk to a running
+daemon. It never exposes certificates or KCD pairing secrets. `bluetooth_status`
+is not permitted on the read-only IPC socket because it includes OS-bonded names
+and addresses.
+
+---
+
 ## Targeting a device
 
 Commands that act on a device take it as an optional positional argument:
@@ -326,9 +366,8 @@ each other's certificate fingerprints, and the result is stored in
 `devices.json`. Bluetooth needs both. Unbonding the phone in the OS breaks the
 transport even when kcd still lists it as paired; unpairing in kcd leaves the
 OS bond in place. `kcd devices` shows the transport and last Bluetooth address
-of a KCD device, but it does not enumerate OS bonds, and there is no
-`kcd bluetooth list` command yet; read OS-only addresses from `bluetoothctl` or
-System Settings.
+of a KCD device; `kcd bluetooth list` enumerates the OS bonds themselves,
+including a phone that has no KCD record yet.
 
 ### Linux (BlueZ)
 
@@ -361,8 +400,11 @@ The macOS backend itself is implemented but unverified; no native Mac/Android
 pass has been recorded. Treat the transport as experimental until the
 [macOS Bluetooth test matrix](review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md)
 is filled in. It is **outgoing-only**: phone-initiated RFCOMM is not accepted
-until the bond-before-data ordering is proven. Power-off, sleep/wake, and
-startup-with-Bluetooth-off recovery currently require a daemon restart.
+until the bond-before-data ordering is proven. The daemon now retains the
+Bluetooth manager and its platform owner watcher when profile registration
+fails, so a later service/owner return can resume paired reconnects without a
+daemon restart. macOS power transitions (Bluetooth off/on, sleep/wake) may still
+require a restart until Phase 6 recovery is verified.
 
 ### Connect and pair
 

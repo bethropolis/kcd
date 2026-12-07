@@ -177,8 +177,11 @@ probe only loads IOBluetooth and reads controller power; verify those with an
 actual outgoing dial. LAN must stay usable in every case.
 
 Incoming RFCOMM is **not implemented** on macOS; the backend is outgoing-only.
-Power-off, sleep/wake, and startup-with-Bluetooth-off recovery currently require
-a daemon restart. Do not wait for an Android-initiated reconnect.
+The daemon retains the Bluetooth manager and platform owner watcher when profile
+registration fails, so a later service/owner return can resume paired reconnects
+without a restart. macOS power transitions (Bluetooth off/on, sleep/wake) may
+still require a daemon restart until Phase 6 recovery is verified. Do not wait
+for an Android-initiated reconnect.
 
 Do not mark Bluetooth verified from a cross-build, a cross-compile, or a
 paired-device listing alone. Run the
@@ -187,6 +190,22 @@ and record macOS version, Mac model, phone model, Android version, and KDE
 Connect version. Earlier Phase 0 results are in
 [IMPLEMENTATION.md](review/macos-bluetooth-transport/IMPLEMENTATION.md); they do
 not include RFCOMM, incoming, MTU, or sleep/wake passes.
+
+### Bluetooth native preflight — 2026-12-07
+
+ADB 37.0.3 is installed, but its local server cannot bind under the managed
+execution sandbox, so `adb devices` and Android logcat could not run. Run `adb`
+from a normal Terminal outside that sandbox if Android logs are required. The
+IOBluetooth probe reported zero paired devices and controller power state 0 in
+that context; the opt-in hardware probe stopped with “Bluetooth controller is
+powered off.” No phone state could be independently checked, and no SDP/RFCOMM
+attempt was made.
+
+The Go failures in the first preflight were from a mid-write tree (the status
+API was still being added). The final tree passes the Linux tests/vet/lint and
+Linux/Darwin static builds; re-sync the final commit and rerun before recording
+any result. No native Bluetooth row has passed. Full command results are in
+[the Bluetooth implementation report](review/macos-bluetooth-transport/IMPLEMENTATION.md).
 
 ## Repository bug hunt native daemon checks (issue 013)
 

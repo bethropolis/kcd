@@ -284,3 +284,15 @@ disabled/outgoing-only; power/sleep/wake recovery needs a daemon restart. A
 review found dial/close/write races, which were fixed with tests. Full Linux
 tests/vet/lint and Darwin arm64/amd64 builds pass; no native Mac/Android check
 has run. The full checklist is `MACOS_TEST_MATRIX.md`.
+
+### Bluetooth status, recovery wiring, and CLI (2026-12-07)
+
+Added `Manager.Status`/`PairedDevices` and Linux/macOS status reads, retained
+the manager and owner watcher when profile registration fails, and added
+`Manager.SetAvailabilityHandler` so the daemon resumes Bluetooth reconnects when
+availability returns. Added additive `bluetooth_status` IPC, `pkg/client`
+support, and `kcd bluetooth list`/`status` with text/JSON output; the command is
+excluded from the read-only socket. Incoming remains fail-closed/outgoing-only;
+macOS power/sleep/wake transitions may still require a daemon restart until
+Phase 6 is verified. Linux tests/vet/lint and Linux/Darwin builds pass; native
+checks remain in `MACOS_TEST_MATRIX.md`.

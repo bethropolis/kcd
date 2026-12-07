@@ -54,8 +54,8 @@
 #
 # macOS grants Bluetooth permission to the process that calls IOBluetooth.
 # Whether the existing per-user LaunchAgent can hold that grant is unverified;
-# a daemon started from Terminal is a different process identity. There is no
-# `kcd bluetooth list` command yet; read the address from the OS settings.
+# a daemon started from Terminal is a different process identity. Use
+# `kcd bluetooth list` to read OS-bonded addresses (on-demand; it never scans).
 #
 # Bluetooth links do not use TLS: confidentiality depends on the Bluetooth
 # link. SFTP is not supported over the native Bluetooth transport. If the link
