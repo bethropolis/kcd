@@ -184,16 +184,56 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 	if safeDeviceName == "" {
 		return fmt.Errorf("empty device name")
 	}
+	certFP := cert.Fingerprint(peerCert)
+
+	// Authenticate the peer before mutating an existing device or adding a new
+	// one. A rejected identity must leave the device's name, protocol version,
+	// LastSeen, capabilities, dial target, and pinned certificate unchanged.
+	state := device.StateUnpaired
+	pinned := ""
+	if ok {
+		if currentCert := dev.PeerCert(); currentCert != nil && cert.Fingerprint(currentCert) != certFP {
+			return fmt.Errorf("certificate fingerprint mismatch on live link (possible MITM)")
+		}
+		state = dev.State()
+		pinned = dev.CertFingerprint()
+	}
+	switch state {
+	case device.StatePaired:
+		if pinned == "" || pinned != certFP {
+			return fmt.Errorf("certificate fingerprint mismatch (possible MITM)")
+		}
+	case device.StatePairRequested, device.StatePairRequestedByPeer:
+		if pinned != "" && pinned != certFP {
+			return fmt.Errorf("certificate fingerprint mismatch during pairing")
+		}
+	}
+
 	if !ok {
 		dev = device.NewDevice(peerBody.DeviceID, safeDeviceName, peerBody.DeviceType, logger)
-		devices.Add(dev)
 	} else {
 		dev.SetName(safeDeviceName)
 	}
 	dev.SetPeerProtocolVersion(peerBody.ProtocolVersion)
 	dev.SetLastSeen(time.Now())
+	switch state {
+	case device.StatePaired:
+		// The pinned fingerprint was validated above and is unchanged.
+	case device.StatePairRequested, device.StatePairRequestedByPeer:
+		if pinned == "" {
+			dev.SetCertFingerprint(certFP)
+		}
+	default:
+		// Unpaired devices may carry a stale pin from an earlier pairing;
+		// adopt the certificate presented by this authenticated handshake.
+		dev.SetCertFingerprint(certFP)
+	}
+	if !ok {
+		// Register only after the authenticated identity is fully populated so
+		// the device-added snapshot cannot expose half-initialized state.
+		devices.Add(dev)
+	}
 
-	certFP := cert.Fingerprint(peerCert)
 	if conn.Kind() == transport.KindTCP && conn.Payload() == nil && env.tls != nil {
 		var peerIP net.IP
 		if tcpAddr, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
@@ -211,25 +251,6 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 		conn.SetPayloadLink(transport.NewLANPayloadLink(
 			peerBody.DeviceID, certFP, peerIP, env.tls, env.logger, sidechannel, acceptTimeout,
 		))
-	}
-	if currentCert := dev.PeerCert(); currentCert != nil && cert.Fingerprint(currentCert) != certFP {
-		return fmt.Errorf("certificate fingerprint mismatch on live link (possible MITM)")
-	}
-	switch dev.State() {
-	case device.StatePaired:
-		current := dev.CertFingerprint()
-		if current == "" || current != certFP {
-			return fmt.Errorf("certificate fingerprint mismatch (possible MITM)")
-		}
-	case device.StatePairRequested, device.StatePairRequestedByPeer:
-		current := dev.CertFingerprint()
-		if current == "" {
-			dev.SetCertFingerprint(certFP)
-		} else if current != certFP {
-			return fmt.Errorf("certificate fingerprint mismatch during pairing")
-		}
-	default:
-		dev.SetCertFingerprint(certFP)
 	}
 
 	// A Bluetooth identity's TCP port is not a reachable dial target. Only
