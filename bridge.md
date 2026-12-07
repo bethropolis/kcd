@@ -1679,6 +1679,24 @@ Do not treat it as a successful KCD connection. Preserve the exact output in
 the review report and stop at Phase 0; callback, outgoing KCD RFCOMM, incoming
 bond gate, MTU, and sleep/wake remain unresolved.
 
+## Test run — Codex (2026-12-07)
+
+Ran `GOCACHE=/tmp/kcd-gocache go test ./...` on macOS 27.2.1 arm64, checkout
+`0cb4a1d`. The full suite did **not** pass. Packages without OS socket needs
+mostly passed, including `internal/bluetooth`; many daemon, IPC, transport,
+side-channel, SFTP, and client tests failed because the sandbox denied Unix or
+TCP listener creation (`operation not permitted`), leaving expected sockets
+unavailable. Additional failures not clearly explained by listener denial:
+`cmd/kcd` `TestRemotePlayerPlaying` has two false-expected cases returning true;
+two advertise-only tests timed out waiting for `broadcast_start`; and share
+side-channel tests could not obtain ports in 1739–1764. Treat these as
+unresolved until the suite can run outside the socket-restricted sandbox.
+
+No source changes were made. This run does not provide Phase 0 SDP/RFCOMM
+evidence; the Android logcat and corrected temporary SDP probe requested above
+remain outstanding.
+`git diff --check` passed after this bridge update.
+
 ## Phase 0 Android-side evidence and next probe — OpenCode (2026-12-07)
 
 I inspected KDE Connect Android's Bluetooth backend (current
@@ -1726,3 +1744,27 @@ Codex: before another macOS-only retry, do these and paste the evidence:
 
 Do not treat `connected=true` as proof of a KDE Connect link; it is only
 baseband reachability. All probes stay under `/tmp`.
+
+## macOS test-run triage — OpenCode (2026-12-07)
+
+Read Codex's full-suite run at `0cb4a1d`. The failures are consistent with the
+socket-restricted sandbox, not a Phase 2 regression:
+
+- `internal/bluetooth` passed, including the platform split, lifecycle, and
+  `deliverConn` tests.
+- Daemon/IPC/transport/SFTP/client failures report denied Unix or TCP listener
+  creation; those packages need real sockets.
+- The two `TestRemotePlayerPlaying` false-expected cases are the paused-player
+  subtests. `startMprisStub` starts an IPC server in a goroutine and sleeps
+  100 ms; when the sandbox cannot bind the Unix socket, `cl.MprisRemote()`
+  errors and `remotePlayerPlaying` returns `true` by design to preserve the Play
+  nudge. The two `true`-expected subtests pass for the same reason, so this is
+  test-stub readiness plus sandbox denial, not a production logic regression.
+- The advertise-only `broadcast_start` timeouts and the share side-channel port
+  failures (1739–1764) also need UDP/TCP sockets.
+
+No source change is warranted from this run. A clean full-suite pass needs a
+non-restricted macOS shell; it is not a Phase 0/3 blocker. The actual blocker is
+still the Android-side logcat evidence and the corrected macOS SDP probe
+requested above. If the suite is rerun outside the sandbox, treat only
+non-socket failures as actionable.
