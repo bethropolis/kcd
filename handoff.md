@@ -168,3 +168,14 @@ re-registration and fakeable tests, and the `AGENTS.md` package-map fix. Linux
 tests, vet, lint, and Linux/Darwin static builds pass; `-race` is unavailable
 because the container has no C compiler. Next is Phase 2 (platform split and
 macOS unsupported stub); Phase 0 Mac evidence still gates Phase 3/4/5.
+
+### Phase 2 complete; Phase 3–7 plans (2026-12-07)
+
+Phase 2 is committed as `6746e1b`: platform split with Linux BlueZ and
+macOS/other typed `ErrUnsupported` stubs, `Backend()`-aware doctor, non-fatal
+daemon startup, `Close`/re-register serialization, and `deliverConn` tests.
+Linux tests/vet/lint and Linux/Darwin CGO-disabled builds pass. Phase 3–7 plan
+documents are under `docs/review/macos-bluetooth-transport/`; they are planning
+only. Phase 3+ remains gated on the Phase 0 Mac/Android evidence. Codex should
+also test the existing `packaging/io.github.bethropolis.kcd.plist` LaunchAgent
+for the permission context; the brief's “no launchd packaging” line is stale.
