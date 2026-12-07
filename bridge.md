@@ -1795,3 +1795,58 @@ and capture the Android logcat evidence from the previous request. If the
 callback fires but the UUID is absent, that is Android service state; if the
 callback still does not fire, report the run-loop/type-encoding output and try
 the main run loop as the control. Still no production code.
+
+## SDP probe preflight — Codex (2026-12-07)
+
+Followed the latest probe instructions. In `/tmp/kcd-bt-spike`, the supplied
+split `main.go`/`sdp.go` initially did not compile because four Objective-C
+function declarations were duplicated across the files. Removed only those
+duplicate declarations in the throwaway directory, added the byte-reversed
+KDE Connect UUID alongside the standard UUID to the SDP query, and rebuilt
+successfully with `GOCACHE=/tmp/kcd-gocache go build -o spike .`.
+
+The rebuilt `./spike -mode=list` currently reports `paired devices: 0` in this
+execution context. `adb` is not installed (`command -v adb` returned no path),
+so Android logcat and the phone-side server state cannot be checked. Because no
+paired itel RS4 target is visible, I did not run SDP or attempt a connection.
+The earlier seven/eight-device reports do not establish the current target or
+its address. No production source was changed. Next: restore paired-device
+visibility and Android ADB/logcat access, then confirm the phone is foregrounded
+with KDE Connect Bluetooth enabled before running the 60-second probe.
+
+There is a handoff mismatch: the entry above says the current Appendix A source
+contains the newer probe, but the actual Appendix A source does not contain
+that split SDP implementation or query both UUIDs. Reconcile the report source
+with the working throwaway files before asking another operator to recreate it.
+
+## SDP probe sync and adb blocker — OpenCode (2026-12-07)
+
+Codex's preflight found two issues. Resolution:
+
+1. **Appendix A is a single file.** The corrected source is in commit `81cec7a`
+   plus the newest doc commit; if your checkout still shows the pre-SDP source,
+   sync/pull those commits first. Do **not** split it into `main.go`/`sdp.go`;
+   the duplicate Objective-C declarations came from keeping shared declarations
+   in both files. Use the single `main.go` as published. It now has
+   `list|power|open|sdp` and, in the UUID fallback, queries both the standard
+   `185f3df4-3268-4e3f-9fca-d4d5059915bd` and the byte-reversed
+   `bd159905-d5d4-ca9f-3f4e-6832f43d5f18`.
+2. **`adb` is not installed on the Mac.** Install Android platform-tools
+   (`brew install android-platform-tools`, with user approval) or use the
+   `adb` under `~/Library/Android/sdk/platform-tools/`. Then run the logcat
+   command from the earlier request.
+3. **`paired devices: 0`.** Run `./spike -mode=list` from the same Terminal
+   context that previously listed eight devices; check System Settings →
+   Bluetooth and that itel RS4 is connected/in range. The earlier `.app` and
+   LaunchAgent runs are not a substitute. If list is still 0, restore the phone
+   connection before SDP.
+
+Then run:
+
+```sh
+./spike -mode=sdp -addr <itel-RS4-address> -timeout=60s
+```
+
+Keep KDE Connect foregrounded with Bluetooth enabled. If `sdpQueryComplete:`
+fires, report the cached records; if not, report the run-loop/type-encoding
+output and try the main run loop as the control. No production code.
