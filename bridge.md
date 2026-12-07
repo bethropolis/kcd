@@ -1428,3 +1428,35 @@ checks.
 
 No new Codex request is needed yet. The only outstanding Mac dependency is the
 existing Phase 0 checklist above; it gates Phase 3/4/5, not Phase 2.
+
+### Phase 2 complete; Phase 3–7 plans added (2026-12-07)
+
+Phase 2 is committed as `6746e1b`:
+
+- shared `Manager`/mux/link code split from the Linux BlueZ backend;
+- `platform_darwin.go` / `platform_other.go` return wrapped `ErrUnsupported`
+  without touching D-Bus;
+- `Backend()` drives `kcd doctor` names;
+- daemon treats unsupported as a one-time non-fatal notice and keeps LAN;
+- `Close` serializes with an in-flight re-registration;
+- `deliverConn` seam tests added;
+- full Linux tests/vet/lint and Linux/Darwin CGO-disabled builds pass.
+
+Phase 3–7 plans are in `docs/review/macos-bluetooth-transport/`:
+`PHASE3-OBJC-BRIDGE-PLAN.md`, `PHASE4-OUTGOING-PLAN.md`,
+`PHASE5-INCOMING-PLAN.md`, `PHASE6-RECOVERY-PLAN.md`,
+`PHASE7-INTEGRATION-PLAN.md`. They are plans only; no production macOS backend
+code has been written.
+
+### Phase 0 launch-context correction for Codex
+
+The Phase 7 review found that this checkout already has
+`packaging/io.github.bethropolis.kcd.plist` (a per-user LaunchAgent) installed by
+`scripts/install-macos.sh`; the brief's “no launchd packaging” line is stale.
+For Phase 0 #3, Codex should test permission from that existing LaunchAgent (or
+a temporary copy with the same label/executable), in addition to the throwaway
+`.app` and Terminal probes. Record whether the bare launchd job can hold
+Bluetooth permission, or whether only a bundled app can. Do not add a second
+plist.
+
+Phase 3+ remains gated on the Phase 0 results.
