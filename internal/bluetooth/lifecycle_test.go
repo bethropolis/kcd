@@ -29,6 +29,9 @@ type fakeRegistrar struct {
 	registerCh      chan struct{}
 	changes         chan bool
 	unregisterBlock <-chan struct{}
+
+	status    Status
+	statusErr error
 }
 
 func (f *fakeRegistrar) Export(*profile) error {
@@ -98,6 +101,12 @@ func (f *fakeRegistrar) WatchOwner(context.Context) (<-chan bool, func(), error)
 }
 
 func (f *fakeRegistrar) Dial(context.Context, string) error { return nil }
+
+func (f *fakeRegistrar) Status(context.Context) (Status, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.status, f.statusErr
+}
 
 func (f *fakeRegistrar) Close() error { return nil }
 

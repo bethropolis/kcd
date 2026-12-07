@@ -127,6 +127,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 	}
 	registerCommRoutes(handler, cfg, devices, plugins)
 	registerDeviceRoutes(handler, cfg, devices, plugins)
+	registerBluetoothRoutes(handler, env, ctx)
 	if cfg.Plugins.MPRIS {
 		registerMprisRoutes(handler, devices, plugins)
 	}

@@ -15,6 +15,23 @@ import (
 // bridge does not import the platform package.
 const ServiceUUID = "185f3df4-3268-4e3f-9fca-d4d5059915bd"
 
+// Candidate SDP attribute identifiers and 16-bit UUIDs. The dictionary shape
+// built from them is unverified and only reachable after IncomingSupportVerified
+// flips; keeping the values in one block makes the native evidence easy to
+// reconcile.
+const (
+	sdpAttributeServiceClassIDList uint32 = 0x0001
+	sdpAttributeProtocolDescriptor uint32 = 0x0004
+	sdpAttributeBrowseGroupList    uint32 = 0x0005
+	sdpAttributeServiceName        uint32 = 0x0100
+	sdpUUID16RFCOMM                uint16 = 0x0003
+	sdpUUID16PublicBrowseRoot      uint16 = 0x1002
+	// sdpRFCOMMPlaceholderChannel asks macOS to assign the RFCOMM channel when
+	// the service record is added; the assigned value is read back from the
+	// record instead of hard-coding one.
+	sdpRFCOMMPlaceholderChannel uint32 = 0
+)
+
 // PairedDevice is a read-only view of an OS-bonded device.
 type PairedDevice struct {
 	Address   string
@@ -106,7 +123,10 @@ func (a *runtimeAPI) pairedDevices() ([]PairedDevice, error) {
 	return devices, nil
 }
 
-func (a *runtimeAPI) sdpUUID(bytes [16]byte) (objc.ID, error) {
+func (a *runtimeAPI) sdpUUID(raw []byte) (objc.ID, error) {
+	if len(raw) == 0 {
+		return 0, fmt.Errorf("%w: create SDP UUID from empty bytes", ErrCallbackUnavailable)
+	}
 	class, err := a.cache.class("IOBluetoothSDPUUID")
 	if err != nil {
 		return 0, err
@@ -115,11 +135,15 @@ func (a *runtimeAPI) sdpUUID(bytes [16]byte) (objc.ID, error) {
 	if err != nil {
 		return 0, err
 	}
-	uuid := objc.Send[objc.ID](objc.ID(class), selector, unsafe.Pointer(&bytes[0]), uint(len(bytes)))
+	uuid := objc.Send[objc.ID](objc.ID(class), selector, unsafe.Pointer(&raw[0]), uint(len(raw)))
 	if uuid == 0 {
 		return 0, fmt.Errorf("%w: create SDP UUID", ErrCallbackUnavailable)
 	}
 	return uuid, nil
+}
+
+func (a *runtimeAPI) sdpUUID16(value uint16) (objc.ID, error) {
+	return a.sdpUUID([]byte{byte(value >> 8), byte(value)})
 }
 
 func serviceUUIDBytes() (standard [16]byte, reversed [16]byte, err error) {
@@ -139,15 +163,85 @@ func (a *runtimeAPI) serviceUUIDs() ([]objc.ID, error) {
 	if err != nil {
 		return nil, err
 	}
-	first, err := a.sdpUUID(standard)
+	first, err := a.sdpUUID(standard[:])
 	if err != nil {
 		return nil, err
 	}
-	second, err := a.sdpUUID(reversed)
+	second, err := a.sdpUUID(reversed[:])
 	if err != nil {
 		return nil, err
 	}
 	return []objc.ID{first, second}, nil
+}
+
+// incomingServiceDictionary builds the candidate SDP record for the KDE
+// Connect RFCOMM service. No key, nesting, or zero-channel placeholder here has
+// been verified against a macOS SDK or hardware; the function stays unreachable
+// until IncomingSupportVerified flips.
+func (a *runtimeAPI) incomingServiceDictionary() (objc.ID, error) {
+	standard, _, err := serviceUUIDBytes()
+	if err != nil {
+		return 0, err
+	}
+	serviceUUID, err := a.sdpUUID(standard[:])
+	if err != nil {
+		return 0, err
+	}
+	rfcommUUID, err := a.sdpUUID16(sdpUUID16RFCOMM)
+	if err != nil {
+		return 0, err
+	}
+	browseUUID, err := a.sdpUUID16(sdpUUID16PublicBrowseRoot)
+	if err != nil {
+		return 0, err
+	}
+	channel, err := a.cache.nsNumber(sdpRFCOMMPlaceholderChannel)
+	if err != nil {
+		return 0, err
+	}
+	serviceClasses, err := a.cache.nsArray([]objc.ID{serviceUUID})
+	if err != nil {
+		return 0, err
+	}
+	rfcommDescriptor, err := a.cache.nsArray([]objc.ID{rfcommUUID, channel})
+	if err != nil {
+		return 0, err
+	}
+	protocolDescriptors, err := a.cache.nsArray([]objc.ID{rfcommDescriptor})
+	if err != nil {
+		return 0, err
+	}
+	browseGroups, err := a.cache.nsArray([]objc.ID{browseUUID})
+	if err != nil {
+		return 0, err
+	}
+	name, err := a.cache.nsString("KDE Connect")
+	if err != nil {
+		return 0, err
+	}
+	dictionary, err := a.cache.nsMutableDictionary()
+	if err != nil {
+		return 0, err
+	}
+	attributes := []struct {
+		id    uint32
+		value objc.ID
+	}{
+		{sdpAttributeServiceClassIDList, serviceClasses},
+		{sdpAttributeProtocolDescriptor, protocolDescriptors},
+		{sdpAttributeBrowseGroupList, browseGroups},
+		{sdpAttributeServiceName, name},
+	}
+	for _, attribute := range attributes {
+		key, err := a.cache.nsNumber(attribute.id)
+		if err != nil {
+			return 0, err
+		}
+		if err := a.cache.setObjectForKey(dictionary, attribute.value, key); err != nil {
+			return 0, err
+		}
+	}
+	return dictionary, nil
 }
 
 func (a *runtimeAPI) startSDPQuery(device, delegate objc.ID, uuids []objc.ID) error {
@@ -191,6 +285,23 @@ func (a *runtimeAPI) rfcommChannelID(record objc.ID) (uint8, error) {
 		return 0, ErrNoService
 	}
 	return channel, nil
+}
+
+// serviceRecordHandle reads the handle used to remove the published record.
+// Candidate API: -[IOBluetoothSDPServiceRecord getServiceRecordHandle:].
+func (a *runtimeAPI) serviceRecordHandle(record objc.ID) (uint32, error) {
+	if record == 0 {
+		return 0, ErrNoService
+	}
+	var handle uint32
+	status := a.cache.sendInt32(record, "getServiceRecordHandle:", unsafe.Pointer(&handle))
+	if status != 0 {
+		return 0, fmt.Errorf("macbridge: get SDP record handle: IOReturn %d", status)
+	}
+	if handle == 0 {
+		return 0, fmt.Errorf("%w: SDP record handle is zero", ErrCallbackUnavailable)
+	}
+	return handle, nil
 }
 
 func (a *runtimeAPI) openRFCOMMChannel(device objc.ID, channelID uint8, delegate objc.ID) (objc.ID, error) {

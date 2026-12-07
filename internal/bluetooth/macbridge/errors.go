@@ -32,4 +32,8 @@ var (
 	// ErrIncomingDuplicate reports an incoming address that already has a
 	// live channel.
 	ErrIncomingDuplicate = errors.New("macbridge: incoming address already has a live channel")
+	// ErrPowerWatchUnsupported reports that macOS controller power and system
+	// sleep/wake transitions have no verified non-polling source in the daemon
+	// launch context. The watcher still reports the measured initial state.
+	ErrPowerWatchUnsupported = errors.New("macbridge: macOS power transitions have no verified notification source")
 )

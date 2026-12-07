@@ -36,9 +36,11 @@ func Probe(ctx context.Context, adapter string) error {
 
 type macBridge interface {
 	PowerState(context.Context) (bool, error)
+	PairedDevices(context.Context) ([]macbridge.PairedDevice, error)
 	Dial(context.Context, string) (net.Conn, error)
 	EnableIncoming(context.Context) error
 	DisableIncoming(context.Context) error
+	WatchPower(context.Context) (<-chan macbridge.PowerEvent, func(), error)
 	Done() <-chan struct{}
 	Close() error
 }
@@ -141,44 +143,86 @@ func (p *darwinPlatform) Unexport() error {
 }
 
 // WatchOwner emits the measured controller state once, then reports owner loss
-// if the bridge's run loop stops. Controller power and sleep/wake notifications
-// have not been verified on macOS, so this watcher never polls and does not
-// invent transitions.
+// if the bridge's run loop stops. The underlying WatchPower source may later
+// carry verified power/sleep transitions; until native evidence exists it is
+// initial-state-only and WatchPowerTransitions reports the typed
+// macbridge.ErrPowerWatchUnsupported gap. No polling or invented transition is
+// added here.
 func (p *darwinPlatform) WatchOwner(ctx context.Context) (<-chan bool, func(), error) {
 	if p.bridge == nil {
 		return nil, nil, fmt.Errorf("bluetooth: IOBluetooth bridge is not open")
 	}
-	powered, err := p.bridge.PowerState(ctx)
+	events, stopEvents, err := p.bridge.WatchPower(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
-	changes := make(chan bool, 1)
+	changes := make(chan bool, 2)
 	done := make(chan struct{})
 	var once sync.Once
-	cancel := func() { once.Do(func() { close(done) }) }
+	cancel := func() {
+		once.Do(func() {
+			close(done)
+			stopEvents()
+		})
+	}
 	go func() {
 		defer close(changes)
-		select {
-		case changes <- powered:
-		case <-ctx.Done():
-			return
-		case <-done:
-			return
-		}
-		select {
-		case <-ctx.Done():
-		case <-done:
-		case <-p.bridge.Done():
-			// The run loop died after registration. Report owner loss so the
-			// manager stops advertising the transport instead of leaving stale
-			// availability until the next dial fails.
+		defer stopEvents()
+		for {
 			select {
-			case changes <- false:
-			default:
+			case <-ctx.Done():
+				return
+			case <-done:
+				return
+			case event, ok := <-events:
+				if !ok {
+					return
+				}
+				powered := event.Kind != macbridge.PowerDown
+				select {
+				case changes <- powered:
+				case <-ctx.Done():
+					return
+				case <-done:
+					return
+				}
 			}
 		}
 	}()
 	return changes, cancel, nil
+}
+
+// Status reads the controller power and OS-bonded devices from the bridge. It
+// does not probe solely to fill optional fields and never reports config as
+// observed state.
+func (p *darwinPlatform) Status(ctx context.Context) (Status, error) {
+	if p.bridge == nil {
+		return Status{}, fmt.Errorf("bluetooth: IOBluetooth bridge is not open")
+	}
+	powered, err := p.bridge.PowerState(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	bonded, err := p.bridge.PairedDevices(ctx)
+	if err != nil {
+		return Status{PowerOn: powered}, err
+	}
+	devices := make([]PairedDevice, 0, len(bonded))
+	for _, device := range bonded {
+		address, err := NormalizeAddress(device.Address)
+		if err != nil {
+			// A malformed address cannot be dialled; skip it instead of
+			// reporting a device that does not exist in canonical form.
+			continue
+		}
+		devices = append(devices, PairedDevice{
+			Address:   address,
+			Name:      device.Name,
+			Paired:    device.Paired,
+			Connected: device.Connected,
+		})
+	}
+	return Status{PowerOn: powered, Devices: devices}, nil
 }
 
 // Dial opens the KDE Connect RFCOMM service and delivers the raw stream to the

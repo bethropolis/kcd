@@ -78,6 +78,25 @@ func certificatePEM(der []byte) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
+// bluetoothManager is the daemon-facing subset of bluetooth.Manager. The
+// interface keeps startup retention and availability wiring testable without a
+// live platform backend.
+type bluetoothManager interface {
+	SetHandler(func(*bluetooth.Link))
+	SetAvailabilityHandler(func(bool))
+	Register(context.Context) error
+	Available() bool
+	Connect(context.Context, string) (*bluetooth.Link, error)
+	Status(context.Context) (bluetooth.Status, error)
+	Close() error
+}
+
+// newBluetoothManager is a seam for tests; production always constructs the
+// platform-backed manager.
+var newBluetoothManager = func(adapter string, settle, payloadIdle time.Duration, logger log.Logger) (bluetoothManager, error) {
+	return bluetooth.NewManager(adapter, settle, payloadIdle, logger)
+}
+
 // startBluetooth registers the platform Bluetooth profile. A missing adapter,
 // missing BlueZ, or an unsupported platform must not prevent the LAN transport
 // from starting, so callers log and continue.
@@ -85,7 +104,7 @@ func startBluetooth(ctx context.Context, env *transportEnv, certificate string) 
 	if !env.cfg.Bluetooth.Enabled {
 		return nil
 	}
-	mgr, err := bluetooth.NewManager(
+	mgr, err := newBluetoothManager(
 		env.cfg.Bluetooth.Adapter,
 		config.Duration(env.cfg.Bluetooth.SettleDelay),
 		config.Duration(env.cfg.Network.TransferIdleTimeout),
@@ -115,9 +134,18 @@ func startBluetooth(ctx context.Context, env *transportEnv, certificate string) 
 	mgr.SetHandler(func(link *bluetooth.Link) {
 		env.handleBluetoothLink(ctx, link)
 	})
+	mgr.SetAvailabilityHandler(func(available bool) {
+		if !available {
+			env.logger.Debug("bluetooth: transport unavailable; LAN remains active")
+			return
+		}
+		env.logger.Info("bluetooth: transport available; resuming paired reconnects")
+		env.StartBluetoothReconnects(ctx)
+	})
 	if err := mgr.Register(ctx); err != nil {
-		env.bluetooth = nil
-		_ = mgr.Close()
+		// Keep the manager and its owner watcher alive. A later platform
+		// service return can register the profile and fire the availability
+		// callback without restarting the daemon.
 		return err
 	}
 	return nil

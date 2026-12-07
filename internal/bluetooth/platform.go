@@ -32,10 +32,12 @@ type profileRegistrar interface {
 }
 
 // platform is the OS Bluetooth backend. Dial starts a connection whose raw
-// stream is delivered through the callback passed to newPlatform.
+// stream is delivered through the callback passed to newPlatform. Status reads
+// the current controller power and OS-bonded device list on demand.
 type platform interface {
 	profileRegistrar
 	Dial(ctx context.Context, address string) error
+	Status(ctx context.Context) (Status, error)
 	Close() error
 }
 

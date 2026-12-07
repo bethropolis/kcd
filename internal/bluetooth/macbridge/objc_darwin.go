@@ -337,3 +337,45 @@ func (c *objcCache) nsArray(ids []objc.ID) (objc.ID, error) {
 	}
 	return array, nil
 }
+
+// nsNumber creates the candidate NSNumber attribute key and RFCOMM channel
+// value used by the SDP dictionary. The exact selector is unverified.
+func (c *objcCache) nsNumber(value uint32) (objc.ID, error) {
+	class, err := c.class("NSNumber")
+	if err != nil {
+		return 0, err
+	}
+	number := c.sendID(objc.ID(class), "numberWithUnsignedInt:", value)
+	if number == 0 {
+		return 0, fmt.Errorf("macbridge: create NSNumber")
+	}
+	return number, nil
+}
+
+// nsMutableDictionary creates the candidate SDP service dictionary. The class
+// method and key/value types are unverified on macOS.
+func (c *objcCache) nsMutableDictionary() (objc.ID, error) {
+	class, err := c.class("NSMutableDictionary")
+	if err != nil {
+		return 0, err
+	}
+	dictionary := c.sendID(objc.ID(class), "dictionary")
+	if dictionary == 0 {
+		return 0, fmt.Errorf("macbridge: create NSMutableDictionary")
+	}
+	return dictionary, nil
+}
+
+// setObjectForKey is the candidate dictionary mutation used to assemble the SDP
+// record; the selector is unverified on macOS.
+func (c *objcCache) setObjectForKey(dictionary, object, key objc.ID) error {
+	if dictionary == 0 || object == 0 || key == 0 {
+		return fmt.Errorf("macbridge: invalid SDP dictionary entry")
+	}
+	selector, err := c.sel("setObject:forKey:")
+	if err != nil {
+		return err
+	}
+	_ = objc.Send[objc.ID](dictionary, selector, object, key)
+	return nil
+}

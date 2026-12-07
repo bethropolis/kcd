@@ -5,6 +5,22 @@ import (
 	"sync"
 )
 
+// IncomingSupportVerified records whether native evidence has proven that the
+// incoming notification exposes a usable address, that the bond check precedes
+// the first data callback, and that the SDP dictionary shape is accepted by
+// macOS. Until that evidence exists the backend stays outgoing-only and
+// EnableIncoming fails closed instead of publishing a guessed service record.
+const IncomingSupportVerified = false
+
+// incomingGate reports whether the incoming path may publish. It is split out
+// so the fail-closed policy is testable without IOBluetooth.
+func incomingGate(verified bool) error {
+	if verified {
+		return nil
+	}
+	return fmt.Errorf("%w: bond-before-data ordering and SDP dictionary shape are unconfirmed", ErrIncomingUnverified)
+}
+
 // AdmitIncoming applies the incoming trust gate to a raw macOS address. It
 // normalizes the address before the bond decision and never returns a usable
 // address for a closed backend or an unbonded peer.
@@ -12,15 +28,23 @@ func AdmitIncoming(rawAddress string, bonded, closed bool) (string, error) {
 	if closed {
 		return "", ErrBridgeClosed
 	}
+	address, err := admitIncomingAddress(rawAddress)
+	if err != nil {
+		return "", err
+	}
+	if !bonded {
+		return "", fmt.Errorf("%w %s", ErrIncomingUnbonded, address)
+	}
+	return address, nil
+}
+
+func admitIncomingAddress(rawAddress string) (string, error) {
 	if rawAddress == "" {
 		return "", ErrIncomingNoDevice
 	}
 	address, err := DarwinToCanonical(rawAddress)
 	if err != nil {
 		return "", fmt.Errorf("%w: invalid address %q", ErrIncomingNoDevice, rawAddress)
-	}
-	if !bonded {
-		return "", fmt.Errorf("%w %s", ErrIncomingUnbonded, address)
 	}
 	return address, nil
 }
@@ -95,4 +119,74 @@ func (c *AddressClaims) Close() {
 	c.close = true
 	c.live = make(map[string]uintptr)
 	c.mu.Unlock()
+}
+
+// IncomingFlow describes the native operations needed to gate one incoming
+// RFCOMM channel. Tests supply fakes to assert the order without IOBluetooth.
+type IncomingFlow struct {
+	ChannelID uintptr
+	Closed    func() bool
+	Device    func() uintptr
+	Address   func(device uintptr) (string, error)
+	Bonded    func(device uintptr) bool
+	Claim     func(address string, id uintptr) ClaimResult
+	Release   func(address string, id uintptr)
+	MTU       func() (int, error)
+	Accept    func(address string, device uintptr, mtu int) error
+	Close     func()
+}
+
+// RunIncomingFlow applies the incoming trust gate: closed, device, address
+// normalization, OS bond, duplicate claim, MTU, then Accept. Accept is the only
+// step allowed to attach the data delegate or start delivery, so an unbonded or
+// duplicate sender can never reach a data callback.
+func RunIncomingFlow(flow IncomingFlow) (string, error) {
+	if flow.Closed == nil || flow.Device == nil || flow.Address == nil || flow.Bonded == nil ||
+		flow.Claim == nil || flow.Release == nil || flow.MTU == nil || flow.Accept == nil || flow.Close == nil {
+		return "", fmt.Errorf("macbridge: incomplete incoming flow")
+	}
+	if flow.Closed() {
+		flow.Close()
+		return "", ErrBridgeClosed
+	}
+	device := flow.Device()
+	if device == 0 {
+		flow.Close()
+		return "", ErrIncomingNoDevice
+	}
+	rawAddress, err := flow.Address(device)
+	if err != nil {
+		flow.Close()
+		return "", err
+	}
+	address, err := admitIncomingAddress(rawAddress)
+	if err != nil {
+		flow.Close()
+		return "", err
+	}
+	if !flow.Bonded(device) {
+		flow.Close()
+		return "", fmt.Errorf("%w %s", ErrIncomingUnbonded, address)
+	}
+	switch flow.Claim(address, flow.ChannelID) {
+	case ClaimSameChannel:
+		// A duplicated notification for the winning channel must not close the
+		// live link, attach a second delegate, or deliver a second connection.
+		return address, nil
+	case ClaimSuperseded:
+		flow.Close()
+		return "", fmt.Errorf("%w: %s", ErrIncomingDuplicate, address)
+	}
+	mtu, err := flow.MTU()
+	if err != nil {
+		flow.Release(address, flow.ChannelID)
+		flow.Close()
+		return "", err
+	}
+	if err := flow.Accept(address, device, mtu); err != nil {
+		flow.Release(address, flow.ChannelID)
+		flow.Close()
+		return "", err
+	}
+	return address, nil
 }

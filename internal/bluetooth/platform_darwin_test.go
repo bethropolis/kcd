@@ -24,6 +24,8 @@ type fakeMacBridge struct {
 	dialErr     error
 	dialBlock   <-chan struct{}
 	incomingErr error
+	paired      []macbridge.PairedDevice
+	pairedErr   error
 
 	closed          bool
 	enableIncoming  int
@@ -35,6 +37,54 @@ func (f *fakeMacBridge) PowerState(context.Context) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.powered, f.powerErr
+}
+
+func (f *fakeMacBridge) PairedDevices(context.Context) ([]macbridge.PairedDevice, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.paired, f.pairedErr
+}
+
+func (f *fakeMacBridge) WatchPower(ctx context.Context) (<-chan macbridge.PowerEvent, func(), error) {
+	f.mu.Lock()
+	powered := f.powered
+	powerErr := f.powerErr
+	done := f.done
+	f.mu.Unlock()
+	if powerErr != nil {
+		return nil, nil, powerErr
+	}
+	if done == nil {
+		done = make(chan struct{})
+	}
+	initial := macbridge.PowerEvent{Kind: macbridge.PowerUp, Reason: "power"}
+	if !powered {
+		initial.Kind = macbridge.PowerDown
+	}
+	events := make(chan macbridge.PowerEvent, 2)
+	cancelled := make(chan struct{})
+	var once sync.Once
+	cancel := func() { once.Do(func() { close(cancelled) }) }
+	go func() {
+		defer close(events)
+		select {
+		case events <- initial:
+		case <-ctx.Done():
+			return
+		case <-cancelled:
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-cancelled:
+		case <-done:
+			select {
+			case events <- macbridge.PowerEvent{Kind: macbridge.PowerDown, Reason: "bridge"}:
+			case <-cancelled:
+			}
+		}
+	}()
+	return events, cancel, nil
 }
 
 func (f *fakeMacBridge) Done() <-chan struct{} {
@@ -260,6 +310,33 @@ func TestDarwinPlatformBridgeOpenClassification(t *testing.T) {
 				t.Fatalf("errors.Is(ErrUnsupported) = %v, want %v (%v)", got, tt.wantUnsupported, err)
 			}
 		})
+	}
+}
+
+func TestDarwinPlatformStatus(t *testing.T) {
+	bridge := &fakeMacBridge{
+		powered: true,
+		paired: []macbridge.PairedDevice{{
+			Address:   "aa-bb-cc-dd-ee-ff",
+			Name:      "Pixel",
+			Paired:    true,
+			Connected: true,
+		}},
+	}
+	platform, _ := newFakeDarwinPlatform(bridge)
+	status, err := platform.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !status.PowerOn {
+		t.Fatal("status reports the controller off")
+	}
+	if len(status.Devices) != 1 {
+		t.Fatalf("status devices = %d, want 1", len(status.Devices))
+	}
+	device := status.Devices[0]
+	if device.Address != "AA:BB:CC:DD:EE:FF" || device.Name != "Pixel" || !device.Paired || !device.Connected {
+		t.Fatalf("status device = %+v, want normalized bonded Pixel", device)
 	}
 }
 

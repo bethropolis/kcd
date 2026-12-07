@@ -19,12 +19,8 @@ import (
 	"github.com/bethropolis/kcd/internal/log"
 )
 
-// IncomingSupportVerified records whether native evidence has proven that the
-// incoming notification exposes a usable address and that no data callback can
-// precede the bond check. It also covers the SDP dictionary shape. Until the
-// evidence exists, the backend stays outgoing-only and EnableIncoming fails
-// closed instead of publishing a guessed service record.
-const IncomingSupportVerified = false
+// IncomingSupportVerified is defined in incoming.go so the gate policy can be
+// tested without IOBluetooth.
 
 const (
 	// rfcommOpenTimeout bounds an outgoing open when the caller supplied no
@@ -650,8 +646,8 @@ func (b *Bridge) releaseRetiredDials() {
 	}
 }
 
-// EnableIncoming is fail-closed until native evidence proves both the bond
-// ordering and the SDP dictionary shape.
+// EnableIncoming publishes the incoming RFCOMM service only after native
+// evidence proves both the bond ordering and the SDP dictionary shape.
 func (b *Bridge) EnableIncoming(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -659,14 +655,126 @@ func (b *Bridge) EnableIncoming(ctx context.Context) error {
 	if b.closed.Load() {
 		return ErrBridgeClosed
 	}
-	if !IncomingSupportVerified {
-		return fmt.Errorf("%w: bond-before-data ordering and SDP dictionary shape are unconfirmed", ErrIncomingUnverified)
+	if err := incomingGate(IncomingSupportVerified); err != nil {
+		return err
 	}
 	return b.publishIncoming(ctx)
 }
 
-// DisableIncoming removes any published service and incoming notification.
+// DisableIncoming removes any published service and incoming notification. It
+// is idempotent; a second call after a successful removal is a no-op.
 func (b *Bridge) DisableIncoming(ctx context.Context) error {
+	b.mu.Lock()
+	published := b.incomingNotification != 0 || b.serviceRecord != 0
+	b.mu.Unlock()
+	if !published {
+		return nil
+	}
+	return b.loop.PostWait(ctx, func() {
+		b.removePublished()
+	})
+}
+
+// publishIncoming is the candidate SDP publication path. It is reachable only
+// after IncomingSupportVerified changes because the dictionary keys, the
+// assigned channel handshake, and notification ordering are still unverified.
+func (b *Bridge) publishIncoming(ctx context.Context) error {
+	var publishErr error
+	if err := b.loop.PostWait(ctx, func() {
+		publishErr = b.publishIncomingOnLoop()
+	}); err != nil {
+		return err
+	}
+	return publishErr
+}
+
+// publishIncomingOnLoop runs on the bridge's Objective-C thread. It removes any
+// stale publication before adding a record so a failed re-register cannot leave
+// a duplicate service that Android might select.
+func (b *Bridge) publishIncomingOnLoop() error {
+	if b.closed.Load() {
+		return ErrBridgeClosed
+	}
+	b.mu.Lock()
+	published := b.serviceRecord != 0 && b.incomingNotification != 0
+	b.mu.Unlock()
+	if published {
+		return nil
+	}
+	b.removePublished()
+	if b.api.addService == nil {
+		return fmt.Errorf("%w: IOBluetoothAddServiceDict", ErrCallbackUnavailable)
+	}
+
+	dictionary, err := b.api.incomingServiceDictionary()
+	if err != nil {
+		return err
+	}
+	var record uintptr
+	if status := b.api.addService(uintptr(dictionary), &record); status != 0 {
+		return fmt.Errorf("macbridge: add SDP service: IOReturn %d", status)
+	}
+	if record == 0 {
+		return fmt.Errorf("%w: add SDP service returned no record", ErrCallbackUnavailable)
+	}
+	// Candidate native behavior: keep the record alive for the publication's
+	// life; removePublished releases this reference.
+	b.api.cache.retain(objc.ID(record))
+	// Read the handle before the channel so a later failure can remove the
+	// record; removal is by handle, not by record pointer.
+	handle, err := b.api.serviceRecordHandle(objc.ID(record))
+	if err != nil {
+		b.discardService(objc.ID(record), 0)
+		return err
+	}
+	channelID, err := b.api.rfcommChannelID(objc.ID(record))
+	if err != nil {
+		b.discardService(objc.ID(record), handle)
+		return err
+	}
+	selector, err := b.api.cache.sel(incomingNotificationSelector)
+	if err != nil {
+		b.discardService(objc.ID(record), handle)
+		return err
+	}
+	notification, err := b.api.registerChannelNotifications(b.delegate, selector, channelID)
+	if err != nil {
+		b.discardService(objc.ID(record), handle)
+		return err
+	}
+
+	b.mu.Lock()
+	if b.closed.Load() {
+		b.mu.Unlock()
+		b.api.cache.sendVoid(objc.ID(notification), "unregister")
+		b.discardService(objc.ID(record), handle)
+		return ErrBridgeClosed
+	}
+	b.serviceRecord = objc.ID(record)
+	b.serviceRecordHandle = handle
+	b.incomingNotification = notification
+	b.mu.Unlock()
+	b.logger.Info("macbridge: incoming RFCOMM service published",
+		log.Int("channel", int(channelID)))
+	return nil
+}
+
+// discardService rolls back a record that was never published. It must run on
+// the bridge's run-loop thread.
+func (b *Bridge) discardService(record objc.ID, handle uint32) {
+	if record == 0 {
+		return
+	}
+	if handle != 0 && b.api.removeService != nil {
+		_ = b.api.removeService(handle)
+	}
+	b.api.cache.release(record)
+}
+
+// removePublished unregisters the notification and removes the SDP record. It
+// must run on the bridge's run-loop thread and is safe to call when nothing is
+// published.
+func (b *Bridge) removePublished() {
 	b.mu.Lock()
 	notification := b.incomingNotification
 	record := b.serviceRecord
@@ -676,115 +784,67 @@ func (b *Bridge) DisableIncoming(ctx context.Context) error {
 	b.serviceRecordHandle = 0
 	b.mu.Unlock()
 
-	if notification == 0 && record == 0 {
-		return nil
+	if notification != 0 {
+		b.api.cache.sendVoid(objc.ID(notification), "unregister")
 	}
-	return b.loop.PostWait(ctx, func() {
-		if notification != 0 {
-			b.api.cache.sendVoid(objc.ID(notification), "unregister")
-		}
-		if record != 0 && handle != 0 && b.api.removeService != nil {
-			b.api.removeService(handle)
-		}
-	})
-}
-
-// publishIncoming is the candidate SDP publication path. It is reachable only
-// after IncomingSupportVerified changes, because the dictionary keys, the
-// assigned channel handshake, and notification ordering are still unverified.
-func (b *Bridge) publishIncoming(context.Context) error {
-	record, err := b.addIncomingService()
-	if err != nil {
-		return err
+	if record != 0 && handle != 0 && b.api.removeService != nil {
+		_ = b.api.removeService(handle)
 	}
-	channelID, err := b.api.rfcommChannelID(record)
-	if err != nil {
-		return err
+	if record != 0 {
+		b.api.cache.release(record)
 	}
-	selector, err := b.api.cache.sel(incomingNotificationSelector)
-	if err != nil {
-		return err
-	}
-	if _, err := b.api.registerChannelNotifications(b.delegate, selector, channelID); err != nil {
-		return err
-	}
-	b.mu.Lock()
-	b.serviceRecord = record
-	b.mu.Unlock()
-	return nil
-}
-
-// addIncomingService fails closed because the SDP dictionary shape and the
-// channel assignment semantics have not been recorded on macOS yet. Guessing a
-// fixed channel would make Android select a service kcd does not own.
-func (b *Bridge) addIncomingService() (objc.ID, error) {
-	if b.api.addService == nil {
-		return 0, fmt.Errorf("%w: IOBluetoothAddServiceDict", ErrCallbackUnavailable)
-	}
-	b.mu.Lock()
-	record := b.serviceRecord
-	b.mu.Unlock()
-	if record == 0 {
-		return 0, fmt.Errorf("%w: SDP dictionary and channel assignment require native macOS evidence", ErrIncomingUnverified)
-	}
-	return record, nil
 }
 
 func (b *Bridge) handleIncomingChannel(channel objc.ID) {
-	if b.closed.Load() {
-		b.api.closeChannel(channel)
-		return
-	}
-	device := b.api.channelDevice(channel)
-	if device == 0 {
-		b.api.closeChannel(channel)
-		return
-	}
-	rawAddress, err := b.api.deviceAddress(device)
-	if err != nil {
-		b.api.closeChannel(channel)
-		return
-	}
-	bonded := b.api.devicePaired(device)
-	address, err := AdmitIncoming(rawAddress, bonded, b.closed.Load())
+	id := uintptr(channel)
+	_, err := RunIncomingFlow(IncomingFlow{
+		ChannelID: id,
+		Closed:    func() bool { return b.closed.Load() },
+		Device: func() uintptr {
+			return uintptr(b.api.channelDevice(channel))
+		},
+		Address: func(device uintptr) (string, error) {
+			return b.api.deviceAddress(objc.ID(device))
+		},
+		Bonded: func(device uintptr) bool {
+			return b.api.devicePaired(objc.ID(device))
+		},
+		Claim: func(address string, id uintptr) ClaimResult {
+			return b.claims.Claim(address, id)
+		},
+		Release: func(address string, id uintptr) {
+			b.claims.Release(address, id)
+		},
+		MTU: func() (int, error) { return b.api.channelMTU(channel) },
+		Accept: func(address string, device uintptr, mtu int) error {
+			if b.closed.Load() {
+				return ErrBridgeClosed
+			}
+			// The bond gate and claim have passed. Only now attach the
+			// delegate that can receive data, so a data callback cannot
+			// precede the trust decision.
+			b.api.cache.sendVoid(channel, "setDelegate:", b.delegate)
+			// Candidate native behavior: hold the device for the link's life;
+			// newChannelConn takes ownership and releases it on any failure.
+			b.api.cache.retain(objc.ID(device))
+			conn, err := b.newChannelConn(channel, mtu, address, objc.ID(device))
+			if err != nil {
+				return err
+			}
+			go func() {
+				if b.closed.Load() {
+					_ = conn.Close()
+					return
+				}
+				b.deliver(address, conn, true)
+			}()
+			return nil
+		},
+		Close: func() { b.api.closeChannel(channel) },
+	})
 	if err != nil {
 		b.logger.Debug("macbridge: incoming channel rejected", log.String("error", err.Error()))
-		b.api.closeChannel(channel)
-		return
 	}
-	switch b.claims.Claim(address, uintptr(channel)) {
-	case ClaimSameChannel:
-		// A duplicate notification for the winner must not close the live link.
-		return
-	case ClaimSuperseded:
-		b.api.closeChannel(channel)
-		return
-	}
-	mtu, err := b.api.channelMTU(channel)
-	if err != nil {
-		b.claims.Release(address, uintptr(channel))
-		b.api.closeChannel(channel)
-		return
-	}
-	// The bond gate has passed. Only now attach the delegate that can receive
-	// data, so a data callback cannot precede the trust decision.
-	b.api.cache.sendVoid(channel, "setDelegate:", b.delegate)
-	// Candidate native behavior: hold the device for the link's life;
-	// newChannelConn takes ownership and releases it on any failure path.
-	b.api.cache.retain(device)
-	conn, err := b.newChannelConn(channel, mtu, address, device)
-	if err != nil {
-		b.claims.Release(address, uintptr(channel))
-		b.api.closeChannel(channel)
-		return
-	}
-	go func() {
-		if b.closed.Load() {
-			_ = conn.Close()
-			return
-		}
-		b.deliver(address, conn, true)
-	}()
 }
 
 func (b *Bridge) startAsyncWrite(id uint64, channel uintptr, request *writeRequest) {
@@ -862,6 +922,12 @@ func (b *Bridge) Close() error {
 			b.logger.Warn("macbridge: run loop shutdown", log.Error(err))
 		} else {
 			b.api.cache.release(b.delegate)
+			// The loop is stopped, so the record cannot be in use. Release the
+			// reference retained when it was published; if the loop did not
+			// stop, leaking is safer than a use-after-free during shutdown.
+			if record != 0 {
+				b.api.cache.release(record)
+			}
 		}
 		// The loop can no longer touch a retained device, so it is safe to drop
 		// references left by canceled dials and links. Re-scan the maps because

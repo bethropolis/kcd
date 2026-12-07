@@ -21,6 +21,7 @@ const (
 	CmdRunExec              = "run_exec"
 	CmdShare                = "share"
 	CmdConnect              = "connect"
+	CmdBluetoothStatus      = "bluetooth_status"
 	CmdBroadcastStart       = "broadcast_start"
 	CmdBroadcastStop        = "broadcast_stop"
 	CmdWatch                = "watch"
@@ -70,6 +71,28 @@ type ConnectPayload struct {
 // It is empty for the asynchronous IP path.
 type ConnectResult struct {
 	DeviceID string `json:"deviceId,omitempty"`
+}
+
+// BluetoothStatusDevice is one OS-bonded Bluetooth device. Paired is the OS
+// bond; it is separate from KDE Connect pairing.
+type BluetoothStatusDevice struct {
+	Address   string `json:"address"`
+	Name      string `json:"name,omitempty"`
+	Paired    bool   `json:"paired"`
+	Connected bool   `json:"connected"`
+}
+
+// BluetoothStatusResponse is the daemon-owned Bluetooth transport snapshot.
+// Note explains a disabled or unavailable transport without turning an
+// expected state into an IPC failure.
+type BluetoothStatusResponse struct {
+	Enabled   bool                    `json:"enabled"`
+	Available bool                    `json:"available"`
+	Backend   string                  `json:"backend,omitempty"`
+	PowerOn   bool                    `json:"powerOn"`
+	Devices   []BluetoothStatusDevice `json:"devices"`
+	Note      string                  `json:"note,omitempty"`
+	Error     string                  `json:"error,omitempty"`
 }
 
 // Request is sent from the client to the local daemon.
