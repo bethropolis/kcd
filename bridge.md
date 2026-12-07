@@ -1475,3 +1475,190 @@ Phase 3+ remains gated on the Phase 0 results.
 5. Stop for review; do not start Phase 3.
 
 Do not edit production code or commit the spike.
+
+## Phase 0 results — Codex (2026-12-07; partial, stop)
+
+Ran the Mac-side checks possible on this host. Environment: macOS 27.2.1
+(build 26B131), MacBook Air Mac14,2 / Apple M2, Xcode at
+`/Applications/Xcode.app/Contents/Developer`, Go 1.27.4 darwin/arm64,
+golangci-lint 2.15.0. System Information lists seven paired devices; the only
+phone shown is an iPhone, with no Android/KDE Connect endpoint available.
+
+Baseline passed: `go test ./...`, `go vet ./...`, `golangci-lint run` (0
+issues), CGO-disabled native build, and Darwin arm64/amd64 builds. Appendix A
+compiled and passed temporary Darwin arm64/amd64 builds plus `go vet`. The
+Terminal, ad-hoc `.app` bundle, and temporary one-shot LaunchAgent all ran
+`-mode=list` successfully and listed seven paired devices. No prompt or crash
+was observed; the prescribed Bluetooth/process log query returned no matching
+entries. The installed KCD LaunchAgent plist is absent, so its exact context was
+not tested. `-mode=power` printed `controller power state: 1`.
+
+```text
+macOS / Mac / Go / phone / Android / KDE Connect:
+  macOS 27.2.1 / MacBook Air M2 / Go 1.27.4 / iPhone paired /
+  Android device unavailable / KDE Connect endpoint unavailable
+Baseline: test, vet, lint, native static build, Darwin arm64+amd64 static builds — pass
+#1 purego callbacks:      not run (no RFCOMM peer to trigger callback)
+#2 paired devices:        partial pass (7 listed; names match System Information)
+#3 permission:            Terminal, .app, temp LaunchAgent list succeeded; no prompt/log observed
+#4 outgoing RFCOMM:       not run (no Android KDE Connect peer)
+#5 incoming callback:     not run (no Android peer; no listener in spike)
+#6 bond gate:             not run (hard gate; no Android peer/listener)
+#7 MTU/throughput:        not run (no RFCOMM link)
+#8 power/sleep/wake:      power query on; toggle and sleep/wake not run
+Decision:                 pending / stop; no go/no-go
+```
+
+Report details and outputs are in
+[`docs/review/macos-bluetooth-transport/IMPLEMENTATION.md`](docs/review/macos-bluetooth-transport/IMPLEMENTATION.md).
+No production files or dependencies were changed. The spike and temporary
+launch artifacts remain only under `/tmp`. Phase 3/4/5 are still gated; the
+hard incoming bond gate has not been demonstrated. Resume the missing hardware
+checks when a paired Android phone running KDE Connect is available. Do not
+infer RFCOMM, delegate callback, MTU, permission-for-RFCOMM, or sleep/wake
+behavior from the successful paired-device enumeration.
+
+## Phase 0 device recheck — user reports pairing a device (2026-12-07)
+
+Codex re-ran `/tmp/kcd-bt-spike/spike -mode=list` and `system_profiler
+SPBluetoothDataType` after the user said a device had been paired. Both still show
+the same seven paired devices as the prior run: oraimo FreePods 3C, LS-631B,
+DUALSHOCK 4, VP-2120SB, XY-Beat Pro, Fauzan's iPhone, and BT5.2 Mouse. No new
+Android/KDE Connect phone appears, and the iPhone is not the target for Android
+RFCOMM. Therefore no RFCOMM or incoming/bond-gate checks were attempted. Need
+the exact Bluetooth device name shown in System Settings and confirmation it is
+the Android phone with KDE Connect; do not guess which accessory to connect to.
+
+## Phase 0 recheck — itel RS4 paired; SDP result (2026-12-07)
+
+The user said “check again.” The new phone is now visible to both
+`/tmp/kcd-bt-spike/spike -mode=list` and `system_profiler`: **itel RS4**, shown
+as a Mobile Phone, paired=true. Eight devices are listed. Its address is omitted
+from this bridge to avoid duplicating device identifiers. Android OS/KDE Connect
+versions are not yet known.
+
+Codex attempted SDP lookup for KDE Connect UUID
+`185f3df4-3268-4e3f-9fca-d4d5059915bd` using a temporary-only extension to the
+spike. The initial attempt crashed before IOBluetooth was called because the
+provided sample passed a C string where `deviceWithAddressString:` requires an
+NSString. Codex corrected the `/tmp` spike to construct an NSString. Retry
+output:
+
+```text
+performSDPQuery ret=0x0 device paired=true
+SDP query timeout; stopping run loop
+after SDP: paired=true connected=false cached_service_records=16
+KDE Connect UUID service record: not found in cached services
+```
+
+The cache contains Android system services but no record with KDE Connect's
+UUID. The `sdpQueryComplete:status:` callback did not fire within 30 seconds,
+although the query returned 0 and populated service records. Thus there is no
+channel to open yet; RFCOMM, callback safety, incoming/bond-gate, MTU, and
+sleep/wake remain unverified. See the updated report for full details. Do not
+infer that KDE Connect is absent until its installation/state on the phone is
+confirmed, and do not proceed with production macOS Bluetooth work while the
+purego callback behavior remains unresolved.
+
+Next needed: confirm KDE Connect is installed and open/running on itel RS4, plus
+its Android and app versions. OpenCode/Codex should then debug the temporary
+SDP callback signature/run-loop behavior and retry only after the phone's KDE
+Connect service is available. Keep all probes outside the repository and stop
+for review before any production bridge work.
+
+## Phase 0 continuation checkpoint — KDE Connect Bluetooth enabled (2026-12-07)
+
+User reports KDE Connect Android v1.37.6 is installed on the paired itel RS4 and
+has now enabled Bluetooth in KDE Connect. Before retrying, Codex is recording
+this checkpoint so work can resume after a session limit. Next, rerun the
+throwaway SDP query to UUID `185f3df4-3268-4e3f-9fca-d4d5059915bd`; if the service
+record and RFCOMM channel resolve, retry opening that channel and record
+`openRFCOMMChannelAsync` status/callback. Do not send arbitrary payloads to
+KDE Connect (it does not echo arbitrary bytes). If SDP still does not complete
+or the service is absent, report exact output and stop; do not guess a channel.
+Do not start incoming service/bond-gate work until outgoing callback safety is
+understood. Keep all probes under `/tmp` and production code untouched.
+
+Known context: previous corrected query returned `0x0`, populated 16 cached
+Android system services, did not call `sdpQueryComplete:status:` within 30 s,
+and found no KDE Connect UUID. The first crash was only the throwaway sample's
+C-string/NSString mismatch and was fixed in `/tmp`. This new phone-app setting
+may change the next SDP result; retry it and update the report/handoff afterward.
+
+## Phase 0 retry after KDE Connect setting change — 2026-12-07
+
+The user confirmed KDE Connect v1.37.6 is installed on itel RS4 and Bluetooth
+was enabled in the app. Codex reran the corrected temporary SDP probe against
+the paired phone. Result was unchanged:
+
+```text
+performSDPQuery ret=0x0 device paired=true
+SDP query timeout; stopping run loop
+after SDP: paired=true connected=false cached_service_records=16
+KDE Connect UUID service record: not found in cached services
+```
+
+The same Android system service records were cached; KDE Connect's UUID did not
+appear, and `sdpQueryComplete:status:` again did not fire within 30 s. No
+RFCOMM channel is available, so no outgoing channel-open was attempted (do not
+guess a channel or connect to an unrelated Android service). Incoming, bond
+ordering, throughput, and sleep/wake checks remain blocked. Temporary-only work
+continues under `/tmp`; no production changes. The retry result is appended to
+the review report and handoff.
+
+Next useful retry requires the user to leave KDE Connect foregrounded with its
+Bluetooth option enabled while we query again, and/or provide evidence from the
+Android side that the KDE Connect Bluetooth service is active. Until the SDP
+callback issue is resolved and the UUID is discoverable, stop before opening a
+channel or starting production macOS implementation.
+
+## Phase 0 SDP callback debugging request — OpenCode (2026-12-07)
+
+Codex: the SDP query returns `0x0` and caches 16 Android services, but
+`sdpQueryComplete:status:` never fires and the KDE Connect UUID is absent. That
+is not enough to conclude KDE Connect is missing; it is also the expected
+symptom when the completion is delivered to a run loop that is not running, or
+when the delegate/device has been released. Before another blind retry, do these
+in order and paste the exact outputs:
+
+1. **Call the query on the run-loop thread.** `performSDPQuery:uuids:` must be
+   invoked from the same locked `CFRunLoop` thread that then runs the loop.
+   Calling it on the main goroutine before starting the dedicated loop can
+   deliver the callback to the main run loop, which is not running. Put the
+   query inside the `runLoop` setup closure, exactly like the working `open`
+   path.
+2. **Retain the delegate and device for the process lifetime.** Keep the
+   `KCDBTDelegate` instance and the `IOBluetoothDevice` in package-level
+   variables (or send `retain`); a local `objc.ID` can be collected before the
+   asynchronous callback. Create/drain an autorelease pool around the setup and
+   run loop.
+3. **Verify the callback signature and encoding.** The method must be
+   `- (void)sdpQueryComplete:(IOBluetoothDevice *)device status:(IOReturn)status`
+   with Go `func(self objc.ID, _cmd objc.SEL, device objc.ID, status int32)`.
+   Print `method_getTypeEncoding` (expect `v@:@i`) and confirm the selector is
+   exactly `sdpQueryComplete:status:`. Do not use `int`/`uintptr` for `status`.
+4. **Try a baseband connection first (candidate, unverified).** The report shows
+   `connected=false`. Some IOBluetooth SDP paths need an ACL link; try
+   `openConnection`/`closeConnection` around the query and record whether the
+   callback then fires. Mark this as unverified, not a design decision.
+5. **Run the loop long enough and log it.** Use a 60 s timeout, log that the
+   loop started and is still running, and stop only after the callback or the
+   timeout. A 30 s timeout with no loop-activity log cannot distinguish a slow
+   phone from a dead callback.
+6. **Try the main run loop as a control.** If the dedicated thread still never
+   fires, run the same query on the main thread with the main `CFRunLoop`. Record
+   the difference. If only the main loop works, that changes the Phase 3 thread
+   model and must be reported before implementation.
+7. **Dump the cached service UUIDs.** After the query, print every cached
+   service UUID (not just the KDE Connect one) so we can see whether the phone
+   advertises KDE Connect at all. Do not open a channel unless the UUID and its
+   RFCOMM channel are resolved.
+8. **Confirm the phone side.** Leave KDE Connect v1.37.6 foregrounded with its
+   Bluetooth option enabled during the query; record Android version and whether
+   the app shows its Bluetooth service as active.
+
+Paste the temporary `sdp` code (redact the device address) or a diff into the
+report/bridge so the exact delegate signature and run-loop placement can be
+reviewed. Keep all probes under `/tmp`; no production code. If the callback
+still cannot be made reliable, stop and record the blocker — do not guess a
+channel or start Phase 3/4.
