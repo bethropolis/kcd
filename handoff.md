@@ -127,3 +127,26 @@ and the SFTP feature/review docs. Do not move SFTP implementation into KCDBar.
   passed Go tests, lint, GoReleaser validation, Darwin tests, integration tests,
   and all static daemon builds. The daemon rolling release has only daemon
   archives; stale KCDBar assets were deleted.
+
+## Update — macOS Bluetooth planning and local uninstall (2026-12-07)
+
+The latest daemon-side Bluetooth transport request is planning-only. The detailed
+OpenCode implementation brief is [`docs/feature/macos-bluetooth-transport.md`](docs/feature/macos-bluetooth-transport.md), and its dated coordination entry is in `bridge.md`. OpenCode should begin with the Phase 0 feasibility spike and stop for review before implementation. The plan records security gates, current lifecycle defects, platform split requirements, staged implementation phases, and validation expectations. No daemon code was changed for that planning request.
+
+The user ran both `scripts/uninstall.sh` and `scripts/uninstall-macos.sh` on macOS. `uninstall.sh` detects Darwin and immediately delegates to `uninstall-macos.sh`, so both commands intentionally perform the same macOS uninstall. The displayed success message means it attempted to unload the `io.github.bethropolis.kcd` LaunchAgent and removed `~/.local/bin/kcd` and its plist when present. Config and paired-device state remain unless `--purge` is supplied. The first bare `uninstall.sh` invocation failed because the current directory is not searched for executables by zsh; use `./uninstall.sh` or `./uninstall-macos.sh` from `scripts/`.
+
+This uninstall only targets the source-installed daemon at `~/.local/bin/kcd` plus that LaunchAgent. After the user's run, read-only inspection found no `kcd` in `PATH`, no installed `~/.local/bin/kcd`, and no LaunchAgent, but PID 80461 was still running as `./bin/kcd daemon` from this repository's `bin/kcd`. It was started manually (its parent is shell PID 65379), so `launchctl bootout` cannot stop it. Stop it with Ctrl-C in the terminal where it was started, or `kill 80461`; do not remove the repository's build artifact unless the user wants the checkout cleaned too. A future uninstall-script improvement could detect/stop a manually launched daemon, but no script code was changed. Do not purge config/state unless requested.
+
+Working tree at this handoff: `bridge.md` has the latest planning entry; preserve the user's deleted `docs/design/kcd logo .png` and untracked screenshot/logo artwork. The Bluetooth plan and OpenCode brief are untracked local files and have not been committed or pushed. Do not stage unrelated artwork.
+
+### Phase 0 Bluetooth feasibility prep (2026-12-07)
+
+Phase 0 is prepared but not executed: this container has no macOS frameworks,
+Bluetooth radio, Android phone, or Go toolchain, so no go/no-go is claimed. The
+report is
+[`docs/review/macos-bluetooth-transport/IMPLEMENTATION.md`](docs/review/macos-bluetooth-transport/IMPLEMENTATION.md);
+it has the re-verified checkout facts, the eight-question decision table, the
+permission matrix, RFCOMM/bond-gate procedures, and a throwaway purego spike.
+A dated Mac-test request for Codex is in `bridge.md`; Codex should run the eight
+checks on the Mac, fill the decision table, append results, and stop for review
+before Phase 1 or Phase 3.
