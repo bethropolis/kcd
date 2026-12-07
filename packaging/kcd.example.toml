@@ -39,9 +39,10 @@
 
 # ─── Bluetooth ────────────────────────────────────────────────────────────────
 
-# EXPERIMENTAL: optional RFCOMM transport using BlueZ's Profile1 API. Bluetooth
-# can drop and reconnect under some adapters/phones; keep LAN enabled as the
-# fallback while evaluating it. The phone must be
+# EXPERIMENTAL: optional RFCOMM transport. Linux uses BlueZ's Profile1 API;
+# macOS reports the transport as unsupported until the IOBluetooth backend
+# lands. Bluetooth can drop and reconnect under some adapters/phones; keep LAN
+# enabled as the fallback while evaluating it. The phone must be
 # paired with the host at the OS level before kcd can use it; use
 # `bluetoothctl` or the desktop's Bluetooth settings for the bond, then
 # `kcd connect <mac>` or `kcd pair --bluetooth <mac>`. kcd still performs its

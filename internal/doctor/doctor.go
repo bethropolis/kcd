@@ -3,6 +3,7 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -174,17 +175,28 @@ func checkCertFile() Check {
 }
 
 func checkBluetooth() Check {
+	backend := bluetooth.Backend()
 	cfg, err := config.Load(config.DefaultConfigPath())
 	if err != nil {
-		return Check{Name: "Bluetooth (BlueZ)", Detail: "could not load config: " + err.Error(), Pass: false}
+		return Check{Name: "Bluetooth (" + backend + ")", Detail: "could not load config: " + err.Error(), Pass: false}
 	}
+	return checkBluetoothConfig(cfg, backend, bluetooth.Probe)
+}
+
+func checkBluetoothConfig(cfg *config.Config, backend string, probe func(context.Context, string) error) Check {
+	name := "Bluetooth (" + backend + ")"
 	if !cfg.Bluetooth.Enabled {
-		return Check{Name: "Bluetooth (BlueZ)", Detail: "disabled in config", Pass: true}
+		return Check{Name: name, Detail: "disabled in config", Pass: true}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), doctorProbeTimeout)
 	defer cancel()
-	if err := bluetooth.Probe(ctx, cfg.Bluetooth.Adapter); err != nil {
-		return Check{Name: "Bluetooth (BlueZ)", Detail: err.Error(), Pass: false}
+	if err := probe(ctx, cfg.Bluetooth.Adapter); err != nil {
+		// An unsupported platform is expected, not a misconfiguration: show
+		// the reason without failing the doctor run.
+		if errors.Is(err, bluetooth.ErrUnsupported) {
+			return Check{Name: name, Detail: err.Error(), Pass: false, Optional: true}
+		}
+		return Check{Name: name, Detail: err.Error(), Pass: false}
 	}
-	return Check{Name: "Bluetooth (BlueZ)", Pass: true}
+	return Check{Name: name, Pass: true}
 }

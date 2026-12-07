@@ -97,6 +97,10 @@ func (f *fakeRegistrar) WatchOwner(context.Context) (<-chan bool, func(), error)
 	return f.changes, func() {}, nil
 }
 
+func (f *fakeRegistrar) Dial(context.Context, string) error { return nil }
+
+func (f *fakeRegistrar) Close() error { return nil }
+
 func (f *fakeRegistrar) counts() (register, unregister, export, unexport int) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -107,13 +111,12 @@ func newTestManager(reg *fakeRegistrar) *Manager {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &Manager{
 		logger:            log.Nop(),
-		registrar:         reg,
+		platform:          reg,
 		links:             make(map[string]*Link),
 		pending:           make(map[string]chan *Link),
 		abandoned:         make(map[string]chan *Link),
 		connectLocks:      make(map[string]*connectLockEntry),
 		done:              make(chan struct{}),
-		profPath:          "/org/kcd/Profile1/test",
 		ownerPresent:      true,
 		lifecycleCtx:      ctx,
 		lifecycleCancel:   cancel,

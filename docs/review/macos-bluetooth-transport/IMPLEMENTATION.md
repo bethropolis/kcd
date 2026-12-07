@@ -709,3 +709,88 @@ Actually run in this container:
 
 Not run: `-race` (the container has no C compiler) and all native macOS/phone
 checks.
+
+## Phase 2 — platform split and macOS unsupported stub (2026-12-07)
+
+Phase 2 separates the shared Bluetooth transport from the platform backend so
+every OS builds with `CGO_ENABLED=0` and macOS reports a clear unsupported
+state instead of attempting BlueZ/D-Bus.
+
+### Layout
+
+- `internal/bluetooth/platform.go` — `ErrUnsupported`, `ServiceUUID`, the
+  `profileRegistrar` and `platform` interfaces, and the shared `profile` type.
+- `internal/bluetooth/manager.go` — `Link`, `Manager`, `NewManager`,
+  `SetHandler`, `Register`, `Available`, `Close`, `Connect`, `deliverConn`,
+  `routeLink`, `newLink`, `acquireConnectLock`, `NormalizeAddress`, and the
+  Phase 1 lifecycle methods. `NewManager` builds the platform and passes
+  `Manager.deliverConn` as the callback for raw streams.
+- `internal/bluetooth/bluez_linux.go` (`//go:build linux`) — `Backend() ==
+  "BlueZ"`, `Probe`, `dbusRegistrar`, `bluezPlatform`, `newPlatform`, `Dial`
+  (device path + `ConnectProfile` + already-connected retry),
+  `addressForDevice`, `devicePath`, `alreadyConnectedError`, `closeUnixFD`.
+- `internal/bluetooth/profile.go` (`//go:build linux`) — `Profile1`
+  callbacks; `NewConnection` resolves the device address, wraps the fd, and
+  calls `deliverConn`; `Release` uses the shared owner-loss cleanup.
+- `internal/bluetooth/platform_darwin.go` (`//go:build darwin`) — `Backend()
+  == "IOBluetooth"`; `Probe` and `newPlatform` wrap `ErrUnsupported` with a
+  clear “not implemented on macOS yet” message and note that a configured
+  adapter is ignored; an `unsupportedPlatform` keeps the seam executable.
+- `internal/bluetooth/platform_other.go` (`!linux && !darwin`) — same shape
+  with a generic unsupported message.
+- `fdconn.go` / `fdconn_test.go` — Linux-only, matching their sole BlueZ use.
+
+Public API preserved: `NewManager`, `SetHandler`, `Register`, `Available`,
+`Close`, `Connect`, `Probe` (Linux), `NormalizeAddress`, `ServiceUUID`,
+`Link`, `NewMux`, `NewStreamConn`, `Addr`. Added: `ErrUnsupported` and
+`Backend()`.
+
+### Behavior
+
+- Linux keeps the Phase 1 behavior: bounded `UnregisterProfile`, owner
+  loss/return recovery, one re-registration at a time, no retries after
+  `Close`, and the same pending/abandoned/link routing.
+- macOS `NewManager` and `Probe` return a wrapped `ErrUnsupported` without
+  touching D-Bus. The daemon logs the unsupported state once at info level, or
+  warns once when a configured adapter is ignored, and continues with LAN.
+- `kcd doctor` names the backend (`Bluetooth (BlueZ)` / `Bluetooth
+  (IOBluetooth)`). Unsupported is reported as an optional non-failure so the
+  reason is visible without failing the doctor run; real probe errors still
+  fail.
+- `bluetooth.adapter` is documented as ignored on macOS; no config keys or
+  defaults changed.
+
+### Review follow-ups
+
+A read-only review of the split found no Linux functional regression but flagged
+a `Close`/re-register race and several cleanups; all were addressed:
+
+- `Manager.Close` now takes `registerMu` after canceling the lifecycle context,
+  so an in-flight retry cannot re-export the profile after `Unexport`.
+- Added `internal/bluetooth/manager_test.go`: outbound demotion when a dial owns
+  the address, abandoned-drain delivery without installing a live link, raw
+  close on a closed manager, and raw close during the settle delay.
+- `profile.dispatch` delivers through `bluezPlatform.deliver` instead of
+  downcasting to the manager, so the platform callback is actually used.
+- The macOS `Probe` and daemon startup name an ignored adapter, and startup logs
+  a warning once when one is configured.
+- Removed the unused `unsupportedPlatform` types; `newPlatform` and `Probe` are
+  the typed unsupported stubs.
+- Updated stale BlueZ-only comments in `AGENTS.md` and the daemon Bluetooth
+  helpers.
+
+### Checks actually run
+
+- `gofmt -l internal/bluetooth internal/doctor internal/daemon` — clean.
+- `go test -count=1 ./...` — all packages pass.
+- `go vet ./...` — pass.
+- `golangci-lint run` v2.11.0 — 0 issues.
+- `CGO_ENABLED=0 go build ./...` — pass.
+- `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...` — pass.
+- `GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build ./...` — pass.
+- `GOOS=darwin GOARCH=arm64 go vet ./internal/bluetooth` — pass.
+- `GOOS=darwin go list -deps ./internal/bluetooth` — no godbus/godbus import;
+  Linux still lists it.
+
+Not run: `-race` (container has no C compiler) and the native macOS doctor
+check. Phase 3+ remains gated on the Phase 0 Mac/Android evidence.
