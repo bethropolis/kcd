@@ -551,13 +551,18 @@ func sdp(addr string) {
 		fmt.Println("querying all services")
 		ret = objc.Send[int32](dev, objc.RegisterName(allSelector), retainedDelegate)
 	} else {
-		// KDE Connect's RFCOMM UUID, big-endian wire order.
-		uuid := [16]byte{0x18, 0x5f, 0x3d, 0xf4, 0x32, 0x68, 0x4e, 0x3f,
+		// KDE Connect's RFCOMM UUID and Android's byte-reversed variant,
+		// both in big-endian wire order.
+		standard := [16]byte{0x18, 0x5f, 0x3d, 0xf4, 0x32, 0x68, 0x4e, 0x3f,
 			0x9f, 0xca, 0xd4, 0xd5, 0x05, 0x99, 0x15, 0xbd}
+		reversed := [16]byte{0xbd, 0x15, 0x99, 0x05, 0xd5, 0xd4, 0xca, 0x9f,
+			0x3f, 0x4e, 0x68, 0x32, 0xf4, 0x3d, 0x5f, 0x18}
+		ids := []uintptr{uintptr(sdpUUID(standard)), uintptr(sdpUUID(reversed))}
 		retainedUUIDs = objc.Send[objc.ID](
 			objc.ID(objc.GetClass("NSArray")),
-			objc.RegisterName("arrayWithObject:"), sdpUUID(uuid))
-		fmt.Println("querying KDE Connect UUID")
+			objc.RegisterName("arrayWithObjects:count:"),
+			unsafe.Pointer(&ids[0]), uint(len(ids)))
+		fmt.Println("querying standard and byte-reversed KDE Connect UUIDs")
 		ret = objc.Send[int32](dev, objc.RegisterName("performSDPQuery:uuids:"),
 			retainedDelegate, retainedUUIDs)
 	}
