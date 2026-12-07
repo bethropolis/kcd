@@ -151,6 +151,17 @@ go build -o spike .
 ./spike -mode=list
 ```
 
+After the phone is paired, the corrected SDP/run-loop probe is:
+
+```sh
+./spike -mode=sdp -addr AA:BB:CC:DD:EE:FF -timeout=60s
+```
+
+It runs `performSDPQuery:` inside the locked run-loop setup, retains the device
+and delegate, logs `sdpQueryComplete:status:`, and prints every cached service
+record. If the one-argument selector is unavailable it falls back to
+`performSDPQuery:uuids:` with the KDE Connect UUID. The source is Appendix A.
+
 A syntax/type check that does not need a phone (and can run on a Linux host
 with a Darwin target) is:
 
@@ -387,6 +398,13 @@ var (
 
 	delegateClass objc.Class
 	cstringKeep   []*byte
+
+	// Keep asynchronous targets alive for the process lifetime and let the
+	// SDP completion stop the run loop.
+	retainedDevice   objc.ID
+	retainedDelegate objc.ID
+	retainedUUIDs    objc.ID
+	runLoopRef       uintptr
 )
 
 func fatal(v any) {
@@ -460,6 +478,24 @@ func channelClosed(_ objc.ID, _ objc.SEL, channel objc.ID) {
 	fmt.Printf("callback closed channel=%#x\n", uintptr(channel))
 }
 
+func sdpQueryComplete(_ objc.ID, _ objc.SEL, device objc.ID, status int32) {
+	fmt.Printf("callback sdpQueryComplete status=%d device=%#x\n", status, uintptr(device))
+	fmt.Printf("  connected=%v cached_service_records=%d\n",
+		objc.Send[int8](device, objc.RegisterName("isConnected")) != 0,
+		objc.Send[uint](objc.Send[objc.ID](device, objc.RegisterName("getServiceRecords")),
+			objc.RegisterName("count")))
+	records := objc.Send[objc.ID](device, objc.RegisterName("getServiceRecords"))
+	n := objc.Send[uint](records, objc.RegisterName("count"))
+	for i := uint(0); i < n; i++ {
+		rec := objc.Send[objc.ID](records, objc.RegisterName("objectAtIndex:"), i)
+		fmt.Printf("  service[%d] %s\n", i,
+			cstrings.NSStringToString(objc.Send[objc.ID](rec, objc.RegisterName("description"))))
+	}
+	if runLoopRef != 0 {
+		cfRunLoopStop(runLoopRef)
+	}
+}
+
 func newDelegate() objc.ID {
 	if delegateClass == 0 {
 		cls, err := objc.RegisterClass(
@@ -471,6 +507,7 @@ func newDelegate() objc.ID {
 				{Cmd: objc.RegisterName("rfcommChannelOpenComplete:status:"), Fn: openComplete},
 				{Cmd: objc.RegisterName("rfcommChannelData:data:length:"), Fn: channelData},
 				{Cmd: objc.RegisterName("rfcommChannelClosed:"), Fn: channelClosed},
+				{Cmd: objc.RegisterName("sdpQueryComplete:status:"), Fn: sdpQueryComplete},
 			},
 		)
 		if err != nil {
@@ -479,6 +516,52 @@ func newDelegate() objc.ID {
 		delegateClass = cls
 	}
 	return objc.ID(delegateClass).Send(objc.RegisterName("new"))
+}
+
+func sdpUUID(uuid [16]byte) objc.ID {
+	cls := objc.GetClass("IOBluetoothSDPUUID")
+	if cls == 0 {
+		fatal("IOBluetoothSDPUUID class not found")
+	}
+	return objc.Send[objc.ID](objc.ID(cls), objc.RegisterName("uuidWithBytes:length:"),
+		unsafe.Pointer(&uuid[0]), uint(len(uuid)))
+}
+
+// sdp queries all services, or the KDE Connect UUID if the one-argument
+// selector is unavailable. It must run on the locked run-loop thread.
+func sdp(addr string) {
+	dev := objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
+		objc.RegisterName("deviceWithAddressString:"), cstr(addr))
+	if dev == 0 {
+		fatal("deviceWithAddressString: returned nil")
+	}
+	// performSDPQuery: does not retain its target; keep both alive.
+	retainedDevice = dev
+	_ = objc.Send[objc.ID](dev, objc.RegisterName("retain"))
+	retainedDelegate = newDelegate()
+	_ = objc.Send[objc.ID](retainedDelegate, objc.RegisterName("retain"))
+	fmt.Printf("device paired=%v connected=%v\n",
+		objc.Send[int8](dev, objc.RegisterName("isPaired")) != 0,
+		objc.Send[int8](dev, objc.RegisterName("isConnected")) != 0)
+
+	const allSelector = "performSDPQuery:"
+	var ret int32
+	if objc.Send[int8](dev, objc.RegisterName("respondsToSelector:"),
+		objc.RegisterName(allSelector)) != 0 {
+		fmt.Println("querying all services")
+		ret = objc.Send[int32](dev, objc.RegisterName(allSelector), retainedDelegate)
+	} else {
+		// KDE Connect's RFCOMM UUID, big-endian wire order.
+		uuid := [16]byte{0x18, 0x5f, 0x3d, 0xf4, 0x32, 0x68, 0x4e, 0x3f,
+			0x9f, 0xca, 0xd4, 0xd5, 0x05, 0x99, 0x15, 0xbd}
+		retainedUUIDs = objc.Send[objc.ID](
+			objc.ID(objc.GetClass("NSArray")),
+			objc.RegisterName("arrayWithObject:"), sdpUUID(uuid))
+		fmt.Println("querying KDE Connect UUID")
+		ret = objc.Send[int32](dev, objc.RegisterName("performSDPQuery:uuids:"),
+			retainedDelegate, retainedUUIDs)
+	}
+	fmt.Printf("performSDPQuery ret=%#x\n", ret)
 }
 
 func open(addr string, channelID int) {
@@ -502,6 +585,7 @@ func runLoop(timeout time.Duration, setup func()) {
 	go func() {
 		runtime.LockOSThread()
 		rl := cfRunLoopGetCurrent()
+		runLoopRef = rl
 		ready <- rl
 		setup()
 		cfRunLoopRun()
@@ -518,7 +602,7 @@ func runLoop(timeout time.Duration, setup func()) {
 }
 
 func main() {
-	mode := flag.String("mode", "list", "list|power|open")
+	mode := flag.String("mode", "list", "list|power|open|sdp")
 	addr := flag.String("addr", "", "device address, e.g. AA:BB:CC:DD:EE:FF")
 	channel := flag.Int("channel", 0, "RFCOMM channel ID")
 	timeout := flag.Duration("timeout", 20*time.Second, "run-loop timeout")
@@ -547,6 +631,11 @@ func main() {
 			fatal("open requires -addr and -channel")
 		}
 		runLoop(*timeout, func() { open(*addr, *channel) })
+	case "sdp":
+		if *addr == "" {
+			fatal("sdp requires -addr")
+		}
+		runLoop(*timeout, func() { sdp(*addr) })
 	default:
 		fatal("unknown mode")
 	}
