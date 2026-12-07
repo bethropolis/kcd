@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -262,6 +263,106 @@ func (p *bluezPlatform) Dial(ctx context.Context, address string) error {
 // rest of the process, so it is not closed here.
 func (p *bluezPlatform) Close() error { return nil }
 
+// Status reads adapter power and paired devices from BlueZ. It uses one
+// GetManagedObjects call so the snapshot is consistent and adds no polling.
+func (p *bluezPlatform) Status(ctx context.Context) (Status, error) {
+	objects, err := p.managedObjects(ctx)
+	if err != nil {
+		return Status{}, err
+	}
+	return bluezStatus(objects, p.adapter), nil
+}
+
+func (p *bluezPlatform) managedObjects(ctx context.Context) (map[dbus.ObjectPath]map[string]map[string]dbus.Variant, error) {
+	var objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant
+	obj := p.bus.Object(bluezService, objectManagerPath)
+	call := obj.CallWithContext(ctx, "org.freedesktop.DBus.ObjectManager.GetManagedObjects", 0)
+	if call.Err != nil {
+		return nil, fmt.Errorf("bluetooth: list BlueZ objects: %w", call.Err)
+	}
+	if err := call.Store(&objects); err != nil {
+		return nil, fmt.Errorf("bluetooth: decode BlueZ objects: %w", err)
+	}
+	return objects, nil
+}
+
+// bluezStatus converts BlueZ object properties into the transport status. It is
+// pure so adapter filtering and pairing selection are testable without D-Bus.
+func bluezStatus(objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant, adapter string) Status {
+	adapter = strings.TrimSpace(adapter)
+	prefix := ""
+	if adapter != "" {
+		prefix = "/org/bluez/" + adapter
+	}
+	status := Status{}
+	for path, ifaces := range objects {
+		props := ifaces[adapterInterface]
+		if props == nil {
+			continue
+		}
+		if prefix != "" && string(path) != prefix {
+			continue
+		}
+		if powered, ok := boolProperty(props, "Powered"); ok && powered {
+			status.PowerOn = true
+		}
+	}
+	for path, ifaces := range objects {
+		props := ifaces[deviceInterface]
+		if props == nil {
+			continue
+		}
+		if prefix != "" && !strings.HasPrefix(string(path), prefix+"/") {
+			continue
+		}
+		paired, _ := boolProperty(props, "Paired")
+		if !paired {
+			continue
+		}
+		address := stringProperty(props, "Address")
+		address, err := NormalizeAddress(address)
+		if err != nil {
+			// The state file and BlueZ cache are not trusted to hold a valid
+			// address; skip an unparseable row instead of reporting a device
+			// that cannot be dialled.
+			continue
+		}
+		name := stringProperty(props, "Alias")
+		if name == "" {
+			name = stringProperty(props, "Name")
+		}
+		connected, _ := boolProperty(props, "Connected")
+		status.Devices = append(status.Devices, PairedDevice{
+			Address:   address,
+			Name:      name,
+			Paired:    true,
+			Connected: connected,
+		})
+	}
+	sort.Slice(status.Devices, func(i, j int) bool {
+		return status.Devices[i].Address < status.Devices[j].Address
+	})
+	return status
+}
+
+func boolProperty(props map[string]dbus.Variant, name string) (bool, bool) {
+	value, ok := props[name]
+	if !ok {
+		return false, false
+	}
+	typed, ok := value.Value().(bool)
+	return typed, ok
+}
+
+func stringProperty(props map[string]dbus.Variant, name string) string {
+	value, ok := props[name]
+	if !ok {
+		return ""
+	}
+	typed, _ := value.Value().(string)
+	return typed
+}
+
 func (p *bluezPlatform) addressForDevice(ctx context.Context, device dbus.ObjectPath) (string, error) {
 	var value dbus.Variant
 	obj := p.bus.Object(bluezService, device)
@@ -278,14 +379,9 @@ func (p *bluezPlatform) addressForDevice(ctx context.Context, device dbus.Object
 }
 
 func (p *bluezPlatform) devicePath(ctx context.Context, address string) (dbus.ObjectPath, error) {
-	var objects map[dbus.ObjectPath]map[string]map[string]dbus.Variant
-	obj := p.bus.Object(bluezService, objectManagerPath)
-	call := obj.CallWithContext(ctx, "org.freedesktop.DBus.ObjectManager.GetManagedObjects", 0)
-	if call.Err != nil {
-		return "", fmt.Errorf("bluetooth: list BlueZ objects: %w", call.Err)
-	}
-	if err := call.Store(&objects); err != nil {
-		return "", fmt.Errorf("bluetooth: decode BlueZ objects: %w", err)
+	objects, err := p.managedObjects(ctx)
+	if err != nil {
+		return "", err
 	}
 	prefix := ""
 	if p.adapter != "" {

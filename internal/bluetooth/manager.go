@@ -55,6 +55,9 @@ type Manager struct {
 	handler     func(*Link)
 	profile     *profile
 	platform    platform
+	// availabilityHandler observes registered/unregistered transitions. It is
+	// called without the manager lock so it may query Available or Status.
+	availabilityHandler func(bool)
 
 	// registerMu serializes profile export/registration so an owner-return
 	// retry cannot race a manual Register or create a second registration.
@@ -123,6 +126,15 @@ func (m *Manager) SetHandler(handler func(*Link)) {
 	m.mu.Unlock()
 }
 
+// SetAvailabilityHandler installs a callback for registered/unregistered
+// transitions. It replaces any previous handler and is never called after
+// Close. The callback runs without the manager lock, so it may call Available.
+func (m *Manager) SetAvailabilityHandler(handler func(bool)) {
+	m.mu.Lock()
+	m.availabilityHandler = handler
+	m.mu.Unlock()
+}
+
 // Register exports the profile object and registers it with the platform
 // service. Omitting Role lets BlueZ use the same profile for incoming and
 // outgoing RFCOMM.
@@ -158,6 +170,7 @@ func (m *Manager) Close() error {
 	}
 	m.closed = true
 	m.available = false
+	m.availabilityHandler = nil
 	links := make([]*Link, 0, len(m.links))
 	for _, link := range m.links {
 		links = append(links, link)
@@ -502,14 +515,21 @@ func (m *Manager) registerProfile(ctx context.Context) error {
 	// A loss or another owner change while Register was in flight invalidates
 	// this result; do not advertise an unavailable transport.
 	registered := !m.closed && m.ownerPresent && m.ownerGen == gen && ownerPresent
+	notify := false
+	var notifyHandler func(bool)
 	if registered {
+		notify = !m.available
 		m.available = true
+		notifyHandler = m.availabilityHandler
 	}
 	m.mu.Unlock()
 	if registered {
 		m.logger.Info("bluetooth: profile registered", log.String("service_uuid", ServiceUUID))
 	} else {
 		m.logger.Debug("bluetooth: profile registration superseded by owner change")
+	}
+	if notify && notifyHandler != nil {
+		notifyHandler(true)
 	}
 	return nil
 }
@@ -581,7 +601,9 @@ func (m *Manager) handleOwnerLoss() {
 	}
 	m.ownerPresent = false
 	m.ownerGen++
+	wasAvailable := m.available
 	m.available = false
+	notifyHandler := m.availabilityHandler
 	links := make([]*Link, 0, len(m.links))
 	for _, link := range m.links {
 		links = append(links, link)
@@ -602,6 +624,9 @@ func (m *Manager) handleOwnerLoss() {
 	}
 	for _, link := range links {
 		_ = link.Close()
+	}
+	if wasAvailable && notifyHandler != nil {
+		notifyHandler(false)
 	}
 }
 

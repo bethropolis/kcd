@@ -34,7 +34,7 @@ function __kcd_at_arg
 end
 
 # All top-level subcommands (for "don't complete subcommands twice" guards)
-set -l __kcd_cmds daemon devices connect pair unpair ping battery connectivity watch \
+set -l __kcd_cmds daemon devices bluetooth connect pair unpair ping battery connectivity watch \
     sftp reply dismiss notify call findmyphone lock unlock share clipboard run sms contacts \
     mpris volume doctor status
 
@@ -59,6 +59,8 @@ complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a daemon      -d 'Run the kcd daemon'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a devices     -d 'List all known and reachable devices'
+complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
+    -a bluetooth   -d 'Inspect the OS Bluetooth transport'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a connect     -d 'Manually connect to a device by IP or Bluetooth address'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
@@ -119,6 +121,16 @@ complete -c kcd -n "__fish_seen_subcommand_from devices" \
     -l connected -d 'Only show paired devices (including offline)'
 complete -c kcd -n "__fish_seen_subcommand_from devices" \
     -l bluetooth -d 'Only show devices using Bluetooth'
+
+# ---------------------------------------------------------------------------
+# bluetooth
+# ---------------------------------------------------------------------------
+complete -c kcd -n "__fish_seen_subcommand_from bluetooth" \
+    -a list -d 'List OS-bonded Bluetooth devices'
+complete -c kcd -n "__fish_seen_subcommand_from bluetooth" \
+    -a status -d 'Alias for list'
+complete -c kcd -n "__fish_seen_subcommand_from bluetooth && __fish_seen_subcommand_from list status" \
+    -l json -d 'Output in JSON format'
 
 # ---------------------------------------------------------------------------
 # connect  <ip-or-bluetooth-address>

@@ -218,6 +218,7 @@ func main() {
 				},
 			},
 			devicesCmd,
+			bluetoothCmd,
 			connectCmd,
 			pairCmd,
 			unpairCmd,
