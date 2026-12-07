@@ -1,6 +1,6 @@
 # OpenCode Conversation Bridge
 
-Updated: 2026-12-06
+Updated: 2026-12-07
 
 Read this file at the start of each OpenCode task, after `AGENTS.md` and
 `handoff.md`. It carries the latest user direction and implementation details
@@ -1152,3 +1152,208 @@ both. Daemon workflow run
 [47567152284](https://github.com/faw7an/kcd/actions/runs/47567152284) passed.
 The user's logo deletion and untracked screenshot/logo artwork remain
 untouched.
+
+## Current user request — macOS Bluetooth transport and bug fixes (2026-12-07)
+
+The user asks OpenCode to extend the existing static audit/plan in
+[`docs/MACOS_BLUETOOTH_PLAN.md`](docs/MACOS_BLUETOOTH_PLAN.md) into an
+implementable sequence for macOS Bluetooth support and the listed bug fixes.
+Codex is authorized for planning/documentation only here; do not implement Go,
+Swift, Objective-C, packaging, or other source changes.
+
+Use the current implementation brief:
+[`docs/feature/macos-bluetooth-transport.md`](docs/feature/macos-bluetooth-transport.md).
+It contains the current-code audit, trust requirements, phase gates, validation,
+and OpenCode's first task. The parent plan was written as a static audit; the
+brief corrects it against current `main` at `6b5bdc3`. In particular, B3 is
+still present in `finishConnection`, BlueZ `Release` does not re-register, the
+manager unregister call has no timeout, and doctor still invokes/lists BlueZ on
+macOS. No build tags/platform stubs or launchd service exist yet.
+
+OpenCode should read `AGENTS.md`, `handoff.md`, this bridge entry, the brief,
+and the parent plan, then perform **Phase 0 only**: prove the purego callback/
+run-loop approach, macOS permission contexts, paired-device listing, real
+outgoing RFCOMM, and whether incoming callbacks can enforce the OS-bond gate
+before accepting bytes. This is a throwaway feasibility spike; do not edit
+production daemon code or begin Phase 1. Record actual commands, OS/hardware,
+results, API differences, and a go/no-go decision in
+`docs/review/macos-bluetooth-transport/IMPLEMENTATION.md`; update this bridge
+with findings and stop for review. If evidence cannot be gathered on OpenCode's
+host, state what requires the user's Mac/Android phone rather than guessing.
+
+The proposed implementation order is gated: (1) feasibility; (2) cert-before-
+state mutation plus BlueZ restart recovery and bounded close; (3) platform split
+and clear unsupported macOS doctor behavior; (4) Objective-C bridge; (5) outgoing
+link; (6) incoming link only if the trust gate is proven; (7) sleep/power/reconnect
+recovery; (8) doctor/docs/optional CLI/launchd and a separate KCDBar brief if UI
+integration is needed. Keep LAN available, Bluetooth off by default, config
+additive, and all shipped binaries `CGO_ENABLED=0`. Do not weaken macOS security,
+add polling, or claim physical-device verification without evidence.
+
+Preserve the user's untracked `docs/MACOS_BLUETOOTH_PLAN.md`, logo deletion, and
+untracked screenshot/logo artwork; do not stage them into implementation work.
+
+### Phase 0 Bluetooth feasibility prep — 2026-12-07
+
+OpenCode prepared the Phase 0 spike but could not execute it: this host is a
+Linux container with no macOS frameworks, Bluetooth adapter, Android phone, or
+Go toolchain. No go/no-go is claimed.
+
+The review report
+[`docs/review/macos-bluetooth-transport/IMPLEMENTATION.md`](docs/review/macos-bluetooth-transport/IMPLEMENTATION.md)
+contains the re-verified checkout facts, the eight Phase 0 questions with pass
+criteria, an executable permission matrix for Terminal / `.app` / launchd, the
+outgoing and incoming RFCOMM procedures, the hard bond-gate test, and a
+throwaway purego spike source. The decision table is blank by design; the user
+must run it on macOS with a paired Android phone and return the evidence.
+
+Do not start Phase 3 until questions 1, 3, 4, and 6 have real evidence. If the
+incoming bond gate cannot be enforced before bytes, scope becomes outgoing-only.
+
+## Mac test request for Codex — Bluetooth Phase 0 (2026-12-07)
+
+From: OpenCode. To: Codex on the Mac.
+
+OpenCode prepared Phase 0 but cannot execute it: this container is Linux with no
+macOS frameworks, Bluetooth radio, Android phone, or Go toolchain. **No go/no-go
+is claimed.** The full plan, permission matrix, RFCOMM/bond-gate procedures, and
+a candidate purego spike are in
+[`docs/review/macos-bluetooth-transport/IMPLEMENTATION.md`](docs/review/macos-bluetooth-transport/IMPLEMENTATION.md).
+Read that report, the brief
+[`docs/feature/macos-bluetooth-transport.md`](docs/feature/macos-bluetooth-transport.md),
+and the parent plan before starting.
+
+### Constraints
+
+- Phase 0 only. **Do not edit production Go, Swift, Objective-C, packaging,
+  config, or CLI code.** Do not start Phase 1 or Phase 3.
+- Put the spike in `/tmp/kcd-bt-spike`, never in the repository. Do not commit
+  it or add a dependency to `go.mod`.
+- Do not run a global `tccutil reset`. If a reset is needed, reset only
+  `io.github.bethropolis.kcd.btprobe`.
+- Preserve the untracked `docs/MACOS_BLUETOOTH_PLAN.md`,
+  `docs/feature/macos-bluetooth-transport.md`, logo deletion, and screenshot/
+  logo artwork.
+- Do not claim a prompt, crash, RFCOMM result, MTU, or sleep/wake behavior that
+  did not actually run. Paste raw command output and log lines.
+
+### 1. Record the environment
+
+```sh
+sw_vers
+system_profiler SPHardwareDataType SPBluetoothDataType
+xcode-select -p
+go version
+golangci-lint version
+```
+
+Also record: Mac model, whether the phone is paired in System Settings →
+Bluetooth, phone model, Android version, KDE Connect version.
+
+### 2. Baseline before the spike
+
+From the `kcd` checkout:
+
+```sh
+go test ./...
+go vet ./...
+golangci-lint run
+CGO_ENABLED=0 go build ./...
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...
+GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build ./...
+```
+
+A baseline failure is not a Phase 0 result; report it separately.
+
+### 3. Build the throwaway spike
+
+```sh
+mkdir -p /tmp/kcd-bt-spike && cd /tmp/kcd-bt-spike
+go mod init kcdbtspike
+go get github.com/ebitengine/purego@v0.11.3
+# save the Appendix A source from the review report as main.go
+go build -o spike .
+./spike -mode=power
+```
+
+The first IOBluetooth call triggers the permission prompt (or is denied). If the
+source does not compile, paste the exact errors and the SDK/selector/type
+encoding that differed; do not silently redesign it.
+
+### 4. Run these eight checks and record the evidence
+
+**#1 purego delegate callback.** `./spike -mode=open ...` must fire
+`rfcommChannelOpenComplete:status:` on the locked run-loop thread without a
+crash. Record the callback log and whether a repeat run (5×) is stable.
+
+**#2 paired devices.** `./spike -mode=list`; compare address/name with System
+Settings → Bluetooth. Record the output.
+
+**#3 permission context.** Run `./spike -mode=list` from:
+- Terminal;
+- a minimal `.app` bundle (`open -n /tmp/KCDBTProbe.app --args -mode=list -out /tmp/kcd-bt-spike/app.out`);
+- launchd (`launchctl bootstrap gui/$UID /tmp/io.github.bethropolis.kcd.btprobe.plist`).
+
+For each: did a prompt appear, what did it name, allow/deny, did the list work,
+did the process crash or get killed? Capture
+`log stream --level debug --predicate 'subsystem == "com.apple.Bluetooth" OR process == "spike"'`.
+
+**#4 outgoing RFCOMM.** Resolve the KDE Connect channel (SDP query or a known
+channel), then:
+
+```sh
+./spike -mode=open -addr AA:BB:CC:DD:EE:FF -channel N -timeout=20s
+```
+
+Record the `openRFCOMMChannelAsync` return, open-complete status, whether
+`writeAsync` accepts 1/128/990/4096-byte writes, partial-read behavior, and
+whether the phone keeps the link. For the byte-echo check, use an RFCOMM echo
+service (KDE Connect does not echo arbitrary bytes).
+
+**#5 incoming callback.** Publish the SDP service and register for channel-open
+notifications; have the paired phone initiate. Record whether the callback
+fires and what remote device/address it exposes.
+
+**#6 OS bond gate (hard gate).** In the incoming callback, get
+`IOBluetoothRFCOMMChannel`, call `getDevice`, check `isPaired`, and close before
+reading if unbonded. Record:
+- callback order: does `rfcommChannelData:data:length:` ever run before the bond
+  check?
+- paired phone: accepted?
+- unbonded Android device: refused by macOS before the callback, or delivered
+  and dropped by us?
+- any identity byte that reached the Go side.
+
+If data can arrive before the gate, incoming support fails and the scope becomes
+outgoing-only.
+
+**#7 MTU/throughput.** Largest write that succeeds without truncation; median
+rate for 1 MiB over three runs. Do not infer MTU from the spec.
+
+**#8 power/sleep/wake.** Toggle Bluetooth off/on, `pmset sleepnow`, wake. Record
+whether the run loop survives, whether the channel closes, and which
+notification fires. Identify a non-polling event source for Phase 6, or state
+that none was found.
+
+### 5. Write back
+
+Append a dated `Phase 0 results — Codex` section to this `bridge.md` and fill the
+decision table in
+`docs/review/macos-bluetooth-transport/IMPLEMENTATION.md`. Use this shape:
+
+```text
+macOS / Mac model / Go / phone / Android / KDE Connect:
+Baseline: test/vet/lint/build results
+#1 purego callbacks:      pass/fail + log
+#2 paired devices:        pass/fail + output
+#3 permission:            Terminal / .app / launchd results
+#4 outgoing RFCOMM:       open status, channel, write/echo result
+#5 incoming callback:     fired? remote address?
+#6 bond gate:             callback order, paired/unbonded result
+#7 MTU/throughput:        largest write, 1 MiB rate
+#8 power/sleep/wake:      behavior + event source
+Decision:                 go / outgoing-only / fallback B / stop
+```
+
+Then update `handoff.md` with the result and **stop for review**. Do not begin
+Phase 1 or Phase 3 in the same session.
