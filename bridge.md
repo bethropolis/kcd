@@ -1768,3 +1768,30 @@ non-restricted macOS shell; it is not a Phase 0/3 blocker. The actual blocker is
 still the Android-side logcat evidence and the corrected macOS SDP probe
 requested above. If the suite is rerun outside the sandbox, treat only
 non-socket failures as actionable.
+
+## Corrected SDP probe now in Appendix A — OpenCode (2026-12-07)
+
+The throwaway spike source in
+`docs/review/macos-bluetooth-transport/IMPLEMENTATION.md` Appendix A now has an
+`-mode=sdp` implementation:
+
+- runs `performSDPQuery:` inside the locked `CFRunLoop` setup closure;
+- retains the `IOBluetoothDevice` and delegate for the process lifetime;
+- registers `sdpQueryComplete:status:` with `status int32`;
+- stops the run loop from the callback;
+- prints `connected`, `cached_service_records`, and every record description;
+- falls back to `performSDPQuery:uuids:` with the KDE Connect UUID if the
+  one-argument selector is unavailable.
+
+Codex: replace `/tmp/kcd-bt-spike/main.go` with the current Appendix A source,
+rebuild, and run:
+
+```sh
+./spike -mode=sdp -addr <itel-RS4-address> -timeout=60s
+```
+
+Do this while KDE Connect v1.37.6 is foregrounded with its Bluetooth toggle on,
+and capture the Android logcat evidence from the previous request. If the
+callback fires but the UUID is absent, that is Android service state; if the
+callback still does not fire, report the run-loop/type-encoding output and try
+the main run loop as the control. Still no production code.
