@@ -14,41 +14,59 @@ through purego, whether macOS grants Bluetooth permission to the launch context
 the daemon will actually use, and whether incoming RFCOMM can be bond-gated
 before any identity bytes are read.
 
-This checkout can answer the source questions but cannot run the spike: the host
-is a Linux container with no macOS frameworks, no Bluetooth adapter, no Android
-phone, and no Go toolchain. Therefore **no go/no-go is issued here**. The
-decision table below is the evidence template; the user must run the harness on
-macOS with a paired Android phone and paste the results back.
+This checkout can answer the source questions and compile the Darwin spike, but
+it cannot run the macOS hardware tests: the host is a Linux container with no
+macOS frameworks, Bluetooth adapter, or Android phone. A Go 1.26.10 toolchain
+was installed in the container for the daemon tests and Darwin cross-builds.
+Therefore **no go/no-go is issued here**. The decision table below is the
+evidence template; the user must run the harness on macOS with a paired Android
+phone and paste the results back.
 
 Do not start Phase 3 (Objective-C bridge) until questions 1, 3, 4, and 6 have
-real evidence. Phase 1 is independent of the spike and can be approved
-separately.
+real evidence. Phase 1 and Phase 2 are independent of the spike.
 
 ## Host and baseline
 
 | Item | Value |
 |---|---|
 | Host OS | Linux `7.2.12-orbstack-00394-gbecdd6130068` aarch64 (container) |
-| Go toolchain | absent (`go: command not found`) |
+| Go toolchain | `go1.26.10 linux/arm64` installed at `/tmp/kcd-go/go` for checks |
 | Swift/Xcode | absent |
 | IOBluetooth / CoreFoundation | unavailable |
 | Bluetooth adapter | unavailable |
 | Android phone | unavailable |
 | Checkout | `faw7an/kcd` `main` at `6b5bdc3` plus local planning docs |
 
-Commands attempted:
+Checks actually run in this container:
 
 ```text
 $ go version
-bash: go: command not found
-$ uname -a
-Linux ... 7.2.12-orbstack-00394-gbecdd6130068 ... aarch64 GNU/Linux
+go version go1.26.10 linux/arm64
+$ go test -count=1 ./...
+# every package ok (see the Phase 1 section)
+$ go vet ./...
+# no output
+$ CGO_ENABLED=0 go build ./...
+# no output
+$ GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...
+# no output
+$ GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build ./...
+# no output
+$ GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o spike-arm64 .
+# no output (Appendix A spike)
+$ GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o spike-amd64 .
+# no output (Appendix A spike)
+$ GOOS=darwin GOARCH=arm64 go vet ./...
+# no output (Appendix A spike)
 ```
+
+Not run here: `-race` (no C compiler in the container) and every macOS/phone
+item in the decision table.
 
 Consequences:
 
-- `go test ./...`, `go vet ./...`, `golangci-lint run`, and both static builds
-  are **not run**. Run them on the Mac and record the exact versions.
+- The Linux baseline (`go test ./...`, `go vet ./...`, `golangci-lint run`,
+  static builds, and Darwin cross-builds) ran and passed; see Phase 1.
 - Every hardware, permission, RFCOMM, MTU, sleep/wake, and bond-gate result is
   **not run**.
 
@@ -131,11 +149,20 @@ Save the source from [Appendix A](#appendix-a--throwaway-spike-source) as
 
 ```sh
 go build -o spike .
-./spike -mode=power
+./spike -mode=list
 ```
 
-The first IOBluetooth call triggers the permission prompt (or is denied). That
-is question 3's first data point.
+A syntax/type check that does not need a phone (and can run on a Linux host
+with a Darwin target) is:
+
+```sh
+GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build -o /tmp/kcd-bt-spike/spike .
+GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build -o /tmp/kcd-bt-spike/spike-amd64 .
+```
+
+The first paired-device read triggers the permission prompt (or is denied).
+`./spike -mode=power` only prints the controller power state and is useful as a
+smoke test after permission is granted.
 
 ### 3. Permission matrix
 
@@ -333,9 +360,10 @@ must stay outside the repository.
 
 // Phase 0 throwaway spike for the kcd macOS Bluetooth transport.
 // Build outside the repository:
-//   go mod init kcdbtspike
-//   go get github.com/ebitengine/purego@v0.11.3
-//   go build -o spike .
+//
+//	go mod init kcdbtspike
+//	go get github.com/ebitengine/purego@v0.11.3
+//	go build -o spike .
 package main
 
 import (
@@ -348,32 +376,18 @@ import (
 	"unsafe"
 
 	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/cstrings"
+	"github.com/ebitengine/purego/objc"
 )
 
 var (
-	objc     uintptr
-	ioBT     uintptr
-	cf       uintptr
-	msgSend  uintptr
+	cfRunLoopGetCurrent func() uintptr
+	cfRunLoopRun        func()
+	cfRunLoopStop       func(uintptr)
+	ioBTPowerState      func() int32
 
-	objcGetClass          uintptr
-	selRegisterName       uintptr
-	objcAllocateClassPair uintptr
-	classAddMethod        uintptr
-	objcRegisterClassPair uintptr
-
-	cfRunLoopGetCurrent uintptr
-	cfRunLoopRun        uintptr
-	cfRunLoopStop       uintptr
-
-	ioBTPowerState uintptr
-
-	delegateClass uintptr
-	// Keep the Go callbacks reachable for the process lifetime.
-	callbacks = []any{openComplete, channelData, channelClosed}
-	// Keep every C string alive; cstr returns a uintptr, which the GC does not
-	// treat as a reference.
-	cstrings []*byte
+	delegateClass objc.Class
+	cstringKeep   []*byte
 )
 
 func fatal(v any) {
@@ -381,148 +395,106 @@ func fatal(v any) {
 	os.Exit(1)
 }
 
-func dlopen(path string) uintptr {
-	h, err := purego.Dlopen(path, purego.RTLD_NOW|purego.RTLD_GLOBAL)
-	if err != nil {
-		fatal(err)
-	}
-	return h
-}
-
-func dlsym(h uintptr, name string) uintptr {
-	p, err := purego.Dlsym(h, name)
-	if err != nil {
-		fatal(err)
-	}
-	return p
-}
-
-func call(fn uintptr, args ...uintptr) uintptr {
-	r, _, _ := purego.SyscallN(fn, args...)
-	return r
-}
-
-func cstr(s string) uintptr {
+// cstr keeps the byte slice alive for the process lifetime. The Objective-C
+// calls receive a pointer, so the Go GC must not collect the backing array.
+func cstr(s string) unsafe.Pointer {
 	p, err := syscall.BytePtrFromString(s)
 	if err != nil {
 		fatal(err)
 	}
-	cstrings = append(cstrings, p)
-	return uintptr(unsafe.Pointer(p))
-}
-
-func sel(name string) uintptr {
-	return call(selRegisterName, cstr(name))
-}
-
-func class(name string) uintptr {
-	return call(objcGetClass, cstr(name))
-}
-
-func msg(recv, selector uintptr, args ...uintptr) uintptr {
-	all := make([]uintptr, 0, 2+len(args))
-	all = append(all, recv, selector)
-	all = append(all, args...)
-	return call(msgSend, all...)
-}
-
-func goString(p uintptr) string {
-	if p == 0 {
-		return ""
-	}
-	var b []byte
-	for i := uintptr(0); ; i++ {
-		c := *(*byte)(unsafe.Pointer(p + i))
-		if c == 0 {
-			break
-		}
-		b = append(b, c)
-	}
-	return string(b)
+	cstringKeep = append(cstringKeep, p)
+	return unsafe.Pointer(p)
 }
 
 func load() {
-	objc = dlopen("/usr/lib/libobjc.A.dylib")
-	ioBT = dlopen("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth")
-	cf = dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
-
-	msgSend = dlsym(objc, "objc_msgSend")
-	objcGetClass = dlsym(objc, "objc_getClass")
-	selRegisterName = dlsym(objc, "sel_registerName")
-	objcAllocateClassPair = dlsym(objc, "objc_allocateClassPair")
-	classAddMethod = dlsym(objc, "class_addMethod")
-	objcRegisterClassPair = dlsym(objc, "objc_registerClassPair")
-
-	cfRunLoopGetCurrent = dlsym(cf, "CFRunLoopGetCurrent")
-	cfRunLoopRun = dlsym(cf, "CFRunLoopRun")
-	cfRunLoopStop = dlsym(cf, "CFRunLoopStop")
-
-	ioBTPowerState = dlsym(ioBT, "IOBluetoothPreferenceGetControllerPowerState")
+	ioBT, err := purego.Dlopen("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth",
+		purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		fatal(err)
+	}
+	cf, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+		purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err != nil {
+		fatal(err)
+	}
+	purego.RegisterLibFunc(&cfRunLoopGetCurrent, cf, "CFRunLoopGetCurrent")
+	purego.RegisterLibFunc(&cfRunLoopRun, cf, "CFRunLoopRun")
+	purego.RegisterLibFunc(&cfRunLoopStop, cf, "CFRunLoopStop")
+	purego.RegisterLibFunc(&ioBTPowerState, ioBT, "IOBluetoothPreferenceGetControllerPowerState")
 }
 
 func list() {
-	arr := msg(class("IOBluetoothDevice"), sel("pairedDevices"))
-	n := int(msg(arr, sel("count")))
+	cls := objc.GetClass("IOBluetoothDevice")
+	if cls == 0 {
+		fatal("IOBluetoothDevice class not found")
+	}
+	arr := objc.Send[objc.ID](objc.ID(cls), objc.RegisterName("pairedDevices"))
+	n := objc.Send[uint](arr, objc.RegisterName("count"))
 	fmt.Printf("paired devices: %d\n", n)
-	for i := 0; i < n; i++ {
-		dev := msg(arr, sel("objectAtIndex:"), uintptr(i))
+	for i := uint(0); i < n; i++ {
+		dev := objc.Send[objc.ID](arr, objc.RegisterName("objectAtIndex:"), i)
 		fmt.Printf("  %s  %s  paired=%v\n",
-			goString(msg(dev, sel("addressString"))),
-			goString(msg(dev, sel("name"))),
-			msg(dev, sel("isPaired")) != 0)
+			cstrings.NSStringToString(objc.Send[objc.ID](dev, objc.RegisterName("addressString"))),
+			cstrings.NSStringToString(objc.Send[objc.ID](dev, objc.RegisterName("name"))),
+			objc.Send[int8](dev, objc.RegisterName("isPaired")) != 0)
 	}
 }
 
-func newDelegate() uintptr {
-	if delegateClass == 0 {
-		delegateClass = call(objcAllocateClassPair, class("NSObject"), cstr("KCDBTDelegate"), 0)
-		if delegateClass == 0 {
-			fatal("objc_allocateClassPair returned nil")
-		}
-		add := func(name string, imp uintptr, types string) {
-			call(classAddMethod, delegateClass, sel(name), imp, cstr(types))
-		}
-		add("rfcommChannelOpenComplete:status:", purego.NewCallback(openComplete), "v@:@i")
-		add("rfcommChannelData:data:length:", purego.NewCallback(channelData), "v@:@^vQ")
-		add("rfcommChannelClosed:", purego.NewCallback(channelClosed), "v@:@")
-		call(objcRegisterClassPair, delegateClass)
-	}
-	return msg(msg(delegateClass, sel("alloc")), sel("init"))
-}
-
-func open(addr string, channel int) {
-	dev := msg(class("IOBluetoothDevice"), sel("deviceWithAddressString:"), cstr(addr))
-	if dev == 0 {
-		fatal("deviceWithAddressString: returned nil")
-	}
-	fmt.Printf("device paired=%v\n", msg(dev, sel("isPaired")) != 0)
-
-	var ch uintptr
-	delegate := newDelegate()
-	ret := msg(dev, sel("openRFCOMMChannelAsync:withChannelID:delegate:"),
-		uintptr(unsafe.Pointer(&ch)), uintptr(channel), delegate)
-	fmt.Printf("openRFCOMMChannelAsync ret=%#x channel=%#x\n", ret, ch)
-}
-
-func openComplete(self, cmd, channel, status uintptr) {
-	fmt.Printf("callback openComplete status=%d channel=%#x\n", int32(status), channel)
-	if int32(status) != 0 {
+func openComplete(_ objc.ID, _ objc.SEL, channel objc.ID, status int32) {
+	fmt.Printf("callback openComplete status=%d channel=%#x\n", status, uintptr(channel))
+	if status != 0 {
 		return
 	}
 	payload := []byte("KCD-BT-PROBE\n")
-	ret := msg(channel, sel("writeAsync:length:refcon:"),
-		uintptr(unsafe.Pointer(&payload[0])), uintptr(len(payload)), 0)
+	ret := objc.Send[int32](channel, objc.RegisterName("writeAsync:length:refcon:"),
+		unsafe.Pointer(&payload[0]), uint16(len(payload)), uintptr(0))
 	fmt.Printf("writeAsync ret=%#x len=%d\n", ret, len(payload))
 	runtime.KeepAlive(payload)
 }
 
-func channelData(self, cmd, channel, data, length uintptr) {
-	b := unsafe.Slice((*byte)(unsafe.Pointer(data)), int(length))
-	fmt.Printf("callback data len=%d %q\n", len(b), string(b))
+func channelData(_ objc.ID, _ objc.SEL, channel objc.ID, data unsafe.Pointer, length uint) {
+	b := unsafe.Slice((*byte)(data), int(length))
+	fmt.Printf("callback data channel=%#x len=%d %q\n", uintptr(channel), len(b), string(b))
 }
 
-func channelClosed(self, cmd, channel uintptr) {
-	fmt.Printf("callback closed channel=%#x\n", channel)
+func channelClosed(_ objc.ID, _ objc.SEL, channel objc.ID) {
+	fmt.Printf("callback closed channel=%#x\n", uintptr(channel))
+}
+
+func newDelegate() objc.ID {
+	if delegateClass == 0 {
+		cls, err := objc.RegisterClass(
+			"KCDBTDelegate",
+			objc.GetClass("NSObject"),
+			nil,
+			nil,
+			[]objc.MethodDef{
+				{Cmd: objc.RegisterName("rfcommChannelOpenComplete:status:"), Fn: openComplete},
+				{Cmd: objc.RegisterName("rfcommChannelData:data:length:"), Fn: channelData},
+				{Cmd: objc.RegisterName("rfcommChannelClosed:"), Fn: channelClosed},
+			},
+		)
+		if err != nil {
+			fatal(err)
+		}
+		delegateClass = cls
+	}
+	return objc.ID(delegateClass).Send(objc.RegisterName("new"))
+}
+
+func open(addr string, channelID int) {
+	dev := objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
+		objc.RegisterName("deviceWithAddressString:"), cstr(addr))
+	if dev == 0 {
+		fatal("deviceWithAddressString: returned nil")
+	}
+	fmt.Printf("device paired=%v\n", objc.Send[int8](dev, objc.RegisterName("isPaired")) != 0)
+
+	var channel objc.ID
+	delegate := newDelegate()
+	ret := objc.Send[int32](dev, objc.RegisterName("openRFCOMMChannelAsync:withChannelID:delegate:"),
+		unsafe.Pointer(&channel), uint8(channelID), delegate)
+	fmt.Printf("openRFCOMMChannelAsync ret=%#x channel=%#x\n", ret, uintptr(channel))
 }
 
 func runLoop(timeout time.Duration, setup func()) {
@@ -530,10 +502,10 @@ func runLoop(timeout time.Duration, setup func()) {
 	done := make(chan struct{})
 	go func() {
 		runtime.LockOSThread()
-		rl := call(cfRunLoopGetCurrent)
+		rl := cfRunLoopGetCurrent()
 		ready <- rl
 		setup()
-		call(cfRunLoopRun)
+		cfRunLoopRun()
 		close(done)
 	}()
 	rl := <-ready
@@ -541,7 +513,7 @@ func runLoop(timeout time.Duration, setup func()) {
 	case <-done:
 	case <-time.After(timeout):
 		fmt.Println("run-loop timeout; stopping")
-		call(cfRunLoopStop, rl)
+		cfRunLoopStop(rl)
 		<-done
 	}
 }
@@ -570,7 +542,7 @@ func main() {
 	case "list":
 		list()
 	case "power":
-		fmt.Printf("controller power state: %d\n", call(ioBTPowerState))
+		fmt.Printf("controller power state: %d\n", ioBTPowerState())
 	case "open":
 		if *addr == "" || *channel == 0 {
 			fatal("open requires -addr and -channel")
@@ -584,18 +556,19 @@ func main() {
 
 Notes and likely adjustments:
 
-- `purego.SyscallN` is used for every C call so variadic `objc_msgSend` does not
-  need a generated signature. If the version in use does not export it, report
-  the exact compile error rather than guessing.
-- `objc_msgSend` must be called on the same locked run-loop thread as the
-  IOBluetooth objects. The `open` path does this; `list`/`power` do not need a
-  run loop.
-- The delegate `types` strings are candidates (`v@:@i`, `v@:@^vQ`, `v@:@`).
-  Confirm them with `class_getTypeEncoding`/`method_getTypeEncoding` if a
-  callback does not fire.
-- `writeAsync:length:refcon:` takes a `UInt16` length on some SDKs. The spike
-  passes `uintptr`; if the call corrupts, cast explicitly and record the SDK
-  behavior.
+- The spike uses purego's typed `objc` subpackage (`RegisterClass`, `Send`)
+  instead of hand-written `objc_msgSend` signatures. It is still the same
+  CGO-free purego module; no new dependency. If `objc.RegisterClass` cannot
+  encode a method, report the exact error and fall back to raw
+  `purego.SyscallN` for that method.
+- All IOBluetooth/Objective-C calls must run on the locked run-loop thread that
+  owns the objects. The `open` path does this; `list`/`power` do not need a run
+  loop.
+- The method signatures are inferred by `objc.RegisterClass` from the Go
+  functions. If a callback does not fire, compare the generated type encoding
+  with the SDK header before changing the design.
+- `writeAsync:length:refcon:` takes a `UInt16` length. The spike passes
+  `uint16`; if the SDK differs, report the header and adjust the cast.
 - Incoming (`IOBluetoothAddServiceDict` /
   `IOBluetoothRegisterForChannelOpenNotifications`) is intentionally not in the
   source; add it only for question 6 and keep the callback-order instrumentation.
@@ -655,5 +628,84 @@ Baseline: go test/vet/lint/build results
 
 ## Next step
 
-Run the harness on the Mac and fill the decision table. Then stop for review
-before any Phase 1 or Phase 3 work.
+Codex should run the harness on the Mac and fill the decision table. Phase 0
+evidence is required before Phase 3 (Objective-C bridge), Phase 4 (outgoing
+RFCOMM), or Phase 5 (incoming bond gate). Phase 1 and Phase 2 are independent
+and are being implemented while that evidence is pending.
+
+## Phase 1 — security and Linux lifecycle (2026-12-07)
+
+Phase 1 is implemented independently of the macOS spike.
+
+### Certificate validation before state mutation
+
+`internal/daemon/transport_handshake.go:finishConnection` now validates the
+peer certificate and pinned fingerprint before changing an existing device or
+adding a new one. The order is:
+
+1. resolve the existing device, if any;
+2. check the live connection certificate and the paired/pairing pin policy;
+3. only then set the name, protocol version, `LastSeen`, and certificate pin;
+4. add a new device only after the authenticated identity is populated.
+
+A rejected peer therefore cannot rename a device, advance `LastSeen`, change
+its protocol version, replace capabilities, change its dial target, or alter
+its persisted representation. New devices are not published until their
+authenticated fields are complete.
+
+Regression test:
+`internal/daemon/transport_handshake_no_mutation_test.go` loads a paired device
+from a real `devices.json`, snapshots `DeviceInfo`, protocol version, and both
+capability lists, writes the registry to disk, presents a different certificate
+with the same device ID, and asserts the handshake fails, every snapshot field is
+unchanged, and the re-saved `devices.json` bytes are identical.
+
+### Bounded BlueZ shutdown
+
+`Manager.Close` now calls `UnregisterProfile` with a bounded context
+(`unregisterTimeout`, 2 s by default) and continues shutdown if BlueZ is gone
+or wedged. `Unexport` still runs afterwards. The unbounded `obj.Call` is gone.
+
+### BlueZ owner loss and return
+
+`internal/bluetooth/lifecycle.go` adds a `profileRegistrar` seam and the real
+`dbusRegistrar`:
+
+- one export of the `Profile1` object, reused across re-registrations;
+- `NameOwnerChanged` matching for `org.bluez` plus an initial
+  `NameHasOwner` probe;
+- owner loss marks the transport unavailable, fails pending dials, closes live
+  links, and keeps LAN untouched;
+- owner return re-registers exactly one attempt at a time with a 200 ms
+  doubling backoff, capped at five attempts and canceled by `Close`;
+- an owner generation counter prevents a `RegisterProfile` that completes after
+  a loss/return from advertising a stale transport;
+- `Profile1.Release` uses the same owner-loss cleanup and never calls
+  `UnregisterProfile`;
+- the match-rule removal is best-effort and asynchronous so a wedged system bus
+  cannot hold up shutdown.
+
+`Manager.Register` starts the watcher even when the initial registration fails,
+so a later BlueZ start recovers without a daemon restart.
+
+### Tests and checks
+
+Fake lifecycle tests in `internal/bluetooth/lifecycle_test.go` cover owner loss
+(links, pending dials, availability), owner return (single re-registration),
+registration failure/backoff, no re-registration after `Close`, bounded
+`Unregister` during `Close`, and concurrent `Close`/`Release`.
+
+Actually run in this container:
+
+- `gofmt -l` on all changed files — no output.
+- `go test -count=1 ./internal/bluetooth ./internal/daemon` — pass.
+- `go test -count=1 ./...` — all packages pass.
+- `go vet ./...` — pass.
+- `golangci-lint run` (v2.11.0) — pass, 0 issues.
+- `CGO_ENABLED=0 go build ./...` — pass.
+- `GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...` — pass.
+- `GOOS=darwin GOARCH=amd64 CGO_ENABLED=0 go build ./...` — pass.
+- Appendix A spike: `GOOS=darwin` arm64 and amd64 builds and `go vet` — pass.
+
+Not run: `-race` (the container has no C compiler) and all native macOS/phone
+checks.

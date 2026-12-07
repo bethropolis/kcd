@@ -83,7 +83,7 @@ use private `faw7an/kcdbar` and follow its own instructions.
 | `internal/daemon/` | `daemon.Run` wiring, `plugins.go` (registration), `ipc_routes_<area>.go` (IPC handlers), `transport*.go` (listen, dial, handshake, reconnect) |
 | `internal/protocol/` | Packet framing, pool, identity, `FlexBool`, constants |
 | `internal/transport/` | TLS connection wrapper, side-channel dial, idle-timeout conn, plaintext identity, transport-neutral payload link |
-| `internal/bluetooth/` | BlueZ Profile1 RFCOMM transport, multiplexer v1, scan/pair agents, mux payload channels |
+| `internal/bluetooth/` | BlueZ Profile1 RFCOMM transport, multiplexer v1, mux payload channels |
 | `internal/discovery/` | UDP broadcast and listener, mDNS advertise and browse, broadcaster ownership controller |
 | `internal/device/` | `Device` (state, send channel, read and write loops), `Registry`, `devices.json` load and save |
 | `internal/cert/` | Cert generation and loading, TLS config, fingerprints, pairing verification key |

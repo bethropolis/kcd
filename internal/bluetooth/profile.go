@@ -45,26 +45,5 @@ func (p *profile) RequestDisconnection(device dbus.ObjectPath) *dbus.Error {
 // Release is called when BlueZ removes the profile. Do not call
 // UnregisterProfile here: BlueZ is already tearing the registration down.
 func (p *profile) Release() {
-	p.manager.mu.Lock()
-	links := make([]*Link, 0, len(p.manager.links))
-	for _, link := range p.manager.links {
-		links = append(links, link)
-	}
-	pending := make([]chan *Link, 0, len(p.manager.pending))
-	for _, wait := range p.manager.pending {
-		pending = append(pending, wait)
-	}
-	p.manager.links = make(map[string]*Link)
-	p.manager.pending = make(map[string]chan *Link)
-	p.manager.available = false
-	p.manager.mu.Unlock()
-	for _, wait := range pending {
-		select {
-		case wait <- nil:
-		default:
-		}
-	}
-	for _, link := range links {
-		_ = link.Close()
-	}
+	p.manager.handleOwnerLoss()
 }

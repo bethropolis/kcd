@@ -125,6 +125,11 @@ type Manager struct {
 	handler     func(*Link)
 	profile     *profile
 	profPath    dbus.ObjectPath
+	registrar   profileRegistrar
+
+	// registerMu serializes profile export/registration so an owner-return
+	// retry cannot race a manual Register or create a second registration.
+	registerMu sync.Mutex
 
 	mu           sync.Mutex
 	links        map[string]*Link
@@ -136,7 +141,20 @@ type Manager struct {
 	// bluetoothd restart calls Release and leaves the manager alive but
 	// unusable, so reconnect must fall back to LAN until it is registered.
 	available bool
-	done      chan struct{}
+	// ownerPresent tracks the current org.bluez owner. ownerGen invalidates
+	// an in-flight RegisterProfile that completes after a loss/return.
+	ownerPresent  bool
+	ownerGen      uint64
+	watchStarted  bool
+	watchCancel   func()
+	reregistering bool
+
+	lifecycleCtx      context.Context
+	lifecycleCancel   context.CancelFunc
+	retryBase         time.Duration
+	unregisterTimeout time.Duration
+
+	done chan struct{}
 }
 
 // NewManager connects to the system bus. Register must be called before use.
@@ -151,18 +169,26 @@ func NewManager(adapter string, settle, payloadIdle time.Duration, logger log.Lo
 	if settle <= 0 {
 		settle = 500 * time.Millisecond
 	}
+	profPath := dbus.ObjectPath(fmt.Sprintf("/org/kcd/Profile1/%d", os.Getpid()))
+	lifecycleCtx, lifecycleCancel := context.WithCancel(context.Background())
 	return &Manager{
-		bus:          bus,
-		logger:       logger,
-		adapter:      strings.TrimSpace(adapter),
-		settle:       settle,
-		payloadIdle:  payloadIdle,
-		links:        make(map[string]*Link),
-		pending:      make(map[string]chan *Link),
-		abandoned:    make(map[string]chan *Link),
-		connectLocks: make(map[string]*connectLockEntry),
-		done:         make(chan struct{}),
-		profPath:     dbus.ObjectPath(fmt.Sprintf("/org/kcd/Profile1/%d", os.Getpid())),
+		bus:               bus,
+		logger:            logger,
+		adapter:           strings.TrimSpace(adapter),
+		settle:            settle,
+		payloadIdle:       payloadIdle,
+		links:             make(map[string]*Link),
+		pending:           make(map[string]chan *Link),
+		abandoned:         make(map[string]chan *Link),
+		connectLocks:      make(map[string]*connectLockEntry),
+		done:              make(chan struct{}),
+		profPath:          profPath,
+		registrar:         &dbusRegistrar{bus: bus, path: profPath},
+		ownerPresent:      true,
+		lifecycleCtx:      lifecycleCtx,
+		lifecycleCancel:   lifecycleCancel,
+		retryBase:         200 * time.Millisecond,
+		unregisterTimeout: 2 * time.Second,
 	}, nil
 }
 
@@ -176,25 +202,19 @@ func (m *Manager) SetHandler(handler func(*Link)) {
 // Register exports the Profile1 object and registers it with BlueZ. Omitting
 // Role lets BlueZ use the same profile for incoming and outgoing RFCOMM.
 func (m *Manager) Register(ctx context.Context) error {
-	m.profile = &profile{manager: m}
-	if err := m.bus.Export(m.profile, m.profPath, profileInterface); err != nil {
-		return fmt.Errorf("bluetooth: export profile: %w", err)
+	regCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Close cancels lifecycleCtx; make an in-flight startup registration
+	// abandon its D-Bus call instead of completing after shutdown.
+	if m.lifecycleCtx != nil {
+		stop := context.AfterFunc(m.lifecycleCtx, cancel)
+		defer stop()
 	}
-	opts := map[string]dbus.Variant{
-		"Name":                  dbus.MakeVariant("kcd"),
-		"RequireAuthentication": dbus.MakeVariant(true),
-		"AutoConnect":           dbus.MakeVariant(false),
-	}
-	obj := m.bus.Object(bluezService, dbus.ObjectPath("/org/bluez"))
-	if call := obj.CallWithContext(ctx, profileManager+".RegisterProfile", 0, m.profPath, ServiceUUID, opts); call.Err != nil {
-		_ = m.bus.Export(nil, m.profPath, profileInterface)
-		return fmt.Errorf("bluetooth: register profile: %w", call.Err)
-	}
-	m.mu.Lock()
-	m.available = !m.closed
-	m.mu.Unlock()
-	m.logger.Info("bluetooth: profile registered", log.String("service_uuid", ServiceUUID))
-	return nil
+	err := m.registerProfile(regCtx)
+	// Watch even when the first registration fails: BlueZ may start later, and
+	// the watcher can re-register without a daemon restart.
+	m.startOwnerWatch()
+	return err
 }
 
 // Available reports whether the BlueZ profile is currently registered.
@@ -224,9 +244,17 @@ func (m *Manager) Close() error {
 	m.links = make(map[string]*Link)
 	m.pending = make(map[string]chan *Link)
 	m.abandoned = make(map[string]chan *Link)
+	watchCancel := m.watchCancel
+	m.watchCancel = nil
 	close(m.done)
 	m.mu.Unlock()
 
+	if m.lifecycleCancel != nil {
+		m.lifecycleCancel()
+	}
+	if watchCancel != nil {
+		watchCancel()
+	}
 	for _, wait := range pending {
 		select {
 		case wait <- nil:
@@ -236,10 +264,19 @@ func (m *Manager) Close() error {
 	for _, link := range links {
 		_ = link.Close()
 	}
-	if m.profile != nil {
-		obj := m.bus.Object(bluezService, dbus.ObjectPath("/org/bluez"))
-		_ = obj.Call(profileManager+".UnregisterProfile", 0, m.profPath).Err
-		_ = m.bus.Export(nil, m.profPath, profileInterface)
+	if m.registrar != nil {
+		budget := m.unregisterTimeout
+		if budget <= 0 {
+			budget = 2 * time.Second
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
+		if err := m.registrar.Unregister(ctx); err != nil {
+			m.logger.Warn("bluetooth: unregister profile", log.Error(err))
+		}
+		cancel()
+		if err := m.registrar.Unexport(); err != nil {
+			m.logger.Warn("bluetooth: unexport profile", log.Error(err))
+		}
 	}
 	return nil
 }

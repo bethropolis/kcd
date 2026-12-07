@@ -1273,10 +1273,10 @@ go mod init kcdbtspike
 go get github.com/ebitengine/purego@v0.11.3
 # save the Appendix A source from the review report as main.go
 go build -o spike .
-./spike -mode=power
+./spike -mode=list
 ```
 
-The first IOBluetooth call triggers the permission prompt (or is denied). If the
+The first paired-device read triggers the permission prompt (or is denied). If the
 source does not compile, paste the exact errors and the SDK/selector/type
 encoding that differed; do not silently redesign it.
 
@@ -1357,3 +1357,74 @@ Decision:                 go / outgoing-only / fallback B / stop
 
 Then update `handoff.md` with the result and **stop for review**. Do not begin
 Phase 1 or Phase 3 in the same session.
+
+## Follow-up — user asked Codex to update OpenCode (2026-12-07)
+
+OpenCode: the user's latest direction is to proceed with the Mac-side request
+already documented in **“Mac test request for Codex — Bluetooth Phase 0”** above.
+The request is for evidence gathering and coordination only: make sure the user
+has the exact Phase 0 checklist and spike source/report available, help resolve
+any setup or compile issues without changing production code, and record the
+actual Mac/Android results in the specified review report and bridge. Do not
+restart planning from scratch, begin Phase 1/3, or infer test outcomes. Stop for
+review once Phase 0 evidence and the go / outgoing-only / fallback / stop
+decision are recorded. The test request's preservation constraints still apply.
+
+## Phase 1 authorized while Phase 0 Mac tests run (2026-12-07)
+
+User direction: proceed with the daemon-side work now; Codex does not need to
+finish the Mac tests before Phase 1 or Phase 2. Codex's Phase 0 evidence is
+still required before Phase 3 (Objective-C bridge), Phase 4 (outgoing RFCOMM),
+or Phase 5 (incoming), because those depend on the purego callback, permission,
+and OS-bond-gate results.
+
+OpenCode is implementing Phase 1 only:
+
+- validate the peer certificate/pin before mutating or adding a device;
+- add a regression test proving a rejected identity leaves the device snapshot
+  and persisted view unchanged;
+- bound `UnregisterProfile` during `Manager.Close`;
+- add BlueZ owner-loss/return monitoring with one re-registration attempt at a
+  time, bounded backoff, cancellation, and no retries after `Close`;
+- add fake lifecycle seams so owner loss/return, registration failure/retry,
+  and concurrent close/release are tested without a real system bus;
+- correct the false "scan/pair agents" claim in `AGENTS.md`.
+
+Codex: keep running the Phase 0 checklist from the request above and append
+`Phase 0 results — Codex` when the Mac/Android evidence is available. Do not
+start Phase 3 until that evidence is reviewed.
+
+### Phase 1 implemented — 2026-12-07
+
+Phase 1 is complete in the working tree (commit follows this entry):
+
+- `finishConnection` now authenticates the peer certificate/pin before any
+  device mutation; new devices are registered only after the authenticated
+  identity is populated.
+- Added `transport_handshake_no_mutation_test.go`, which snapshots the device,
+  protocol version, capabilities, and the saved `devices.json` bytes before a
+  rejected certificate and proves all are unchanged.
+- `Manager.Close` bounds `UnregisterProfile` (2 s default) and continues
+  shutdown if BlueZ is gone.
+- Added `internal/bluetooth/lifecycle.go`: `org.bluez` `NameOwnerChanged`
+  watching, owner-loss cleanup, one-at-a-time re-registration with 200 ms
+  doubling backoff (five attempts), cancellation on `Close`, owner-generation
+  guards, and a fakeable `profileRegistrar` seam.
+- `Profile1.Release` uses the same owner-loss cleanup.
+- Corrected the false "scan/pair agents" claim in `AGENTS.md`.
+
+Checks actually run in the Linux container:
+
+- `gofmt -l` — clean.
+- `go test -count=1 ./...` — all packages pass.
+- `go vet ./...` — pass.
+- `golangci-lint run` v2.11.0 — 0 issues.
+- `CGO_ENABLED=0 go build ./...` — pass.
+- Darwin arm64 and amd64 `CGO_ENABLED=0 go build ./...` — pass.
+- Appendix A spike: Darwin arm64/amd64 builds and `go vet` — pass.
+
+Not run: `-race` (container has no C compiler), and all native macOS/phone
+checks.
+
+No new Codex request is needed yet. The only outstanding Mac dependency is the
+existing Phase 0 checklist above; it gates Phase 3/4/5, not Phase 2.

@@ -150,3 +150,21 @@ permission matrix, RFCOMM/bond-gate procedures, and a throwaway purego spike.
 A dated Mac-test request for Codex is in `bridge.md`; Codex should run the eight
 checks on the Mac, fill the decision table, append results, and stop for review
 before Phase 1 or Phase 3.
+
+### Phase 1 authorized (2026-12-07)
+
+The user authorized Phase 1 and Phase 2 while Codex runs the Phase 0 Mac tests.
+Phase 1 is in progress: cert/pin validation before device mutation, a
+no-mutation regression test, bounded `UnregisterProfile`, BlueZ owner-change
+re-registration with fakeable lifecycle seams, and the `AGENTS.md` package-map
+correction. Phase 0 evidence is still required before Phase 3/4/5.
+
+### Phase 1 complete (2026-12-07)
+
+Phase 1 is implemented: cert/pin validation precedes device mutation with a
+no-mutation regression test (including saved `devices.json` bytes), bounded
+`UnregisterProfile`, BlueZ owner-loss/return monitoring with bounded
+re-registration and fakeable tests, and the `AGENTS.md` package-map fix. Linux
+tests, vet, lint, and Linux/Darwin static builds pass; `-race` is unavailable
+because the container has no C compiler. Next is Phase 2 (platform split and
+macOS unsupported stub); Phase 0 Mac evidence still gates Phase 3/4/5.
