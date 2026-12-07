@@ -274,3 +274,13 @@ same sandbox effect: the stub's Unix socket cannot bind, `MprisRemote` errors,
 and `remotePlayerPlaying` deliberately returns true to preserve the Play nudge.
 No source change warranted; a clean full-suite pass needs a non-restricted
 shell. Phase 0 still needs the Android logcat evidence and corrected SDP probe.
+
+### macOS Bluetooth backend implemented, unverified (2026-12-07)
+
+The user overrode the Phase 0 gate. `internal/bluetooth/macbridge` and the
+`platform_darwin.go` IOBluetooth backend are implemented: outgoing SDP/RFCOMM,
+run-loop/delegate bridge, `rfcommConn`, and fail-closed incoming. Incoming is
+disabled/outgoing-only; power/sleep/wake recovery needs a daemon restart. A
+review found dial/close/write races, which were fixed with tests. Full Linux
+tests/vet/lint and Darwin arm64/amd64 builds pass; no native Mac/Android check
+has run. The full checklist is `MACOS_TEST_MATRIX.md`.
