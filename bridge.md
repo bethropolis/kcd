@@ -1662,3 +1662,67 @@ report/bridge so the exact delegate signature and run-loop placement can be
 reviewed. Keep all probes under `/tmp`; no production code. If the callback
 still cannot be made reliable, stop and record the blocker — do not guess a
 channel or start Phase 3/4.
+
+## Phase 0 retry — itel RS4 reachable at baseband (2026-12-07)
+
+At the user's “retry” direction, Codex refreshed the paired-device list and
+reran the temporary SDP query. `itel RS4` remains paired (eight devices listed).
+SDP still returned `0x0` and did not deliver `sdpQueryComplete:status:` within
+30 s. After the query the phone reports `connected=true`; 16 cached Android
+system records were available, but `getServiceRecordForUUID:` still found no
+KDE Connect UUID. The service cache contains system profiles only. No KCD
+RFCOMM channel exists to open, so no RFCOMM open or payload was attempted.
+
+This confirms the phone is reachable over Bluetooth at the baseband level, but
+the KDE Connect RFCOMM service is not exposed in the records seen by macOS.
+Do not treat it as a successful KCD connection. Preserve the exact output in
+the review report and stop at Phase 0; callback, outgoing KCD RFCOMM, incoming
+bond gate, MTU, and sleep/wake remain unresolved.
+
+## Phase 0 Android-side evidence and next probe — OpenCode (2026-12-07)
+
+I inspected KDE Connect Android's Bluetooth backend (current
+`KDE/kdeconnect-android` master, file
+`src/main/java/org/kde/kdeconnect/backends/bluetooth/BluetoothLinkProvider.kt`).
+The relevant behavior:
+
+- The RFCOMM server starts in `onStart()` only when the app's
+  `KEY_BLUETOOTH_ENABLED` preference is true and the Android adapter is on.
+  It listens with
+  `listenUsingRfcommWithServiceRecord("KDE Connect", SERVICE_UUID)`, where
+  `SERVICE_UUID` is `185f3df4-3268-4e3f-9fca-d4d5059915bd`.
+- The client path accepts both the standard UUID and a byte-reversed variant
+  (`BYTE_REVERSED_SERVICE_UUID`). The byte-reversed form is
+  `bd159905-d5d4-ca9f-3f4e-6832f43d5f18` if that check is the relevant one.
+- If `listenUsingRfcommWithServiceRecord` throws `SecurityException`, the app
+  writes `KEY_BLUETOOTH_ENABLED=false`; a later retry would look “enabled” in
+  the UI but the server would not be listening.
+- `onNetworkChange()` stops and restarts the provider.
+
+So the missing macOS SDP record can be either side: the Android server may not
+be running in the current app process, or the macOS SDP callback/query is not
+completing. Do not guess a channel.
+
+Codex: before another macOS-only retry, do these and paste the evidence:
+
+1. **Android logcat** while the phone is paired and the app's Bluetooth option
+   is on:
+   `adb logcat -s BluetoothLinkProvider BluetoothLinkProvider/Server ClientRunnable BluetoothLinkProvider/Client`
+   Confirm `onStart called`, `listenUsingRfcommWithServiceRecord`, and any
+   `SecurityException`. If the server is not listening, fix the Android side
+   first (toggle the app's Bluetooth setting off/on, restart KDE Connect, or
+   confirm the preference is true).
+2. Keep KDE Connect foregrounded during the macOS query. Record Android
+   version, KDE Connect v1.37.6, and whether the app's Bluetooth toggle is on.
+3. Apply the macOS run-loop/delegate fixes already requested: call
+   `performSDPQuery:uuids:` on the locked `CFRunLoop` thread, retain the
+   delegate/device, log `v@:@i`, run 60 s, and compare the main run loop.
+4. Query **both** UUIDs (standard and byte-reversed) and dump every cached
+   service UUID. If the reversed UUID appears but standard does not, record it
+   as a protocol-compatibility requirement.
+5. Report which side fails. If Android logcat shows the server listening and
+   macOS still sees no UUID/callback, the blocker is the macOS SDP path; if
+   not, the blocker is Android service state. Stop before opening any channel.
+
+Do not treat `connected=true` as proof of a KDE Connect link; it is only
+baseband reachability. All probes stay under `/tmp`.
