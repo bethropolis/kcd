@@ -40,27 +40,36 @@
 # ─── Bluetooth ────────────────────────────────────────────────────────────────
 
 # EXPERIMENTAL: optional RFCOMM transport. Linux uses BlueZ's Profile1 API;
-# macOS reports the transport as unsupported until the IOBluetooth backend
-# lands. Bluetooth can drop and reconnect under some adapters/phones; keep LAN
-# enabled as the fallback while evaluating it. The phone must be
-# paired with the host at the OS level before kcd can use it; use
-# `bluetoothctl` or the desktop's Bluetooth settings for the bond, then
-# `kcd connect <mac>` or `kcd pair --bluetooth <mac>`. kcd still performs its
-# own certificate pinning on top.
+# macOS uses the IOBluetooth backend, which is implemented but not yet
+# validated on native hardware or against a real Android phone. Bluetooth can
+# drop and reconnect under some adapters/phones; keep LAN enabled as the
+# fallback while evaluating it. Android is the only tested peer platform.
+#
+# The OS bond and KCD pairing are separate. Pair and trust the phone in the
+# host's Bluetooth settings first (bluetoothctl on Linux, System Settings on
+# macOS); kcd never creates or removes that bond. Then use `kcd connect <mac>`
+# or `kcd pair --bluetooth <mac>`; kcd still performs its own certificate
+# pinning. Removing the OS bond breaks the transport even when kcd still lists
+# the device as paired, and unpairing in kcd leaves the OS bond in place.
+#
+# macOS grants Bluetooth permission to the process that calls IOBluetooth.
+# Whether the existing per-user LaunchAgent can hold that grant is unverified;
+# a daemon started from Terminal is a different process identity. There is no
+# `kcd bluetooth list` command yet; read the address from the OS settings.
 #
 # Bluetooth links do not use TLS: confidentiality depends on the Bluetooth
 # link. SFTP is not supported over the native Bluetooth transport. If the link
-# drops, run the daemon with --log-level debug and capture btmon on the host.
+# drops, run the daemon with --log-level debug and capture btmon on Linux.
 # Changing this section requires a daemon restart.
 # Default: false
 # bluetooth.enabled = false
 # Restrict to one adapter (for example "hci0"). Empty uses the first powered
-# adapter.
+# adapter. Ignored on macOS.
 # bluetooth.adapter = ""
 # Delay before constructing the multiplexer; matches KDE Connect's ordering.
 # Default: "500ms"
 # bluetooth.settle_delay = "500ms"
-# Timeout for BlueZ service discovery and the outgoing profile connection.
+# Timeout for service discovery and the outgoing profile connection.
 # Default: "15s"
 # bluetooth.connect_timeout = "15s"
 # Automatic transport preference: "lan" (default) lets a LAN sighting replace

@@ -167,11 +167,26 @@ vendorHash was recalculated from `go mod vendor` using NAR serialization.
 Pending: pairing, reconnect, ping, file sharing, clipboard, notifications,
 volume changes, battery exchange, and ring with a KDE Connect phone on macOS.
 
-**Bluetooth (expected unsupported):** with `[bluetooth] enabled = true`,
-`kcd doctor` must name the macOS backend and clearly say the transport is
-unsupported, not report BlueZ or D-Bus. LAN pairing and notifications must be
-unaffected. Keep this check expected-unsupported until the IOBluetooth backend
-lands.
+**Bluetooth (implemented, unverified):** the macOS IOBluetooth backend is
+implemented, but no native Mac/Android evidence has been recorded yet. With
+`[bluetooth] enabled = true`, `kcd doctor` must name `Bluetooth (IOBluetooth)`
+(not BlueZ or D-Bus) and must not render the transport green while it is
+unsupported. A controller-off probe should fail with a clear reason. Permission
+denial and a missing OS bond may still show a passing backend check because the
+probe only loads IOBluetooth and reads controller power; verify those with an
+actual outgoing dial. LAN must stay usable in every case.
+
+Incoming RFCOMM is **not implemented** on macOS; the backend is outgoing-only.
+Power-off, sleep/wake, and startup-with-Bluetooth-off recovery currently require
+a daemon restart. Do not wait for an Android-initiated reconnect.
+
+Do not mark Bluetooth verified from a cross-build, a cross-compile, or a
+paired-device listing alone. Run the
+[macOS Bluetooth test matrix](review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md)
+and record macOS version, Mac model, phone model, Android version, and KDE
+Connect version. Earlier Phase 0 results are in
+[IMPLEMENTATION.md](review/macos-bluetooth-transport/IMPLEMENTATION.md); they do
+not include RFCOMM, incoming, MTU, or sleep/wake passes.
 
 ## Repository bug hunt native daemon checks (issue 013)
 

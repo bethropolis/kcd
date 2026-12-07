@@ -58,6 +58,22 @@ and documented intentional protocol deviations.
 | `kdeconnect.telephony` | ✓ | ✗ | `telephony` | Receives incoming call ringing, missed, or canceled events. |
 | `kdeconnect.telephony.request_mute` | ✗ | ✓ | `telephony` | Requests phone to mute an incoming call ringtone. |
 
+### Transport support
+
+Bluetooth is a transport, not an extra packet type. Its scope is narrower than
+LAN and only Android peers are tested.
+
+| Capability | Linux (BlueZ) | macOS (IOBluetooth) | Notes |
+|---|:---:|:---:|---|
+| LAN discovery, pairing, plugins | ✓ | ✓ | Always available; Bluetooth is additive |
+| Bluetooth RFCOMM outgoing | ✓ | Implemented, unverified | OS bond required; certificate PEM travels in the identity packet |
+| Bluetooth RFCOMM incoming | ✓ | ✗ Not implemented (outgoing-only) | Must prove the OS bond before any identity byte; macOS keeps incoming disabled until that evidence exists |
+| TLS on Bluetooth | ✗ | ✗ | Identity carries the certificate PEM; link encryption comes from the OS bond |
+| SFTP over Bluetooth | ✗ | ✗ | The phone's SFTP address is not reachable over RFCOMM; use LAN |
+| Enumerating OS bonds | Not exposed | Not exposed | No `kcd bluetooth list`; read the address from the OS |
+| Android peer | ✓ | Outgoing only, unverified | Tested scope for Bluetooth; macOS does not accept phone-initiated links yet |
+| Non-Android peer | ✗ | ✗ | Unsupported for the Bluetooth transport; LAN only |
+
 ---
 
 ## 2. Intentional Deviations & Rationale
@@ -85,3 +101,5 @@ and documented intentional protocol deviations.
 
 - **Un-arming Phone SMS Streams:** Android's `haveMessagesBeenRequested` flag in `SMSHelper` is set upon receiving any conversation request and is never cleared until connection teardown. `kcd` mitigates this by requiring explicit opt-in subscriber filtering for SMS events (`events.OptInOnly()`).
 - **Headless Desktop Dependencies:** Features requiring audio alerts (`paplay`/`aplay`), display notifications (`notify-send`), lock screen (`loginctl`), or input simulation (`uinput`, `ydotool`, `xdotool`) degrade gracefully with logged warnings when the corresponding desktop subsystem is unavailable.
+- **macOS Bluetooth launch context:** macOS grants Bluetooth permission to the process that calls IOBluetooth, and a launchd plist cannot carry `NSBluetoothAlwaysUsageDescription`. The daemon ships one LaunchAgent (`packaging/io.github.bethropolis.kcd.plist`); whether it can hold the grant is unverified. A Terminal-started `kcd daemon` is a different TCC identity, and no app bundle is shipped.
+- **Bluetooth status surface:** there is no daemon-owned Bluetooth status or bond-list API. `kcd doctor` can name the backend and show enabled/unsupported/probe-error only; it cannot report controller power, macOS permission, bonded-device counts, or KCD-paired Bluetooth counts, and there is no `kcd bluetooth list`.

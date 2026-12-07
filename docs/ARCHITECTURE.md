@@ -163,18 +163,36 @@ When a device is discovered via UDP/mDNS, the daemon dials out to the device's T
 ### Bluetooth transport (`internal/bluetooth`)
 
 Bluetooth is an experimental, opt-in second transport (`[bluetooth] enabled =
-true`) built on BlueZ's `org.bluez.Profile1` D-Bus API. It is not yet
-release-grade: some adapter/phone combinations drop RFCOMM links, and the
-reconnect path can race BlueZ's "already connected" profile state. Keep LAN
-enabled as the fallback: when Bluetooth is disabled or unavailable, a device
-whose last transport was Bluetooth falls back to its last LAN address and to
-the UDP reconnect broadcast. kcd registers the KDE Connect RFCOMM
-service UUID (`185f3df4-3268-4e3f-9fca-d4d5059915bd`) for both incoming and
-outgoing connections. The phone must be paired at the OS level; use
-`bluetoothctl` or the desktop's Bluetooth settings for the bond, then
-`kcd connect <mac>` or `kcd pair --bluetooth <mac>` for the transport and
-KDE Connect pairing. The daemon owns the profile connection, and kcd's
-certificate pinning is an additional application-level check.
+true`). Linux uses BlueZ's `org.bluez.Profile1` D-Bus API; macOS uses
+IOBluetooth. The macOS backend is implemented but has not been validated on
+native hardware or a real Android phone, so keep treating it as experimental.
+Linux is also not release-grade: some adapter/phone combinations drop RFCOMM
+links, and the reconnect path can race BlueZ's "already connected" profile
+state. Keep LAN enabled as the fallback: when Bluetooth is disabled or
+unavailable, a device whose last transport was Bluetooth falls back to its last
+LAN address and to the UDP reconnect broadcast. Linux BlueZ registers the KDE
+Connect RFCOMM service UUID (`185f3df4-3268-4e3f-9fca-d4d5059915bd`) for both
+incoming and outgoing connections; the macOS backend is outgoing-only until the
+incoming bond-before-data ordering is proven. macOS power-off, sleep/wake, and
+startup-with-Bluetooth-off recovery currently require a daemon restart because
+no verified power/lifecycle notification source is wired. The phone must be
+paired at the OS level: use
+`bluetoothctl` on Linux or System Settings → Bluetooth on macOS. The OS bond is
+separate from KCD pairing. The bond encrypts the link and lets RFCOMM open; KCD
+pairing exchanges identities and certificate pins and is stored in
+`devices.json`. Bluetooth needs both. Use `kcd connect <mac>` or
+`kcd pair --bluetooth <mac>` for the transport and KDE Connect pairing. The
+daemon owns the profile connection, and kcd's certificate pinning is an
+additional application-level check.
+
+Platform code is selected at build time (`bluez_linux.go`, `platform_darwin.go`,
+`platform_other.go`); the manager, mux, links, address helpers, and payload
+channel are shared. On macOS, Bluetooth permission (TCC) belongs to the process
+that calls IOBluetooth, not to the CLI or to KCDBar. The daemon's existing
+LaunchAgent (`packaging/io.github.bethropolis.kcd.plist`) is a bare launchd job
+and cannot carry `Info.plist` usage strings; whether it can hold the grant is
+unverified, and a `kcd daemon` started from Terminal is a different identity.
+A denial or unsupported backend must be logged without breaking LAN startup.
 
 The RFCOMM stream is multiplexed using KDE Connect's protocol v1: a 19-byte
 header (type, big-endian length, 16-byte UUID), a version frame, and
@@ -191,12 +209,12 @@ identity first after a short settle delay; the dialing side reads it first.
 The link's confidentiality depends on the Bluetooth pairing/encryption, so
 treat an unpaired or untrusted adapter as an untrusted network.
 
-Outgoing profile connects are serialized per address. If BlueZ reports
-`br-connection-already-connected`, kcd calls `DisconnectProfile`, waits briefly
-for the stale profile to clear, and retries once. Link teardown logs the address,
-direction, lifetime and multiplexer close cause; run with `--log-level debug`
-and capture `btmon` when diagnosing drops. Reconnect is immediate on the first
-attempt and backs off after failures.
+Outgoing profile connects are serialized per address. On Linux, if BlueZ
+reports `br-connection-already-connected`, kcd calls `DisconnectProfile`, waits
+briefly for the stale profile to clear, and retries once. Link teardown logs
+the address, direction, lifetime and multiplexer close cause; on Linux run with
+`--log-level debug` and capture `btmon` when diagnosing drops. Reconnect is
+immediate on the first attempt and backs off after failures.
 
 SFTP is not supported over the native Bluetooth transport: the phone's SFTP
 server address is not reachable from the RFCOMM link. Payload plugins (share,
@@ -504,7 +522,7 @@ kcd watch [--events=...] [--json]  — stream live events
 4. Load state (`initStateManager`): acquire the state lock for the load, read `devices.json` with migrations, prune stale unpaired devices, then start the save loop.
 5. Create the plugin registry (`plugin.NewRegistry`), register plugins (`setupPlugins`: **pair first**, then each one enabled in `cfg.Plugins`), and start event hooks (`hooks.New(...).Start(ctx)`).
 6. Bind the TCP listener (`bindTCPListener`, which may fall back inside `1716–1764` and update `cfg.TCPPort`), then build the identity packet from `plugins.Capabilities()`.
-7. Start the optional Bluetooth transport (BlueZ Profile1) with a certificate-bearing identity.
+7. Start the optional Bluetooth transport (BlueZ Profile1 on Linux, IOBluetooth on macOS, typed unsupported elsewhere) with a certificate-bearing identity. A missing adapter, missing BlueZ, unsupported platform, or denied macOS permission is logged and LAN continues.
 8. Create the broadcaster controller, watch network changes (netlink on Linux), start the mDNS advertisement (always on), and start the reconnect-broadcast sync on connect/disconnect events.
 9. Create the IPC handler (`ipc.NewHandler`), register pairing and plugin routes, set the pair-dial hook, and start the primary IPC server plus the optional `ipc.readonly_socket` server.
 10. Start the transport (`runTransport`: UDP listener, discovery, TCP accept loop), then start Bluetooth reconnects for paired devices left offline by a restart.
