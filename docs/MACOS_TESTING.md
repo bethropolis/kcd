@@ -167,6 +167,12 @@ vendorHash was recalculated from `go mod vendor` using NAR serialization.
 Pending: pairing, reconnect, ping, file sharing, clipboard, notifications,
 volume changes, battery exchange, and ring with a KDE Connect phone on macOS.
 
+**Bluetooth (expected unsupported):** with `[bluetooth] enabled = true`,
+`kcd doctor` must name the macOS backend and clearly say the transport is
+unsupported, not report BlueZ or D-Bus. LAN pairing and notifications must be
+unaffected. Keep this check expected-unsupported until the IOBluetooth backend
+lands.
+
 ## Repository bug hunt native daemon checks (issue 013)
 
 1. Apple Silicon: use the Mac input path to scroll in multiple steps and type

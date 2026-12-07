@@ -13,7 +13,7 @@ One static binary is both the daemon (`kcd daemon`) and the CLI client (every
 other subcommand), built on `urfave/cli/v3`.
 
 - The daemon serves a Unix socket (newline-delimited JSON). The CLI, `pkg/client` and third-party tools are all clients of it.
-- There's no GUI. The daemon links D-Bus (`godbus`) in `internal/plugins/mpris` (session bus), `internal/bluetooth` (BlueZ system bus), and `cmd/kcd/cli_dbus.go` (`kcd dbus` adapter). Other desktop integration goes through external tools (`notify-send`, `gdbus`, `pactl`/`wpctl`, `loginctl`…). Every desktop dependency must degrade gracefully (log and continue) when it's missing.
+- There's no GUI. The daemon links D-Bus (`godbus`) in `internal/plugins/mpris` (session bus), `internal/bluetooth` (BlueZ system bus on Linux), and `cmd/kcd/cli_dbus.go` (`kcd dbus` adapter). Other desktop integration goes through external tools (`notify-send`, `gdbus`, `pactl`/`wpctl`, `loginctl`…). Every desktop dependency must degrade gracefully (log and continue) when it's missing.
 - **Language:** Go 1.26 (pinned in `mise.toml`, with golangci-lint and hk).
 - **Module:** `github.com/bethropolis/kcd`. **License:** MIT.
 - **Core constraints:** a static binary (`CGO_ENABLED=0`), memory efficiency (stream, never buffer payloads), and zero idle cost (no timers or polling when nothing is happening).
@@ -83,7 +83,7 @@ use private `faw7an/kcdbar` and follow its own instructions.
 | `internal/daemon/` | `daemon.Run` wiring, `plugins.go` (registration), `ipc_routes_<area>.go` (IPC handlers), `transport*.go` (listen, dial, handshake, reconnect) |
 | `internal/protocol/` | Packet framing, pool, identity, `FlexBool`, constants |
 | `internal/transport/` | TLS connection wrapper, side-channel dial, idle-timeout conn, plaintext identity, transport-neutral payload link |
-| `internal/bluetooth/` | BlueZ Profile1 RFCOMM transport, multiplexer v1, mux payload channels |
+| `internal/bluetooth/` | Shared Manager/mux/link logic plus platform backends: BlueZ/D-Bus on Linux and a typed unsupported stub on macOS until the IOBluetooth backend lands |
 | `internal/discovery/` | UDP broadcast and listener, mDNS advertise and browse, broadcaster ownership controller |
 | `internal/device/` | `Device` (state, send channel, read and write loops), `Registry`, `devices.json` load and save |
 | `internal/cert/` | Cert generation and loading, TLS config, fingerprints, pairing verification key |
@@ -119,7 +119,7 @@ the order when modifying startup:
 4. Load state (`initStateManager`): acquire the state lock for the load, read `devices.json` with migrations, prune stale unpaired devices, then start the save loop.
 5. Create the plugin registry (`plugin.NewRegistry`), register plugins (`setupPlugins`: **pair first**, then each one enabled in `cfg.Plugins`), and start event hooks (`hooks.New(...).Start(ctx)`).
 6. Bind the TCP listener (`bindTCPListener`, which may fall back inside `1716–1764` and update `cfg.TCPPort`), then build the identity packet from `plugins.Capabilities()`.
-7. Start the optional Bluetooth transport (BlueZ Profile1) with a certificate-bearing identity. A missing adapter or BlueZ is logged and LAN continues.
+7. Start the optional Bluetooth transport (BlueZ Profile1 on Linux; unsupported stub elsewhere) with a certificate-bearing identity. A missing adapter, missing BlueZ, or unsupported platform is logged and LAN continues.
 8. Create the broadcaster controller, watch network changes (netlink on Linux), start the mDNS advertisement (always on), and start the reconnect-broadcast sync on connect/disconnect events.
 9. Create the IPC handler (`ipc.NewHandler`), register pairing and plugin routes, set the pair-dial hook, and start the primary IPC server plus the optional `ipc.readonly_socket` server.
 10. Start the transport (`runTransport`: UDP listener, discovery, TCP accept loop), then start Bluetooth reconnects for paired devices left offline by a restart.

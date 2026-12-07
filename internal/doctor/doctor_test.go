@@ -1,10 +1,14 @@
 package doctor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/bethropolis/kcd/internal/bluetooth"
+	"github.com/bethropolis/kcd/internal/config"
 )
 
 // Port checks must report the configured tcp_port, not a hardcoded 1716.
@@ -17,6 +21,43 @@ func TestPortChecksUseConfiguredPort(t *testing.T) {
 	tcp := checkTCPPort(true, port)
 	if tcp.Name != fmt.Sprintf("port %d/tcp open", port) || !tcp.Pass {
 		t.Errorf("tcp check = %+v, want name port %d/tcp open passing", tcp, port)
+	}
+}
+
+func TestCheckBluetoothDisabledDoesNotProbe(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Bluetooth.Enabled = false
+	check := checkBluetoothConfig(cfg, "BlueZ", func(context.Context, string) error {
+		t.Fatal("probe called while Bluetooth is disabled")
+		return nil
+	})
+	if !check.Pass {
+		t.Fatalf("disabled check = %+v, want passing", check)
+	}
+}
+
+func TestCheckBluetoothUnsupportedIsOptional(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Bluetooth.Enabled = true
+	check := checkBluetoothConfig(cfg, "IOBluetooth", func(context.Context, string) error {
+		return fmt.Errorf("%w: IOBluetooth transport is not implemented on macOS yet", bluetooth.ErrUnsupported)
+	})
+	if check.Pass || !check.Optional {
+		t.Fatalf("unsupported check = %+v, want optional non-failure", check)
+	}
+	if !strings.Contains(check.Name, "IOBluetooth") || !strings.Contains(check.Detail, "not implemented") {
+		t.Fatalf("unsupported check = %+v, want backend and reason", check)
+	}
+}
+
+func TestCheckBluetoothProbeErrorFails(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Bluetooth.Enabled = true
+	check := checkBluetoothConfig(cfg, "BlueZ", func(context.Context, string) error {
+		return errors.New("adapter missing")
+	})
+	if check.Pass || check.Optional {
+		t.Fatalf("probe error check = %+v, want required failure", check)
 	}
 }
 

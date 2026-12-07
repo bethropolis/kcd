@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,9 +15,9 @@ import (
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
-// bluetoothAvailable reports whether the BlueZ profile is registered. A
-// bluetoothd restart calls Release; the manager stays non-nil but cannot dial,
-// so callers must not let it suppress LAN fallback.
+// bluetoothAvailable reports whether the platform Bluetooth profile is
+// registered. A service restart calls Release; the manager stays non-nil but
+// cannot dial, so callers must not let it suppress LAN fallback.
 func (env *transportEnv) bluetoothAvailable() bool {
 	if env.bluetoothReady != nil {
 		return env.bluetoothReady()
@@ -77,8 +78,9 @@ func certificatePEM(der []byte) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
-// startBluetooth registers the BlueZ profile. A missing adapter or BlueZ must
-// not prevent the LAN transport from starting, so callers log and continue.
+// startBluetooth registers the platform Bluetooth profile. A missing adapter,
+// missing BlueZ, or an unsupported platform must not prevent the LAN transport
+// from starting, so callers log and continue.
 func startBluetooth(ctx context.Context, env *transportEnv, certificate string) error {
 	if !env.cfg.Bluetooth.Enabled {
 		return nil
@@ -90,6 +92,16 @@ func startBluetooth(ctx context.Context, env *transportEnv, certificate string) 
 		env.logger,
 	)
 	if err != nil {
+		// An unsupported platform is expected, not a startup failure. Report
+		// it once at info level and leave LAN untouched.
+		if errors.Is(err, bluetooth.ErrUnsupported) {
+			if env.cfg.Bluetooth.Adapter != "" {
+				env.logger.Warn("bluetooth: transport unsupported; configured adapter is ignored", log.Error(err))
+			} else {
+				env.logger.Info("bluetooth: transport unsupported on this platform", log.Error(err))
+			}
+			return nil
+		}
 		return err
 	}
 	incoming, outgoing := env.plugins.Capabilities()
@@ -122,8 +134,9 @@ func (env *transportEnv) handleBluetoothLink(ctx context.Context, link *bluetoot
 	}
 }
 
-// DialBluetooth connects to a known BlueZ device and performs the identity
-// exchange. The caller owns the resulting device connection through the registry.
+// DialBluetooth connects to a known platform Bluetooth device and performs the
+// identity exchange. The caller owns the resulting device connection through
+// the registry.
 func (env *transportEnv) DialBluetooth(ctx context.Context, address, expectedPeerID string, manual bool) error {
 	if env.bluetooth == nil {
 		return fmt.Errorf("bluetooth transport is not enabled")

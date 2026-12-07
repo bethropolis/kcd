@@ -87,6 +87,14 @@ If a Linux file loses its suffix-free name, rename its tests to match.
 | Digitizer | Unsupported. The plugin requires a virtual tablet device; the native pointer backend does not create one. |
 | Run commands, hooks | Supported by the existing command and hook backends. Commands configured for Linux-only tools will not work on macOS. |
 
+### Bluetooth on macOS
+
+The Bluetooth transport is not implemented on macOS. Enabling it is reported
+as unsupported by `kcd doctor` and by daemon startup, while LAN discovery,
+pairing, and notifications continue normally. `bluetooth.adapter` is ignored
+on macOS. Launchd and app-bundle permission behavior for Bluetooth has not
+been validated.
+
 ## Phase 4: Ship
 
 - [x] Add a LaunchAgent plist with Homebrew paths.
