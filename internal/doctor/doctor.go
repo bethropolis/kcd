@@ -191,8 +191,9 @@ func checkBluetoothConfig(cfg *config.Config, backend string, probe func(context
 	ctx, cancel := context.WithTimeout(context.Background(), doctorProbeTimeout)
 	defer cancel()
 	if err := probe(ctx, cfg.Bluetooth.Adapter); err != nil {
-		// An unsupported platform is expected, not a misconfiguration: show
-		// the reason without failing the doctor run.
+		// Unsupported is an expected state (for example a platform without a
+		// backend) and must never render as a passing check: a successful probe
+		// is not evidence that the radio path works on this machine.
 		if errors.Is(err, bluetooth.ErrUnsupported) {
 			return Check{Name: name, Detail: err.Error(), Pass: false, Optional: true}
 		}

@@ -50,6 +50,39 @@ func TestCheckBluetoothUnsupportedIsOptional(t *testing.T) {
 	}
 }
 
+// A macOS build that still reports an unsupported transport must stay
+// optional and non-green: compilation is not evidence that the IOBluetooth
+// permission and RFCOMM paths work, so doctor must not imply they were
+// validated. This is replaced by real status output only once the backend and
+// its native test matrix exist.
+func TestCheckBluetoothDarwinUnsupportedStaysUnvalidated(t *testing.T) {
+	for _, adapter := range []string{"", "hci9"} {
+		t.Run("adapter="+adapter, func(t *testing.T) {
+			cfg := config.Defaults()
+			cfg.Bluetooth.Enabled = true
+			cfg.Bluetooth.Adapter = adapter
+			check := checkBluetoothConfig(cfg, "IOBluetooth", func(_ context.Context, gotAdapter string) error {
+				if gotAdapter != adapter {
+					t.Fatalf("probe adapter = %q, want %q", gotAdapter, adapter)
+				}
+				return fmt.Errorf("%w: IOBluetooth transport is not implemented on macOS yet", bluetooth.ErrUnsupported)
+			})
+			if check.Name != "Bluetooth (IOBluetooth)" {
+				t.Fatalf("check name = %q, want the IOBluetooth backend name", check.Name)
+			}
+			if check.Pass {
+				t.Fatalf("unsupported macOS check passed: %+v", check)
+			}
+			if !check.Optional {
+				t.Fatalf("unsupported macOS check must be optional: %+v", check)
+			}
+			if check.Detail == "" {
+				t.Fatal("unsupported macOS check has no reason")
+			}
+		})
+	}
+}
+
 func TestCheckBluetoothProbeErrorFails(t *testing.T) {
 	cfg := config.Defaults()
 	cfg.Bluetooth.Enabled = true

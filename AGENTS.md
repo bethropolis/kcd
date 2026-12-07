@@ -32,7 +32,7 @@ Never violate these. If a change would break one, stop and reconsider the approa
 6. **Use the packet pool and respect single ownership.** `protocol.AcquirePacket()` / `protocol.ReleasePacket(pkt)`. Inbound packets are released after the plugin's `Handle` returns, so goroutines must copy `pkt.Body` before using it. Outbound `dev.Send(pkt)` takes ownership and releases `pkt` after writing or dropping it, so never pass the same `*protocol.Packet` to two devices — allocate or clone one per device.
 7. **Protocol version is 8** (`protocol.ProtocolVersion`). Never send another value.
 8. **The device ID is permanent.** It's generated once and bound to the certificate's CN. Never regenerate or rewrite it, or every pairing breaks.
-9. **Peer authentication is certificate CN plus a pinned SHA-256 fingerprint.** LAN uses self-signed certs with `InsecureSkipVerify: true`; Bluetooth carries the PEM certificate in the identity packet over a BlueZ-bonded RFCOMM link. Verify `cert.MatchesDeviceID(peerCert, deviceID)` and the pinned fingerprint, and fail closed when a paired device's pin is missing or different.
+9. **Peer authentication is certificate CN plus a pinned SHA-256 fingerprint.** LAN uses self-signed certs with `InsecureSkipVerify: true`; Bluetooth carries the PEM certificate in the identity packet over an OS-bonded RFCOMM link (BlueZ on Linux, IOBluetooth on macOS). Verify `cert.MatchesDeviceID(peerCert, deviceID)` and the pinned fingerprint, and fail closed when a paired device's pin is missing or different.
 10. **`Plugin.Handle()` returns immediately.** D-Bus calls, subprocesses, disk and network I/O run in a goroutine. **That goroutine must not use `Handle`'s `ctx`**: the dispatcher cancels it when `Handle` returns. Use the plugin's lifetime context, or `context.WithoutCancel(ctx)` plus its own timeout.
 11. **No deprecated or forbidden packages.** No `io/ioutil`, no stdlib `log`, no direct `go.uber.org/zap` (use `internal/log`; depguard enforces the zap rule), no `cobra` (use `urfave/cli/v3`).
 12. **The router never decodes bodies.** `Packet.Body` is `json.RawMessage`; each plugin decodes its own types.
@@ -83,7 +83,7 @@ use private `faw7an/kcdbar` and follow its own instructions.
 | `internal/daemon/` | `daemon.Run` wiring, `plugins.go` (registration), `ipc_routes_<area>.go` (IPC handlers), `transport*.go` (listen, dial, handshake, reconnect) |
 | `internal/protocol/` | Packet framing, pool, identity, `FlexBool`, constants |
 | `internal/transport/` | TLS connection wrapper, side-channel dial, idle-timeout conn, plaintext identity, transport-neutral payload link |
-| `internal/bluetooth/` | Shared Manager/mux/link logic plus platform backends: BlueZ/D-Bus on Linux and a typed unsupported stub on macOS until the IOBluetooth backend lands |
+| `internal/bluetooth/` | Shared Manager/mux/link logic plus platform backends: BlueZ/D-Bus on Linux and IOBluetooth on macOS (outgoing-only; native verification pending). Other platforms return a typed unsupported error |
 | `internal/discovery/` | UDP broadcast and listener, mDNS advertise and browse, broadcaster ownership controller |
 | `internal/device/` | `Device` (state, send channel, read and write loops), `Registry`, `devices.json` load and save |
 | `internal/cert/` | Cert generation and loading, TLS config, fingerprints, pairing verification key |
@@ -119,7 +119,7 @@ the order when modifying startup:
 4. Load state (`initStateManager`): acquire the state lock for the load, read `devices.json` with migrations, prune stale unpaired devices, then start the save loop.
 5. Create the plugin registry (`plugin.NewRegistry`), register plugins (`setupPlugins`: **pair first**, then each one enabled in `cfg.Plugins`), and start event hooks (`hooks.New(...).Start(ctx)`).
 6. Bind the TCP listener (`bindTCPListener`, which may fall back inside `1716–1764` and update `cfg.TCPPort`), then build the identity packet from `plugins.Capabilities()`.
-7. Start the optional Bluetooth transport (BlueZ Profile1 on Linux; unsupported stub elsewhere) with a certificate-bearing identity. A missing adapter, missing BlueZ, or unsupported platform is logged and LAN continues.
+7. Start the optional Bluetooth transport (BlueZ Profile1 on Linux, IOBluetooth on macOS, typed unsupported elsewhere) with a certificate-bearing identity. A missing adapter, missing BlueZ, unsupported platform, or denied macOS permission is logged and LAN continues.
 8. Create the broadcaster controller, watch network changes (netlink on Linux), start the mDNS advertisement (always on), and start the reconnect-broadcast sync on connect/disconnect events.
 9. Create the IPC handler (`ipc.NewHandler`), register pairing and plugin routes, set the pair-dial hook, and start the primary IPC server plus the optional `ipc.readonly_socket` server.
 10. Start the transport (`runTransport`: UDP listener, discovery, TCP accept loop), then start Bluetooth reconnects for paired devices left offline by a restart.
@@ -455,7 +455,7 @@ bar-facing state with the standalone app repo.
 | **Un-arming the phone** | Not possible. Android's `haveMessagesBeenRequested` is set by any `sms.request*` packet and nothing clears it, so the phone pushes every new message for the life of the connection. kcd's only lever is consent: unfiltered subscribers never receive the opt-in SMS types, so an incidental `kcd watch` doesn't arm the phone. Once armed, ending it requires disabling the plugin on the phone. |
 | **macOS device verification** | Pairing and broad plugin interoperability with a KDE Connect phone are not fully verified. See `docs/MACOS_TESTING.md`; do not report the macOS milestone as fully validated until those checks pass. |
 | **macOS desktop features** | Apple Music.app control and call pause/resume need live Automation permission and phone verification; other Mac players and digitizer remain unsupported. Native SFTP mounting has been verified read-only on an iTel RS4; macOS writes remain opt-in pending device tests. Remote input and Presenter have partial live confirmation; scroll, keyboard, Retina alignment, and conditional screen lock still need device-level checks. |
-| **Bluetooth transport** | Opt-in and experimental (`[bluetooth] enabled = true`). It relies on the OS-level BlueZ bond, has no TLS, and SFTP is unsupported over RFCOMM. Keep LAN as the fallback. |
+| **Bluetooth transport** | Opt-in and experimental (`[bluetooth] enabled = true`). Linux uses the OS-level BlueZ bond; macOS uses the IOBluetooth backend (outgoing-only; power/sleep recovery needs a daemon restart) but has not been validated on native hardware or a real phone. Both rely on the OS bond (not KCD pairing), have no TLS, and do not support SFTP over RFCOMM. Tested with Android peers only; keep LAN as the fallback. |
 
 ## References
 

@@ -5,8 +5,9 @@ read-only mount was browsed on an iTel RS4 without macFUSE or SSHFS. Native
 WebDAV write operations are implemented but remain opt-in pending broader
 device testing. The menu bar client is maintained separately in the private
 [`faw7an/kcdbar`](https://github.com/faw7an/kcdbar) repository; this document
-covers the daemon only. See [MACOS_TESTING.md](MACOS_TESTING.md) for daemon
-results.
+covers the daemon only. Bluetooth on macOS is implemented but not yet validated
+on native hardware or a real Android phone. See [MACOS_TESTING.md](MACOS_TESTING.md)
+for daemon results.
 
 ## Rules
 
@@ -89,11 +90,68 @@ If a Linux file loses its suffix-free name, rename its tests to match.
 
 ### Bluetooth on macOS
 
-The Bluetooth transport is not implemented on macOS. Enabling it is reported
-as unsupported by `kcd doctor` and by daemon startup, while LAN discovery,
-pairing, and notifications continue normally. `bluetooth.adapter` is ignored
-on macOS. Launchd and app-bundle permission behavior for Bluetooth has not
-been validated.
+The macOS IOBluetooth backend is implemented, but it has **not** been validated
+on native hardware or against a real Android phone. Enabling the transport does
+not make it a verified feature: run the
+[macOS Bluetooth test matrix](../review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md)
+and record the results before relying on it. Until that evidence exists, keep
+LAN enabled as the fallback. LAN discovery, pairing, and notifications are
+unaffected by a missing, denied, or unsupported Bluetooth backend.
+
+The supported Bluetooth peer scope is **Android only**. Do not assume other KDE
+Connect clients work over RFCOMM.
+
+**OS bond vs KCD pairing.** These are separate trust steps, and Bluetooth needs
+both. The OS bond is the Bluetooth-level pairing managed by macOS (System
+Settings → Bluetooth) or Linux (`bluetoothctl`); it encrypts the link and lets
+RFCOMM open, and kcd never creates or removes it. KCD pairing is the
+application-level step: the peers exchange identities, pin each other's
+certificate fingerprints, and store the result in `devices.json`. Removing the
+OS bond breaks the transport even when kcd still lists the phone as paired;
+unpairing in kcd does not remove the OS bond.
+
+**Permission and launch context.** macOS grants Bluetooth access (TCC) to the
+process that calls IOBluetooth, and a launchd plist cannot carry the
+`NSBluetoothAlwaysUsageDescription` usage string. The daemon's user-level
+launcher is the existing LaunchAgent at
+`~/Library/LaunchAgents/io.github.bethropolis.kcd.plist` (label
+`io.github.bethropolis.kcd`, installed by `scripts/install-macos.sh`; it runs
+the installed `kcd daemon`). Whether that LaunchAgent can hold a Bluetooth
+grant is **unverified**. If macOS prompts, allow kcd under System Settings →
+Privacy & Security → Bluetooth; a denial must leave LAN working. A bare
+`kcd daemon` started from Terminal is a different TCC identity, so a result
+from one launch context does not prove the other.
+
+No app bundle is shipped and none is required today. If a bundle becomes
+necessary, it would need `NSBluetoothAlwaysUsageDescription` (and
+`NSBluetoothPeripheralUsageDescription` on older macOS releases) in its
+`Info.plist` and a stable signing identity, because rebuilding or ad-hoc
+signing can change the TCC identity and invalidate a grant. Do not add a second
+plist, lower security settings, or bundle the daemon into KCDBar as a
+workaround.
+
+**Incoming connections.** Phone-initiated RFCOMM is **not implemented** on
+macOS; the backend is outgoing-only. It stays disabled until native evidence
+proves the sender is OS-bonded before any identity byte is read and the
+unbonded rejection is recorded. Outgoing `kcd connect --bluetooth` is the
+documented manual path; do not wait for an Android-initiated reconnect.
+
+**Recovery.** macOS power-off, sleep/wake, and startup-with-Bluetooth-off
+recovery currently require a daemon restart; no verified power/lifecycle
+notification source is wired, and a live link is not closed on power loss.
+
+**Doctor and status.** `kcd doctor` names the active backend (`Bluetooth
+(BlueZ)` or `Bluetooth (IOBluetooth)`). It reports `disabled in config` when
+Bluetooth is off, a passing check when the platform probe succeeds, an optional
+non-failure for a typed unsupported state (never a green check), and a failure
+for a real probe error. On macOS the probe only loads IOBluetooth and reads the
+controller power state: a TCC permission denial or a missing OS bond can still
+show a passing backend check, so verify those by an actual dial. It does not
+report TCC permission state, bonded-device counts, or KCD-paired Bluetooth
+counts; those facts need a daemon-owned Bluetooth status API that does not exist
+yet. There is also no
+`kcd bluetooth list` command, so read the address from System Settings →
+Bluetooth.
 
 ## Phase 4: Ship
 
