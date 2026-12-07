@@ -125,7 +125,7 @@ Negotiate protocol capabilities and keepalive on a new or persistent IPC connect
   "data": {
     "apiVersion": 2,
     "daemonVersion": "2.0.0",
-    "commands": ["battery", "config_get", "config_schema", "config_set", "devices", "hello", "pair", "reload", "status", "watch"],
+    "commands": ["battery", "bluetooth_status", "config_get", "config_schema", "config_set", "devices", "hello", "pair", "reload", "status", "watch"],
     "events": ["battery.threshold", "battery.update", "device.connected", "notification"],
     "optInEvents": ["sms.incoming", "sms.attachment"],
     "plugins": {
@@ -285,6 +285,60 @@ Send a ping packet to a device.
 **Response data:** none
 
 ### 3.2 Plugin Commands (registered via `handler.Register`)
+
+#### `bluetooth_status`
+
+Return the daemon-owned Bluetooth transport snapshot. The daemon owns platform
+state because on macOS Bluetooth permission belongs to the daemon process, not
+to a CLI or client process. The command is an on-demand read: it never scans,
+starts a timer, or publishes an event.
+
+**Request payload:** none
+
+**Response data:** `BluetoothStatusResponse`
+
+```json
+{
+  "ok": true,
+  "data": {
+    "enabled": true,
+    "available": true,
+    "backend": "BlueZ",
+    "powerOn": true,
+    "devices": [
+      {
+        "address": "AA:BB:CC:DD:EE:FF",
+        "name": "Pixel 9",
+        "paired": true,
+        "connected": true
+      }
+    ]
+  }
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `enabled` | bool | Mirrors `[bluetooth] enabled` |
+| `available` | bool | Whether the platform profile is currently registered |
+| `backend` | string | `"BlueZ"`, `"IOBluetooth"`, or `"unsupported"` |
+| `powerOn` | bool | Measured controller power, never inferred from config |
+| `devices` | array | OS-bonded devices, sorted by address |
+| `note` | string (optional) | Why a disabled or unavailable transport has no devices |
+| `error` | string (optional) | Transport error detail when one is available |
+
+Each `devices` entry has `address`, `name`, `paired`, and `connected`. `paired`
+is the OS Bluetooth bond; it is separate from KDE Connect pairing and does not
+mean the peer is trusted by kcd. `connected` is the OS link state, not a KCD
+session.
+
+A disabled transport, or an enabled transport with no manager, returns
+`ok: true` with `enabled`/`available` set accordingly, an explanatory `note`,
+and `devices: []`; it is not an IPC failure. A platform query failure returns
+`not_supported` (unsupported backend) or `internal` with a cleaned message.
+`bluetooth_status` is **not** available on the read-only socket because the
+device list contains OS-bonded names and addresses; read-only clients should use
+the existing `devices` transport fields for KCD devices.
 
 #### `connect`
 

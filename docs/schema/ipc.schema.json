@@ -35,6 +35,34 @@
         "keepAlive": {"type": "boolean"}
       },
       "additionalProperties": false
+    },
+    "bluetoothStatusDevice": {
+      "type": "object",
+      "required": ["address", "paired", "connected"],
+      "properties": {
+        "address": {"type": "string", "description": "Normalized colon-form Bluetooth address"},
+        "name": {"type": "string"},
+        "paired": {"type": "boolean", "description": "OS Bluetooth bond, not KCD pairing"},
+        "connected": {"type": "boolean", "description": "OS link state, not a KCD session"}
+      },
+      "additionalProperties": false
+    },
+    "bluetoothStatus": {
+      "type": "object",
+      "required": ["enabled", "available", "powerOn", "devices"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "available": {"type": "boolean"},
+        "backend": {"type": "string"},
+        "powerOn": {"type": "boolean"},
+        "devices": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/bluetoothStatusDevice"}
+        },
+        "note": {"type": "string"},
+        "error": {"type": "string"}
+      },
+      "additionalProperties": false
     }
   }
 }

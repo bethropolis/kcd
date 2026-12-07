@@ -1271,3 +1271,44 @@ GOOS=darwin ... go test -c (bluetooth, macbridge)  -> compiled
 Not run: `-race` (no C compiler in the container), the opt-in `KCD_BT_HW=1`
 hardware test, and every native macOS/phone row in the matrix. Native ObjC
 retain/release and async-write buffer ownership remain candidate behavior.
+
+## Native preflight — Codex (2026-12-07)
+
+Environment: macOS 27.2.1 (26B131), MacBook Air Mac14,2 (Apple M2), Go
+1.27.4 darwin/arm64. HEAD was `43bc994`; during this run an uncommitted
+Bluetooth status API change appeared in the shared working tree. Results below
+describe the current tree, not earlier cached test results.
+
+| Check | Result | Evidence |
+|---|---|---|
+| `adb version` | Pass | Android Debug Bridge 1.0.41, version 37.0.3-16887417 at `/opt/homebrew/bin/adb`. |
+| `adb devices -l` / required `adb logcat` | Blocked | ADB server cannot bind its local TCP listener: `could not install *smartsocket* listener: Operation not permitted`; `logcat` then reports it cannot connect to the daemon. No Android logs were collected. |
+| Throwaway IOBluetooth paired-device list | Blocked | `/tmp/kcd-bt-spike/spike -mode=list` reported `paired devices: 0` in this execution context. No target was supplied to SDP. |
+| IOBluetooth power query / `KCD_BT_HW=1` probe | Fail in this context | `-mode=power` returned `controller power state: 0`; `TestHardwareBridge` stopped at `Probe: macbridge: Bluetooth controller is powered off`. System Settings state could not be independently checked here. |
+| `go test ./internal/bluetooth/...` | Fail on current working tree | `darwinPlatform` does not implement the newly added `platform.Status` method. |
+| `go test -count=1 ./internal/bluetooth/macbridge` | Fail on current working tree | `IncomingSupportVerified` is redeclared in `incoming.go` and `bridge_darwin.go`. |
+| Targeted daemon Bluetooth tests | Fail on current working tree | Build stops on the missing Darwin `Status` implementation. |
+| `go vet ./...` | Fail on current working tree | Same missing Darwin `Status` implementation. |
+| Darwin arm64 build | Fail on current working tree | Same missing Darwin `Status` implementation. |
+| Darwin amd64 build | Fail on current working tree | Duplicate `IncomingSupportVerified`. |
+
+Before the working-tree status API changes appeared, the focused Bluetooth and
+daemon tests and targeted vet completed successfully. Do not treat those cached
+passes as verification of the later tree. No SDP query, RFCOMM dial, MTU test,
+daemon connect/pair, or Android log inspection ran. The current failures and
+ADB sandbox limitation are also recorded in `bridge.md`. No incoming or
+recovery row is passed.
+
+### Final-tree reconciliation — OpenCode
+
+The compile failures in the Mac preflight above were from a mid-write tree: the
+`Status` API and incoming constants were still being added while Codex ran.
+After the final commits, the Linux suite, vet, lint, Linux build, and Darwin
+arm64/amd64 builds all pass, and `darwinPlatform` implements `Status`. Codex
+should re-sync the final commit and rerun the preflight before recording any
+native result.
+
+The ADB failure was a sandbox limitation (`smartsocket` listener denied), not an
+adb install problem; run `adb` from a normal Terminal. The zero paired devices /
+controller power 0 reading means the radio or phone was not visible in that
+execution context. No native Bluetooth row has passed.
