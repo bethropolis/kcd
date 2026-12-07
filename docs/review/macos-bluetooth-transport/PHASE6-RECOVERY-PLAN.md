@@ -79,7 +79,7 @@ Verified statically in this checkout:
 
 | Fact | Evidence |
 |---|---|
-| Owner loss already marks the transport unavailable, fails pending dials, and closes live links without touching LAN. | `internal/bluetooth/manager.go:571-601` (`handleOwnerLoss`) |
+| Owner loss already marks the transport unavailable, fails the waiters for pending dials, and closes live links without touching LAN. | `internal/bluetooth/manager.go:571-601` (`handleOwnerLoss`) |
 | Re-registration is single-flight and bounded to five attempts with a 200 ms doubling backoff, then stops. | `internal/bluetooth/manager.go:603-648` (`scheduleReregister`) |
 | Re-registration only runs when `!m.available`; a wake while still marked available does not re-publish. | `internal/bluetooth/manager.go:603-607` |
 | `registerProfile` records availability only if the owner generation still matches. | `internal/bluetooth/manager.go:471-510` |
@@ -304,8 +304,9 @@ In `internal/bluetooth/manager.go`:
    platform generation context, not only `lifecycleCtx`, so `Down` aborts an
    in-flight publish instead of letting it add an SDP record after power-off.
    Read the current platform context at the start of each attempt; do not reuse
-   a canceled generation context after an `Up`. `Close` cancels `lifecycleCtx`,
-   which cancels the platform context.
+   a canceled generation context after an `Up`. Stop the retry series when that
+   platform context ends; the next `Up` starts a fresh series. `Close` cancels
+   `lifecycleCtx`, which cancels the platform context.
 
    If a new event arrives while an attempt is running, record the newest
    generation and run one follow-up attempt after the current one returns. Do
@@ -381,7 +382,7 @@ Exactly-once evidence:
 - Android discovers the service after each re-publish without a daemon restart.
 
 If macOS cannot remove an old record reliably, do not add a second one. Fail the
-attempt, stay unavailable, and open a scope question (see §11). A duplicate SDP
+attempt, stay unavailable, and open a scope question (see §12). A duplicate SDP
 record is worse than a visible unavailable state because Android may select the
 stale channel.
 
@@ -440,10 +441,11 @@ Change `internal/daemon/bluetooth.go` and `transport_env.go`:
    })
    ```
 
-   `parkBluetoothReconnects` calls `dev.PokeReconnect()` for every paired,
-   offline, Bluetooth-address device. A parked loop wakes, sees
-   `bluetoothAvailable() == false`, and exits; no new dials and no idle timers
-   while the radio is off.
+   `parkBluetoothReconnects` calls `dev.PokeReconnect()` only for paired,
+   offline, Bluetooth-address devices that are actually `Reconnecting()`. A
+   parked loop wakes, sees `bluetoothAvailable() == false`, and exits; no new
+   dials and no idle timers while the radio is off. Do not leave a wake token on
+   a device with no loop, because it would bypass the next loop's first backoff.
 
    `resumeBluetoothReconnects` mirrors `StartBluetoothReconnects`:
 
@@ -479,6 +481,14 @@ Change `internal/daemon/bluetooth.go` and `transport_env.go`:
    This prevents a power-off from leaving a timer/retry loop paging an absent
    radio. It does not add a timer.
 
+   Close the park/resume handoff race: when a loop exits because availability
+   dropped, its deferred cleanup checks once more. If availability has already
+   returned and the device is still paired, offline, and Bluetooth-addressed, it
+   starts exactly one replacement loop. Without that check, a resume that
+   arrives while the old loop is finishing can see `Reconnecting()==true`, poke
+   a loop that is already returning, and leave the device offline until the next
+   external event.
+
 5. Startup ordering:
 
    - Keep `env.StartBluetoothReconnects(ctx)` after `runTransport`.
@@ -508,7 +518,7 @@ contract is preserved:
 | Prefer | Healthy Bluetooth link | Bluetooth off | Bluetooth returns while LAN is healthy |
 |---|---|---|---|
 | `lan` (default) | A LAN sighting may replace it after the flap threshold; the one-shot LAN probe runs for non-manual links. | Link closes; LAN remains; BT loops park. | Do not preempt LAN. Only offline BT devices resume. A later BT session is again subject to the LAN probe. |
-| `bluetooth` | Keep the link; discovery does not replace it inside the flap threshold. | Link closes; LAN remains reachable; BT loops park. | Do not preempt a healthy LAN session in Phase 6. If the device is offline, resume BT. Whether a returning radio should preempt healthy LAN is an open product question (§11). |
+| `bluetooth` | Keep the link; discovery does not replace it inside the flap threshold. | Link closes; LAN remains reachable; BT loops park. | Do not preempt a healthy LAN session in Phase 6. If the device is offline, resume BT. Whether a returning radio should preempt healthy LAN is an open product question (§12). |
 | `last` | Keep the last winning transport. | If Bluetooth dropped, the normal reconnect path applies; LAN remains available. | Do not preempt a healthy LAN session. Resume only when the device is offline and its last transport/address calls for Bluetooth. |
 
 Additional rules:
@@ -608,6 +618,7 @@ secondary signal, but it must not be flaky.
 | `TestResumePokesParkedLoop` | A paired offline BT device with an active loop receives a `ReconnectWake`; no second loop starts. |
 | `TestResumeStartsLoopWhenNotRunning` | A paired offline BT device with no loop starts exactly one loop after availability returns. |
 | `TestParkPokesLoopsOnPowerOff` | A parked loop wakes, sees unavailable, and exits without dialling. |
+| `TestResumeDuringParkExitStartsOneLoop` | Availability returns while the old loop is returning; emit the availability transition. | Exactly one replacement loop starts; no lost wake, no duplicate loop. |
 | `TestNoDialWhileUnavailable` | `DialBluetooth`/reconnect returns `ErrUnavailable`; no fake `Connect` call. |
 | `TestRecoveryDoesNotPreemptLAN` | A connected LAN device is not disconnected or redialled by a Bluetooth availability transition under each `prefer` value. |
 | `TestNoDuplicateStartupReconnect` | Initial registration success plus `StartBluetoothReconnects` produces one dial attempt per target, not two. |
@@ -698,7 +709,20 @@ state which commands ran, on which host, and which rows remain unrun.
 | Duplicate lifecycle events | Coalesce at source and generation level; exactly one registration/wake. | Stable counters; no SDP duplicates. | `TestUpRegistersOnce`; R12. |
 | No reliable macOS source | Stop; do not poll; document restart-required limitation. | Phase 6 not claimed. | Phase 0 #8 gate failure. |
 
-## 10. Ordered checklist
+## 10. Explicit non-claims
+
+- No macOS framework was loaded, no IOBluetooth selector was called, and no
+  controller, sleep/wake, or RFCOMM behavior was observed while writing this
+  plan.
+- No Android phone, BlueZ daemon, or system bus was used.
+- No test suite or build was run for this plan.
+- All macOS API names, selectors, notification names, and callback orders above
+  are candidates and remain unverified until Phase 0 #8 / Phase 3–5 evidence
+  exists.
+- Phase 6 is not complete, not approved, and must not be reported as working
+  until the native matrix in §8.3 is filled with real evidence.
+
+## 11. Ordered checklist
 
 1. **Gate audit.** Read Phase 0 #8, Phase 3, Phase 4, and Phase 5 evidence in
    `IMPLEMENTATION.md`; confirm the launch context, event source, incoming
@@ -742,7 +766,7 @@ state which commands ran, on which host, and which rows remain unrun.
     and the gate evidence are reviewed. Do not commit or push without the
     user's direction.
 
-## 11. Open questions
+## 12. Open questions
 
 1. Which exact macOS API reliably reports controller power changes from the
    supported launch context? `IOBluetoothHostController`, an IOKit HCI interest
@@ -780,16 +804,3 @@ state which commands ran, on which host, and which rows remain unrun.
 12. Should `Available()` expose a reason/state for diagnostics, or is the
     transition log sufficient until Phase 7? Adding an unused accessor would
     violate the no-dead-code rule.
-
-## 12. Explicit non-claims
-
-- No macOS framework was loaded, no IOBluetooth selector was called, and no
-  controller, sleep/wake, or RFCOMM behavior was observed while writing this
-  plan.
-- No Android phone, BlueZ daemon, or system bus was used.
-- No test suite or build was run for this plan.
-- All macOS API names, selectors, notification names, and callback orders above
-  are candidates and remain unverified until Phase 0 #8 / Phase 3–5 evidence
-  exists.
-- Phase 6 is not complete, not approved, and must not be reported as working
-  until the native matrix in §8.3 is filled with real evidence.

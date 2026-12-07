@@ -102,7 +102,19 @@ only has to produce a raw `net.Conn` and call `deliverConn`.
 | `internal/daemon/bluetooth.go` — `startBluetooth` / `DialBluetooth` | Already platform-neutral. It logs `ErrUnsupported` at info and continues LAN; other errors are warnings. | No change. | No change; verify the macOS errors are clear and non-fatal. |
 | `internal/doctor/doctor.go` — `checkBluetoothConfig` | Names the backend and treats `ErrUnsupported` as optional. | No change. | `Probe` becomes meaningful; doctor text must say outgoing-only until Phase 5. |
 
-### 2.2 Target Darwin backend shape (Phase 4; sketched here so Phase 3 lands the right primitives)
+### 2.2 Method-by-method mapping
+
+| `platform` method | Phase 3 | Phase 4/5 macOS implementation |
+|---|---|---|
+| `Export(*profile)` | Unsupported stub remains. | No D-Bus object to export; return nil or remember the shared profile for Phase 5. |
+| `Register(ctx)` | Unsupported stub remains. | Phase 4: require bridge open + controller powered; set available only after success. Phase 5: publish the SDP record and register incoming notifications. No timer. |
+| `Unregister(ctx)` | Unsupported stub remains. | Remove the SDP record/incoming notification (Phase 5), stop new dials, honor `ctx`, idempotent. |
+| `Unexport()` | Unsupported stub remains. | Release any remembered profile; no-op otherwise. |
+| `WatchOwner(ctx)` | Unsupported stub remains. | Phase 4: emit the initial controller-power fact once; Phase 6: controller power/sleep/wake notifications. Never poll. |
+| `Dial(ctx, address)` | Unsupported stub remains. | Look up the device, require `isPaired` `[u]`, perform SDP, open RFCOMM, deliver the `net.Conn`; honor `ctx` and never deliver after cancellation. |
+| `Close()` | Unsupported stub remains. | Close all channels, remove SDP/notifications, stop the run loop, release the delegate, bounded shutdown. |
+
+### 2.3 Target Darwin backend shape (Phase 4; sketched here so Phase 3 lands the right primitives)
 
 ```go
 // internal/bluetooth/platform_darwin.go (Phase 4 replacement, sketch)
@@ -187,11 +199,11 @@ is recommended because of the test/lint split.
 | `internal/bluetooth/macbridge/queue.go` | none | `jobQueue`, `lifecycle`, `callbackTable`; cancellation, close, FIFO, no callback after close. |
 | `internal/bluetooth/macbridge/rfcommconn.go` | none | `channel` interface, `rfcommConn` implementing `net.Conn`; bounded read queue, overflow close, write chunking, deadlines. |
 | `internal/bluetooth/macbridge/runloop.go` | none | `loop` interface used by the bridge and by fakes; `loopState` lifecycle. |
-| `internal/bluetooth/macbridge/objc_darwin.go` | darwin | Framework loading, class/selector cache, typed `send` helpers, `NSString` conversion, retain/release, autorelease-pool helpers. |
+| `internal/bluetooth/macbridge/objc_darwin.go` | darwin | Framework loading, class/selector cache, typed `send` helpers, `NSString` `[u]` conversion, retain/release, autorelease-pool helpers. |
 | `internal/bluetooth/macbridge/runloop_darwin.go` | darwin | `runtime.LockOSThread`, `CFRunLoopRun` `[u]`, job posting, stop/join, shutdown ordering. |
-| `internal/bluetooth/macbridge/delegate_darwin.go` | darwin | Delegate class registration, package-level callback functions, dispatch into the callback table. |
-| `internal/bluetooth/macbridge/iobluetooth_darwin.go` | darwin | Device lookup, paired list, bond check, SDP query/channel discovery, RFCOMM open/close, MTU, writes. |
-| `internal/bluetooth/macbridge/bridge_darwin.go` | darwin | `Bridge`, `Open`, `Close`, `Probe`, `PairedDevices`, `Dial`; the only API `platform_darwin.go` imports. |
+| `internal/bluetooth/macbridge/delegate_darwin.go` | darwin | Phase 3: delegate class registration, package-level callback functions, dispatch into the callback table. |
+| `internal/bluetooth/macbridge/iobluetooth_darwin.go` | darwin | Phase 4/5: device lookup, paired list, bond check, SDP query/channel discovery, RFCOMM open/close, MTU, writes. Phase 3 adds only a read-only paired-device helper if the Mac bridge test needs it. |
+| `internal/bluetooth/macbridge/bridge_darwin.go` | darwin | Phase 3: `Bridge`, `Open`, `Close`; Phase 4: `Probe`, `PairedDevices`, `Dial`. The only API `platform_darwin.go` imports. |
 | `internal/bluetooth/macbridge/*_test.go` | mixed | Untagged tests for address/queue/rfcommconn; Darwin-only, env-gated hardware test. |
 
 Import direction: `internal/bluetooth` (platform) → `macbridge` → `purego`/`internal/log`. `macbridge` never imports `internal/bluetooth`, so there is no cycle
@@ -226,9 +238,9 @@ variadic `objc_msgSend` `[u]` wrapper, except for the hot write path (§4.3).
 - Cache every selector with `objc.RegisterName` `[u]`; the call takes the global
   Objective-C lock, so never call it per packet or per callback.
 - A zero `GetClass`/`RegisterName` result is a typed error naming the missing
-  symbol. Never pass 0 to `objc_msgSend`.
-- `objc.GetClass("IOBluetoothDevice")` returning 0 is a valid "framework not
-  usable" result, not a reason to synthesize a device.
+  symbol. Never pass 0 to `objc_msgSend` `[u]`.
+- `objc.GetClass("IOBluetoothDevice")` `[u]` returning 0 is a valid "framework
+  not usable" result, not a reason to synthesize a device.
 
 ### 4.3 Typed sends
 
@@ -258,7 +270,8 @@ func (a *objcAPI) sendVoid(obj objc.ID, sel objc.SEL, args ...any)
 - `BOOL` `[u]` returns (`isPaired` `[u]`, `isConnected` `[u]`) are signed
   `char`; read them with `int8`, not Go `bool` (Go `bool` encodes as `B`).
 - `IOReturn` `[u]` / `kern_return_t` `[u]` is `int32`; `BluetoothRFCOMMChannelID` `[u]`
-  is `uint8`; `NSInteger`/`NSUInteger` map to `int`/`uint` on 64-bit.
+  is `uint8`; `NSInteger` `[u]` / `NSUInteger` `[u]` map to `int`/`uint` on
+  64-bit.
 - `NSString` `[u]` conversion: create with
   `+[NSString stringWithUTF8String:]` `[u]` from a `syscall.BytePtrFromString`
   buffer kept alive through the call; read with `-[NSString UTF8String]` `[u]`
@@ -274,6 +287,7 @@ Use one class, registered once with `objc.RegisterClass` `[u]`:
 ```go
 const delegateClassName = "KCDBluetoothDelegate" // candidate; no collision expected
 
+// Every class and selector below is a Phase 0 candidate ([u]).
 methods := []objc.MethodDef{
     {Cmd: sel("rfcommChannelOpenComplete:status:"), Fn: cbOpen},
     {Cmd: sel("rfcommChannelClosed:"), Fn: cbClosed},
@@ -379,9 +393,11 @@ go func() {
 - Use `CFRunLoopGetCurrent` `[u]` on that thread; never `CFRunLoopGetMain` `[u]`
   for the daemon.
 - Job posting, primary design: `CFRunLoopPerformBlock` `[u]` with a block created
-  by `objc.NewBlock` `[u]`, then `CFRunLoopWakeUp` `[u]`. The block drains a
-  mutex-guarded FIFO queue. This avoids a `CFRunLoopSourceContext` `[u]` struct
-  layout and its ABI risk. Phase 0 must prove:
+  by `objc.NewBlock` `[u]`, then `CFRunLoopWakeUp` `[u]`. The Go function passed
+  to `NewBlock` has signature `func(objc.Block)`; that is the zero-argument
+  `void(^)(void)` block shape `[u]`. The block drains a mutex-guarded FIFO
+  queue. This avoids a `CFRunLoopSourceContext` `[u]` struct layout and its ABI
+  risk. Phase 0 must prove:
   - the block is retained by `CFRunLoopPerformBlock` `[u]` until execution, or
     the bridge holds a reference until the drain completes;
   - a block posted before `CFRunLoopRun` `[u]` starts still executes;
@@ -392,8 +408,8 @@ go func() {
   sticky, so a signal before the loop starts is not lost. The context struct is
   10 pointer-sized fields on 64-bit; verify the layout against the SDK before
   use. Prefer the block design unless Phase 0 disproves it.
-- Do not use `CFRunLoopRunInMode` with a short timeout as a polling loop. That
-  violates the no-polling rule.
+- Do not use `CFRunLoopRunInMode` `[u]` with a short timeout as a polling loop.
+  That violates the no-polling rule.
 - If `CFRunLoopRun` `[u]` returns unexpectedly, mark the bridge failed, wake all
   pending operations with an error, close links, and let the manager fall back
   to LAN.
@@ -740,7 +756,7 @@ was used. The only checks that executed for this document were file reads and
 
 | Rule | How this design enforces it |
 |---|---|
-| **No security weakening** | Never run `tccutil reset`, change SIP, add broad entitlements, request root, or install a privileged helper. Permission is whatever the chosen launch context grants; denial is reported. The app-bundle question is a product decision, not a silent requirement. |
+| **No security weakening** | Never change SIP, add broad entitlements, request root, install a privileged helper, or reset TCC for the daemon/globally. (The Phase 0 spike may reset only its own throwaway probe bundle ID, as its report documents.) Permission is whatever the chosen launch context grants; denial is reported. The app-bundle question is a product decision, not a silent requirement. |
 | **No polling** | The run loop blocks; jobs wake it with `CFRunLoopPerformBlock` `[u]`/`CFRunLoopWakeUp` `[u]`. No scan loop, no idle ticker, no keepalive. Timers exist only for active operation deadlines. Phase 6 uses OS notifications, not polling. |
 | **No fabricated state** | Every getter returns `(value, error)`/`ok`; an empty paired-device list is not proof of permission; `Available` becomes true only after `Register` succeeds; `Probe` reports only measured facts; a missing SDP record/channel is an error, never a guessed channel; no synthesized links or identities. |
 | **No CGO** | All new Darwin code uses `purego`/`purego/objc`; no `import "C"`. CI builds `CGO_ENABLED=0` for Darwin and Linux. `go list -deps` checks for `runtime/cgo`. |
@@ -861,11 +877,12 @@ Do not silently substitute a different selector.
 9. Add `delegate_darwin.go`: register the class once, implement the confirmed
    callback signatures, wire the callback table, and enforce no callback after
    release.
-10. Add `iobluetooth_darwin.go` primitives needed by Phase 4 (device lookup,
-    paired list, SDP, open) behind exported `Bridge` methods; keep raw pointers
-    unexported.
-11. Add `bridge_darwin.go` with `Open`, `Close`, `Probe`, `PairedDevices`; keep
-    `Dial` in Phase 4 unless the bridge test needs it.
+10. Add `iobluetooth_darwin.go` **in Phase 4**: device lookup, paired list, SDP,
+    open, and bond check behind exported `Bridge` methods; keep raw pointers
+    unexported. In Phase 3, add only a read-only paired-device helper if the Mac
+    bridge test needs one.
+11. Add `bridge_darwin.go` with `Open` and `Close` in Phase 3; add `Probe`,
+    `PairedDevices`, and `Dial` in Phase 4.
 12. Add the env-gated Darwin hardware test; run the Mac bridge suite 100 times
     and record thread/encoding evidence.
 13. Leave `platform_darwin.go` on the unsupported stub for Phase 3. Do not let
