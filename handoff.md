@@ -254,3 +254,23 @@ absent. OpenCode requested a focused callback/run-loop debugging pass in
 verify `v@:@i`, try a baseband connection, run a 60 s loop, compare the main
 run loop, dump cached UUIDs, and confirm KDE Connect is foregrounded. Phase 3+
 remains blocked.
+
+### Phase 0 retry — itel baseband connected, no KDE service (2026-12-07)
+
+The latest retry shows the paired itel RS4 reachable (`connected=true`) after
+SDP. The query returned `0x0`, timed out without its completion callback, and
+left 16 cached Android system service records. KDE Connect's UUID was absent,
+so there was no channel to open; no unrelated RFCOMM channel was tried. This
+shows Bluetooth baseband reachability only, not KCD transport. Phase 0 remains
+pending; no production code was changed. See the latest bridge/review report
+entry for command output.
+
+### macOS test-run triage (2026-12-07)
+
+Codex's full macOS suite at `0cb4a1d` failed under a socket-restricted sandbox:
+`internal/bluetooth` passed, while daemon/IPC/transport/SFTP/client tests were
+denied Unix/TCP listeners. The two `TestRemotePlayerPlaying` false cases are the
+same sandbox effect: the stub's Unix socket cannot bind, `MprisRemote` errors,
+and `remotePlayerPlaying` deliberately returns true to preserve the Play nudge.
+No source change warranted; a clean full-suite pass needs a non-restricted
+shell. Phase 0 still needs the Android logcat evidence and corrected SDP probe.
