@@ -423,6 +423,13 @@ func cstr(s string) unsafe.Pointer {
 	return unsafe.Pointer(p)
 }
 
+// nsString builds an NSString for selectors such as
+// deviceWithAddressString:, which does not accept a C string.
+func nsString(s string) objc.ID {
+	return objc.Send[objc.ID](objc.ID(objc.GetClass("NSString")),
+		objc.RegisterName("stringWithUTF8String:"), cstr(s))
+}
+
 func load() {
 	ioBT, err := purego.Dlopen("/System/Library/Frameworks/IOBluetooth.framework/IOBluetooth",
 		purego.RTLD_NOW|purego.RTLD_GLOBAL)
@@ -549,7 +556,7 @@ func sdpUUID(uuid [16]byte) objc.ID {
 // selector is unavailable. It must run on the locked run-loop thread.
 func sdp(addr string) {
 	dev := objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
-		objc.RegisterName("deviceWithAddressString:"), cstr(addr))
+		objc.RegisterName("deviceWithAddressString:"), nsString(addr))
 	if dev == 0 {
 		fatal("deviceWithAddressString: returned nil")
 	}
@@ -589,7 +596,7 @@ func sdp(addr string) {
 
 func open(addr string, channelID int) {
 	dev := objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
-		objc.RegisterName("deviceWithAddressString:"), cstr(addr))
+		objc.RegisterName("deviceWithAddressString:"), nsString(addr))
 	if dev == 0 {
 		fatal("deviceWithAddressString: returned nil")
 	}
@@ -1377,3 +1384,26 @@ ADB was retried: the server still cannot bind port 5037 (`Operation not
 permitted`), so logcat remains unavailable. IOBluetooth still reports zero
 paired devices and power state 0. No SDP/RFCOMM query ran and no native
 Bluetooth row passed.
+
+## Corrected SDP probe rerun — Codex (2026-12-08)
+
+Synced the single-file Appendix A source from the current tree and attempted
+the prescribed probe. The first run crashed before a Bluetooth request because
+that source passed a C string to `deviceWithAddressString:`. Fixed the sample
+to create an `NSString`, rebuilt it, and retried. The rebuilt device list still
+shows `paired devices: 0`. The SDP run reports:
+
+```text
+device paired=false connected=false
+querying all services
+performSDPQuery ret=0x0
+run-loop timeout; stopping
+```
+
+No completion callback or service-record output arrived. Because this process
+does not see the target as OS-paired, this run does not establish whether KDE
+Connect advertises either UUID; do not infer Android service state from it.
+No RFCOMM channel was opened. The user-reported Terminal run that received
+`sdpQueryComplete status=0` is a separate successful callback observation; the
+current sandboxed run could not reproduce it. See `bridge.md` for the exact
+context and next blocker.
