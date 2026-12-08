@@ -435,6 +435,10 @@ func (b *Bridge) openChannel(dial *dialState, device objc.ID, channelID uint8) {
 		return
 	}
 	if channel != 0 {
+		// openRFCOMMChannelAsync returns an autoreleased channel object. Hold
+		// it until the callback (or cancellation) so the delegate is not lost
+		// to an autorelease-pool drain.
+		b.api.cache.retain(channel)
 		dial.setChannel(uintptr(channel))
 	}
 }
@@ -452,6 +456,15 @@ func (b *Bridge) handleOpenComplete(channel objc.ID, status int32) {
 	dial := b.openDial
 	b.openDial = nil
 	b.mu.Unlock()
+	if dial != nil {
+		// Release the open-time channel retain unless ownership is transferred
+		// to the RFCOMMConn below.
+		defer func() {
+			if ch := objc.ID(dial.takeChannel()); ch != 0 {
+				b.api.cache.release(ch)
+			}
+		}()
+	}
 	if b.closed.Load() {
 		// A channel can complete during shutdown after the pending dial was
 		// abandoned; close it instead of installing it.
@@ -517,7 +530,15 @@ func (b *Bridge) handleOpenComplete(channel objc.ID, status int32) {
 	}
 
 	device := objc.ID(dial.takeDevice())
+	// Take the open-time retain; newChannelConn retains its own reference.
+	pre := objc.ID(dial.takeChannel())
+	if pre != 0 {
+		channel = pre
+	}
 	raw, err := b.newChannelConn(channel, mtu, dial.canonical, device)
+	if pre != 0 {
+		b.api.cache.release(pre)
+	}
 	if err != nil {
 		b.claims.Release(dial.canonical, uintptr(channel))
 		b.api.closeChannel(channel)
@@ -567,7 +588,7 @@ func (b *Bridge) newChannelConn(channel objc.ID, mtu int, address string, device
 	return conn, nil
 }
 
-func (b *Bridge) forgetChannel(id uintptr) {
+func (b *Bridge) forgetChannel(id uintptr) bool {
 	b.callbacks.unregister(id)
 	b.mu.Lock()
 	address, device, known := dropChannel(b.conns, b.channels, b.devices, id)
@@ -581,6 +602,7 @@ func (b *Bridge) forgetChannel(id uintptr) {
 	if address != "" {
 		b.claims.Release(address, id)
 	}
+	return known
 }
 
 func (b *Bridge) handleData(channel objc.ID, data []byte) {
@@ -660,8 +682,12 @@ func (b *Bridge) closeDialChannel(dial *dialState) {
 	b.clearSDPDial(dial)
 	b.clearOpenDial(dial)
 	if channel := objc.ID(dial.takeChannel()); channel != 0 {
-		b.forgetChannel(uintptr(channel))
+		known := b.forgetChannel(uintptr(channel))
 		b.api.closeChannel(channel)
+		if !known {
+			// Not an installed link; drop the open-time retain.
+			b.api.cache.release(channel)
+		}
 	}
 }
 
