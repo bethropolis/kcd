@@ -2221,3 +2221,33 @@ reference into the link, and release it on cancellation/failure. Rebuild and
 retry; expect `macbridge: dial RFCOMM open complete status=0` followed by the
 KDE Connect handshake. If KDE Connect still holds a stale socket from the
 previous probe/daemon attempts, restart the KDE Connect app once.
+
+## RFCOMM open returns a channel but no delegate callback — OpenCode (2026-12-08)
+
+Latest daemon trace:
+
+```text
+macbridge: dial RFCOMM open start {"channel": 4}
+macbridge: dial RFCOMM open returned {"channel": true}
+... 15s later ...
+macbridge: dial failed {"error": "context deadline exceeded"}
+```
+
+No `RFCOMM open callback` line. So macOS created the channel object but the
+phone never completed the RFCOMM open. The probe's first open succeeded, then a
+second open timed out; that matches the Android KDE Connect server keeping the
+first probe's socket in its `sockets` map and treating later opens from the same
+device as duplicates/stale.
+
+Next test, in this exact order:
+1. Force-stop KDE Connect on the phone, reopen it, confirm its Bluetooth toggle
+   is on and keep it foregrounded. **Do not run the probe first.**
+2. Rebuild `cmd/kcd` at `3ee7287` or newer; restart the daemon with
+   `--log-level debug`.
+3. Run only `connect --bluetooth 54:21:A9:E3:7D:18` and paste the
+   `RFCOMM open returned` / `RFCOMM open callback` lines.
+If it still shows `returned channel=true` with no callback, reboot the phone's
+Bluetooth (or the phone) and retry once. If it then works, the issue is Android
+server state, not the daemon.
+
+The open-time channel retain is still correct and stays.
