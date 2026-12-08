@@ -480,16 +480,34 @@ func channelClosed(_ objc.ID, _ objc.SEL, channel objc.ID) {
 
 func sdpQueryComplete(_ objc.ID, _ objc.SEL, device objc.ID, status int32) {
 	fmt.Printf("callback sdpQueryComplete status=%d device=%#x\n", status, uintptr(device))
-	fmt.Printf("  connected=%v cached_service_records=%d\n",
-		objc.Send[int8](device, objc.RegisterName("isConnected")) != 0,
-		objc.Send[uint](objc.Send[objc.ID](device, objc.RegisterName("getServiceRecords")),
-			objc.RegisterName("count")))
-	records := objc.Send[objc.ID](device, objc.RegisterName("getServiceRecords"))
-	n := objc.Send[uint](records, objc.RegisterName("count"))
-	for i := uint(0); i < n; i++ {
-		rec := objc.Send[objc.ID](records, objc.RegisterName("objectAtIndex:"), i)
-		fmt.Printf("  service[%d] %s\n", i,
-			cstrings.NSStringToString(objc.Send[objc.ID](rec, objc.RegisterName("description"))))
+	fmt.Printf("  connected=%v\n", objc.Send[int8](device, objc.RegisterName("isConnected")) != 0)
+	// getServiceRecords is not an IOBluetoothDevice selector; use the
+	// documented per-UUID lookup first, then services for a full dump.
+	standard := [16]byte{0x18, 0x5f, 0x3d, 0xf4, 0x32, 0x68, 0x4e, 0x3f,
+		0x9f, 0xca, 0xd4, 0xd5, 0x05, 0x99, 0x15, 0xbd}
+	reversed := [16]byte{0xbd, 0x15, 0x99, 0x05, 0xd5, 0xd4, 0xca, 0x9f,
+		0x3f, 0x4e, 0x68, 0x32, 0xf4, 0x3d, 0x5f, 0x18}
+	for _, bytes := range [][16]byte{standard, reversed} {
+		uuid := sdpUUID(bytes)
+		record := objc.Send[objc.ID](device, objc.RegisterName("getServiceRecordForUUID:"), uuid)
+		fmt.Printf("  uuid=%x record=%#x\n", bytes, uintptr(record))
+		if record != 0 {
+			var channel uint8
+			chStatus := objc.Send[int32](record, objc.RegisterName("getRFCOMMChannelID:"),
+				unsafe.Pointer(&channel))
+			fmt.Printf("    getRFCOMMChannelID status=%d channel=%d\n", chStatus, channel)
+		}
+	}
+	if objc.Send[int8](device, objc.RegisterName("respondsToSelector:"),
+		objc.RegisterName("services")) != 0 {
+		services := objc.Send[objc.ID](device, objc.RegisterName("services"))
+		n := objc.Send[uint](services, objc.RegisterName("count"))
+		fmt.Printf("  services=%d\n", n)
+		for i := uint(0); i < n; i++ {
+			rec := objc.Send[objc.ID](services, objc.RegisterName("objectAtIndex:"), i)
+			fmt.Printf("    %s\n",
+				cstrings.NSStringToString(objc.Send[objc.ID](rec, objc.RegisterName("description"))))
+		}
 	}
 	if runLoopRef != 0 {
 		cfRunLoopStop(runLoopRef)
@@ -527,17 +545,11 @@ func sdpUUID(uuid [16]byte) objc.ID {
 		unsafe.Pointer(&uuid[0]), uint(len(uuid)))
 }
 
-func deviceForAddress(addr string) objc.ID {
-	address := objc.Send[objc.ID](objc.ID(objc.GetClass("NSString")),
-		objc.RegisterName("stringWithUTF8String:"), cstr(addr))
-	return objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
-		objc.RegisterName("deviceWithAddressString:"), address)
-}
-
-// sdp queries all services, or both KDE Connect UUID byte orders if the
-// one-argument selector is unavailable. It must run on the locked run-loop thread.
+// sdp queries all services, or the KDE Connect UUID if the one-argument
+// selector is unavailable. It must run on the locked run-loop thread.
 func sdp(addr string) {
-	dev := deviceForAddress(addr)
+	dev := objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
+		objc.RegisterName("deviceWithAddressString:"), cstr(addr))
 	if dev == 0 {
 		fatal("deviceWithAddressString: returned nil")
 	}
@@ -576,7 +588,8 @@ func sdp(addr string) {
 }
 
 func open(addr string, channelID int) {
-	dev := deviceForAddress(addr)
+	dev := objc.Send[objc.ID](objc.ID(objc.GetClass("IOBluetoothDevice")),
+		objc.RegisterName("deviceWithAddressString:"), cstr(addr))
 	if dev == 0 {
 		fatal("deviceWithAddressString: returned nil")
 	}
@@ -1344,3 +1357,23 @@ the doctor helpers reloaded `config.DefaultConfigPath()`. Fixed in `7cfb9ae`;
 and the config/cert/TCP/SFTP/Bluetooth checks use it. Added a selected-path
 regression test. Rerun the controller-off check with an enabled temporary
 config to exercise the real probe failure.
+
+### Doctor config-path retest — Codex (2026-12-08)
+
+Retested on HEAD `ce12341`, macOS 27.2.1 (26B131), Go 1.27.4 darwin/arm64.
+`go test -count=1 ./internal/doctor` passes, `go vet ./...` passes, and
+`CGO_ENABLED=0 go build -o /tmp/kcd-native-current ./cmd/kcd` produced a Mach-O
+arm64 executable.
+
+Both `/tmp/kcd-native-current --config /tmp/kcd-bt-enabled.toml doctor` and
+`KCD_CONFIG=/tmp/kcd-bt-enabled.toml /tmp/kcd-native-current doctor` now honor
+the temporary config: `config file readable` passes, the TCP probe uses port
+1740, and `Bluetooth (IOBluetooth)` fails with the actionable reason
+`Bluetooth controller is powered off`. The doctor command exits 1 overall
+because daemon IPC and TCP/UDP socket probes are denied by this shell; the
+Bluetooth controller-off result itself is correctly reported.
+
+ADB was retried: the server still cannot bind port 5037 (`Operation not
+permitted`), so logcat remains unavailable. IOBluetooth still reports zero
+paired devices and power state 0. No SDP/RFCOMM query ran and no native
+Bluetooth row passed.
