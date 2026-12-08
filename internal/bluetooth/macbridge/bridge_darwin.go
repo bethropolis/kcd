@@ -199,7 +199,7 @@ func (b *Bridge) Dial(ctx context.Context, canonical string) (net.Conn, error) {
 
 	b.logger.Debug("macbridge: dial start", log.String("address", canonical))
 	dial := newDialState(ctx, canonical)
-	if err := b.loop.Post(func() { b.startDial(dial) }); err != nil {
+	if err := b.loop.PostBeforeRun(func() { b.startDial(dial) }); err != nil {
 		return nil, err
 	}
 	conn, err := awaitDial(ctx, b.loop.Done(), dial, func() { b.cancelDial(dial) })

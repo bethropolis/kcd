@@ -39,6 +39,9 @@ type runLoop struct {
 	queue   *jobQueue
 	perform uintptr
 
+	preMu sync.Mutex
+	pre   []func()
+
 	startOnce  sync.Once
 	startErr   error
 	closeOnce  sync.Once
@@ -101,7 +104,25 @@ func (r *runLoop) run() {
 	r.api.cfRunLoopAddSource(ref, source, r.api.commonModes)
 
 	r.ready <- nil
-	r.api.cfRunLoopRun()
+	for {
+		r.api.cfRunLoopRun()
+		if r.lifecycle.Closed() {
+			break
+		}
+		r.preMu.Lock()
+		jobs := r.pre
+		r.pre = nil
+		r.preMu.Unlock()
+		if len(jobs) == 0 {
+			break
+		}
+		for _, fn := range jobs {
+			if r.lifecycle.Closed() {
+				break
+			}
+			fn()
+		}
+	}
 
 	r.api.cfRunLoopRemoveSource(ref, source, r.api.commonModes)
 	r.api.cfRelease(source)
@@ -129,10 +150,30 @@ func (r *runLoop) drain() {
 		pool := r.api.autoreleasePush()
 		defer r.api.autoreleasePop(pool)
 	}
+	r.preMu.Lock()
+	hasPre := len(r.pre) > 0
+	r.preMu.Unlock()
+	if hasPre {
+		// Leave the run loop so the pending IOBluetooth operation can be
+		// initiated outside a source callback, then restart it.
+		if ref := r.ref.Load(); ref != 0 {
+			r.api.cfRunLoopStop(ref)
+		}
+	}
 	r.queue.drain()
 }
 
 func (r *runLoop) Post(fn func()) error { return r.queue.post(fn) }
+
+func (r *runLoop) PostBeforeRun(fn func()) error {
+	if r.lifecycle.Closed() {
+		return ErrBridgeClosed
+	}
+	r.preMu.Lock()
+	r.pre = append(r.pre, fn)
+	r.preMu.Unlock()
+	return r.wake()
+}
 
 func (r *runLoop) PostWait(ctx context.Context, fn func()) error {
 	return r.queue.postWait(ctx, fn)
