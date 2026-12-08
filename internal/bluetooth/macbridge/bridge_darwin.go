@@ -277,12 +277,9 @@ func (b *Bridge) startDial(dial *dialState) {
 		return
 	}
 
-	if channel, err := b.resolveService(device); err == nil {
-		b.logger.Debug("macbridge: dial service cached",
-			log.String("address", dial.canonical), log.Int("channel", int(channel)))
-		b.openChannel(dial, device, channel)
-		return
-	}
+	// Android assigns the RFCOMM channel dynamically, and KDE Connect can
+	// advertise a different channel after an app restart. Always refresh SDP;
+	// macOS's cached records can point at a stale channel.
 	uuids, err := b.api.serviceUUIDs()
 	if err != nil {
 		b.finishDial(dial, nil, err)
@@ -300,23 +297,6 @@ func (b *Bridge) startDial(dial *dialState) {
 			log.String("address", dial.canonical), log.Error(err))
 		b.finishDial(dial, nil, err)
 		return
-	}
-	// Some systems answer from the cached records immediately; do not wait for
-	// the completion callback when that already worked.
-	b.mu.Lock()
-	stillPending := b.sdpDial == dial
-	b.mu.Unlock()
-	if stillPending {
-		if channel, err := b.resolveService(device); err == nil {
-			b.clearSDPDial(dial)
-			b.logger.Debug("macbridge: dial service cached after SDP",
-				log.String("address", dial.canonical), log.Int("channel", int(channel)))
-			if err := b.dialStopped(dial); err != nil {
-				b.finishDial(dial, nil, err)
-				return
-			}
-			b.openChannel(dial, device, channel)
-		}
 	}
 }
 
