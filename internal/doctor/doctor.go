@@ -24,31 +24,31 @@ type Check struct {
 	Optional bool
 }
 
-// Run performs all checks and returns their results in order.
-func Run() []Check {
+// Run performs all checks against configPath and returns their results in order.
+func Run(configPath string) []Check {
 	checks := []Check{}
 
 	// daemon running
 	daemonCheck := checkDaemon()
 	checks = append(checks, daemonCheck)
 
-	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", configuredSFTPBackend(), exec.LookPath)...)
+	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", configuredSFTPBackend(configPath), exec.LookPath)...)
 
 	// port 1716/udp open (discovery port is always 1716)
 	checks = append(checks, checkUDPPort(daemonCheck.Pass, protocol.DefaultDiscoveryPort))
 
 	// port <tcp_port>/tcp open
-	tcpPort := configuredTCPPort()
+	tcpPort := configuredTCPPort(configPath)
 	checks = append(checks, checkTCPPort(daemonCheck.Pass, tcpPort))
 
 	// config file readable
-	checks = append(checks, checkConfigFile())
+	checks = append(checks, checkConfigFile(configPath))
 
 	// cert file exists
-	checks = append(checks, checkCertFile())
+	checks = append(checks, checkCertFile(configPath))
 
 	// optional Bluetooth transport
-	checks = append(checks, checkBluetooth())
+	checks = append(checks, checkBluetooth(configPath))
 
 	return checks
 }
@@ -90,18 +90,18 @@ func desktopDependencyChecks(goos string, wayland bool, sftpBackend string, look
 	return checks
 }
 
-func configuredSFTPBackend() string {
-	cfg, err := config.Load(config.DefaultConfigPath())
+func configuredSFTPBackend(configPath string) string {
+	cfg, err := config.Load(configPath)
 	if err != nil || cfg.SFTP.Backend == "" {
 		return "auto"
 	}
 	return cfg.SFTP.Backend
 }
 
-// configuredTCPPort returns tcp_port from the on-disk config, falling back
+// configuredTCPPort returns tcp_port from the selected config, falling back
 // to the protocol default when the config is missing or unset.
-func configuredTCPPort() int {
-	cfg, err := config.Load(config.DefaultConfigPath())
+func configuredTCPPort(configPath string) int {
+	cfg, err := config.Load(configPath)
 	if err != nil || cfg.TCPPort == 0 {
 		return protocol.DefaultTCPPort
 	}
@@ -155,16 +155,15 @@ func checkTCPPort(daemonRunning bool, port int) Check {
 	return Check{Name: name, Pass: true}
 }
 
-func checkConfigFile() Check {
-	path := config.DefaultConfigPath()
+func checkConfigFile(path string) Check {
 	if _, err := os.Stat(path); err == nil {
 		return Check{Name: "config file readable", Pass: true}
 	}
 	return Check{Name: "config file readable", Detail: "not found at " + path + " (using defaults)", Pass: false}
 }
 
-func checkCertFile() Check {
-	cfg, err := config.Load(config.DefaultConfigPath())
+func checkCertFile(configPath string) Check {
+	cfg, err := config.Load(configPath)
 	if err != nil {
 		return Check{Name: "cert file exists", Detail: "could not load config: " + err.Error(), Pass: false}
 	}
@@ -174,13 +173,16 @@ func checkCertFile() Check {
 	return Check{Name: "cert file exists", Detail: "not found at " + cfg.CertFile + " (will be generated on first daemon start)", Pass: false}
 }
 
-func checkBluetooth() Check {
-	backend := bluetooth.Backend()
-	cfg, err := config.Load(config.DefaultConfigPath())
+func checkBluetooth(configPath string) Check {
+	return checkBluetoothPath(configPath, bluetooth.Backend(), bluetooth.Probe)
+}
+
+func checkBluetoothPath(configPath, backend string, probe func(context.Context, string) error) Check {
+	cfg, err := config.Load(configPath)
 	if err != nil {
 		return Check{Name: "Bluetooth (" + backend + ")", Detail: "could not load config: " + err.Error(), Pass: false}
 	}
-	return checkBluetoothConfig(cfg, backend, bluetooth.Probe)
+	return checkBluetoothConfig(cfg, backend, probe)
 }
 
 func checkBluetoothConfig(cfg *config.Config, backend string, probe func(context.Context, string) error) Check {

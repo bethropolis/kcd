@@ -13,7 +13,7 @@ var doctorCmd = &cli.Command{
 	Name:  "doctor",
 	Usage: "Check runtime dependencies and configuration",
 	Action: func(ctx context.Context, cmd *cli.Command) error {
-		checks := doctor.Run()
+		checks := doctor.Run(configPathFor(cmd))
 		useColor := os.Getenv("TERM") != "" && os.Getenv("NO_COLOR") == ""
 		green := ""
 		red := ""
