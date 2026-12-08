@@ -141,10 +141,10 @@ Record:
 
 | ID | Check | Expected | Evidence | Result |
 |---|---|---|---|---|
-| ENV-1 | `kcd doctor` runs on the Mac | Completes without a panic; prints all checks | Full output | NOT RUN |
-| ENV-2 | `CGO_ENABLED=0 go test ./...` on the Mac | Passes, or only documented native-only failures | Command + tail of output | NOT RUN |
-| ENV-3 | `go vet ./...`, `golangci-lint run` | Pass | Command + summary | NOT RUN |
-| ENV-4 | `CGO_ENABLED=0 go build ./...` and Darwin arm64/amd64 builds | Pass | Command + exit status | NOT RUN |
+| ENV-1 | `kcd doctor` runs on the Mac | Completes without a panic; prints all checks | Full output | PASS (completed; other checks failed under socket restrictions) |
+| ENV-2 | `CGO_ENABLED=0 go test ./...` on the Mac | Passes, or only documented native-only failures | Command + tail of output | FAIL in this sandbox (Unix/TCP sockets denied) |
+| ENV-3 | `go vet ./...`, `golangci-lint run` | Pass | Command + summary | PASS (vet clean; lint 0 issues, cache-write warnings) |
+| ENV-4 | `CGO_ENABLED=0 go build ./...` and Darwin arm64/amd64 builds | Pass | Command + exit status | PASS |
 | ENV-5 | `file bin/kcd` | Statically linked executable | `file` output | NOT RUN |
 | ENV-6 | `[bluetooth] enabled = false` daemon start | LAN starts; Bluetooth is not probed or loaded | Daemon log | NOT RUN |
 
@@ -170,7 +170,7 @@ selector, type encoding, and error.
 
 | ID | Check | Expected | Evidence | Result |
 |---|---|---|---|---|
-| P0-2a | List paired devices through IOBluetooth | Names and addresses match System Settings → Bluetooth | Redacted list + screenshot | NOT RUN |
+| P0-2a | List paired devices through IOBluetooth | Names and addresses match System Settings → Bluetooth | Redacted list + screenshot | BLOCKED (probe returned zero devices; controller data unavailable here) |
 | P0-2b | Include a disconnected but still-paired phone | Phone appears with `paired=true` | Output row | NOT RUN |
 | P0-2c | Compare address formats | macOS form is normalized for kcd; no duplicate/malformed address | Before/after normalization | NOT RUN |
 | P0-2d | Remove the OS bond, then list again | Phone disappears or reports `paired=false` | Before/after output | NOT RUN |
@@ -302,7 +302,7 @@ measured result to `IMPLEMENTATION.md` and, if it changes a decision, to
 
 | ID | Check | Expected | Evidence | Result |
 |---|---|---|---|---|
-| P0-8a | Controller power query while Bluetooth is on | Reports on, not an inferred value | Query output | NOT RUN |
+| P0-8a | Controller power query while Bluetooth is on | Reports on, not an inferred value | Query output | BLOCKED (API returned off; could not verify System Settings state) |
 | P0-8b | Turn Bluetooth off while a session is active | Transport becomes unavailable; live links close; LAN stays up | Log + `kcd doctor` | NOT RUN |
 | P0-8c | Turn Bluetooth back on | Profile/service re-registers or outgoing redials without daemon restart | Log + successful connect | NOT RUN |
 | P0-8d | Sleep with an active session (`pmset sleepnow`), then wake | Session recovers or fails cleanly; no daemon restart | `log stream`, connection log | NOT RUN |
@@ -319,18 +319,19 @@ measured result to `IMPLEMENTATION.md` and, if it changes a decision, to
 | CLI-1 | `[bluetooth] enabled = false`, then `kcd doctor` | `Bluetooth (IOBluetooth)` shows `disabled in config` and passes; no probe/prompt | Full output | NOT RUN |
 | CLI-2 | Enabled + backend unsupported (if applicable) | Optional (`•`) non-failure naming the backend and reason; never a green check | Full output | NOT RUN |
 | CLI-3 | Enabled + working backend | Passing check; no invented controller/permission/count fields | Full output | NOT RUN |
-| CLI-4 | Enabled + real probe error (adapter off, permission denied, bond missing) | Required failure with an actionable reason; LAN still starts | Full output + daemon log | NOT RUN |
+| CLI-4 | Enabled + real probe error (adapter off, permission denied, bond missing) | Required failure with an actionable reason; LAN still starts | Full output + daemon log | PASS for controller-off probe (other doctor checks are sandbox-blocked) |
 | CLI-5 | Daemon not running, then `kcd doctor` | Does not claim the transport is verified or unsupported from a failed local probe; other checks still run | Full output | NOT RUN |
 | CLI-6 | `kcd doctor` output privacy | No MAC address, KCD device ID, fingerprint, certificate PEM, or phone name | Output search | NOT RUN |
 | CLI-7 | `kcd devices` after a Bluetooth session | Shows `transport: bluetooth` and the `bt:` address; no OS-only devices | Output | NOT RUN |
 | CLI-8 | `kcd devices --bluetooth` | Filters as documented | Output | NOT RUN |
 | CLI-9 | `kcd status` | Unchanged by this phase; no extra Bluetooth query | Output | NOT RUN |
-| CLI-10 | `kcd bluetooth list` | Command does not exist; record whether the discovery gap remains | Command output | NOT RUN |
+| CLI-10 | `kcd bluetooth list` / `status` alias | Uses daemon-owned status IPC and reports the current OS-bonded snapshot | Command output | BLOCKED (daemon unavailable; IPC connect denied by sandbox) |
 
-Doctor currently has no daemon-owned Bluetooth status API. If CLI-3/CLI-4
-cannot distinguish permission from controller power or bond count, record that
-as a known gap instead of adding a CLI-side IOBluetooth probe: doctor would
-then answer for the wrong process/TCC identity.
+The daemon-owned Bluetooth status IPC and `kcd bluetooth list` command now
+exist. `kcd doctor` still calls the local platform probe and should not be
+treated as the daemon's status snapshot. In this run, `doctor` did not honor
+the supplied `--config`/`KCD_CONFIG` path and instead reported the default
+config as missing; record this separately from the Bluetooth backend result.
 
 ## 12. OS bond versus KCD pairing
 
@@ -444,11 +445,11 @@ evidence.
 
 ## 17. Status and CLI contract
 
-Doctor and the CLI currently have no daemon-owned Bluetooth status API. Rows
-ST-7 onward describe the contract a future `kcd bluetooth status`/`list` must
-satisfy; mark them `BLOCKED`/`N/A` with the reason until the command exists,
-and do not implement a CLI-side IOBluetooth probe to make them pass. A probe
-from the CLI would answer for the wrong process and TCC identity.
+The daemon-owned Bluetooth status API and CLI now exist. `kcd bluetooth status`
+is currently an alias for `kcd bluetooth list`; both request the on-demand
+snapshot over IPC. Rows ST-7 onward test that shipped path plus any richer
+state distinctions that remain unimplemented. Do not substitute a CLI-side
+IOBluetooth probe, which would answer for the wrong daemon/TCC identity.
 
 | ID | Check | Expected | Evidence | Result |
 |---|---|---|---|---|
@@ -458,10 +459,10 @@ from the CLI would answer for the wrong process and TCC identity.
 | ST-4 | Enabled + real probe error (controller off, permission denied, bond missing) | Required failure with an actionable reason; LAN still starts/stays up | Full output + daemon log | NOT RUN |
 | ST-5 | Daemon not running, then `kcd doctor` | Does not claim the transport is verified or unsupported from a failed local probe; other checks still run | Full output | NOT RUN |
 | ST-6 | Doctor privacy | No MAC address, KCD device ID, fingerprint, certificate PEM, or phone name | Output search | NOT RUN |
-| ST-7 | `kcd bluetooth` today | Command does not exist; record the discovery/status gap rather than substituting `kcd devices` | Command output | NOT RUN |
-| ST-8 | Future `kcd bluetooth status --json` | Reports `supported`, powered/permission state, bonded count, and `incoming: false`; unknown stays unknown, never inferred | JSON output + daemon log | NOT RUN |
+| ST-7 | `kcd bluetooth status` today | Alias for list; returns daemon-owned status over IPC | Command output | BLOCKED (daemon unavailable; IPC connect denied by sandbox) |
+| ST-8 | `kcd bluetooth status --json` | Reports the shipped daemon snapshot fields; does not infer permission or incoming support | JSON output + daemon log | BLOCKED (daemon unavailable; IPC connect denied by sandbox) |
 | ST-9 | Future `kcd bluetooth status` with controller off, permission denied, and daemon down | Distinguishes each state; never reports verified from one of the others | Three outputs | NOT RUN |
-| ST-10 | Future `kcd bluetooth list [--json]` | On-demand only: OS-bonded devices merged with KCD state; address format matches System Settings; no `--scan`, no polling | Output vs System Settings | NOT RUN |
+| ST-10 | `kcd bluetooth list [--json]` | On-demand OS-bonded-device snapshot from daemon; compare address format with System Settings; no scan or polling | Output vs System Settings | BLOCKED (daemon unavailable; no visible paired devices) |
 | ST-11 | Future `kcd bluetooth list` unbonded-but-KCD-paired device | Shows `bonded: no` (or equivalent) without hiding the KCD pairing; connect still fails clearly | Output + `kcd connect` result | NOT RUN |
 | ST-12 | Future `bluetooth_list`/status privacy boundary | `bluetooth_list` stays off the read-only socket; status exposes counts only, no raw addresses/names; `kcd devices --bluetooth` still filters as documented | Socket/schema check + output search | NOT RUN |
 | ST-13 | `kcd devices` after a Bluetooth session | Shows `transport: bluetooth` and the `bt:` address; no OS-only devices | Output | NOT RUN |

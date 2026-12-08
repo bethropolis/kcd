@@ -101,6 +101,14 @@ unaffected by a missing, denied, or unsupported Bluetooth backend.
 The supported Bluetooth peer scope is **Android only**. Do not assume other KDE
 Connect clients work over RFCOMM.
 
+**Enabling.** On a fresh install the daemon creates `kcd.toml` with defaults on
+first start; `kcd config init` does the same explicitly and never rewrites an
+existing file. Use `kcd bluetooth enable` (or `kcd bluetooth disable`) instead
+of editing TOML. The command writes `bluetooth.enabled` through the running
+daemon, or directly to `kcd.toml.d/90-bluetooth.toml` when the daemon is
+stopped, then prints a restart reminder. Restart the LaunchAgent to apply the
+change. The manual equivalent is `[bluetooth] enabled = true`.
+
 **OS bond vs KCD pairing.** These are separate trust steps, and Bluetooth needs
 both. The OS bond is the Bluetooth-level pairing managed by macOS (System
 Settings → Bluetooth) or Linux (`bluetoothctl`); it encrypts the link and lets

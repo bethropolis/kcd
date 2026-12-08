@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -16,6 +17,13 @@ var configCmd = &cli.Command{
 	Name:  "config",
 	Usage: "Inspect and validate configuration",
 	Commands: []*cli.Command{
+		{
+			Name:  "init",
+			Usage: "Create the default config file if it is missing",
+			Action: func(ctx context.Context, cmd *cli.Command) error {
+				return initConfigFile(configPathFor(cmd), os.Stdout)
+			},
+		},
 		{
 			Name:  "check",
 			Usage: "Parse and validate configuration",
@@ -78,4 +86,19 @@ var configCmd = &cli.Command{
 			},
 		},
 	},
+}
+
+// initConfigFile reports the path either way. An existing file is never
+// rewritten, so rerunning the command is safe.
+func initConfigFile(path string, out io.Writer) error {
+	created, err := config.EnsureFile(path)
+	if err != nil {
+		return err
+	}
+	if created {
+		fmt.Fprintf(out, "created default config at %s\n", path)
+		return nil
+	}
+	fmt.Fprintf(out, "config already present at %s\n", path)
+	return nil
 }

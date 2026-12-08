@@ -76,6 +76,21 @@ func reportConfigWarnings(cfg *config.Config) {
 	}
 }
 
+// loadDaemonConfig creates the default config on first run, then loads it. A
+// creation failure is only a warning: read-only setups still run on defaults,
+// and an existing file is never rewritten.
+func loadDaemonConfig(path string) (*config.Config, bool, error) {
+	created, ensureErr := config.EnsureFile(path)
+	if ensureErr != nil {
+		fmt.Fprintf(os.Stderr, "warning: could not create default config: %v\n", ensureErr)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		return nil, created, err
+	}
+	return cfg, created, nil
+}
+
 // sftpCredentialDeadline outlasts the daemon's wait for credentials and
 // kernel mount verification so failures report the phone or mount error, not
 // a client socket timeout.
@@ -187,9 +202,12 @@ func main() {
 				Usage: "Run the kcd daemon",
 				Action: func(ctx context.Context, cmd *cli.Command) error {
 					configPath := configPathFor(cmd)
-					cfg, err := config.Load(configPath)
+					cfg, created, err := loadDaemonConfig(configPath)
 					if err != nil {
 						return fmt.Errorf("failed to load config: %w", err)
+					}
+					if created {
+						fmt.Fprintf(os.Stderr, "created default config at %s\n", configPath)
 					}
 					reportConfigWarnings(cfg)
 

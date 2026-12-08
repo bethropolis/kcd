@@ -2014,3 +2014,63 @@ KCD_CONFIG=/tmp/kcd-bt-enabled.toml kcd doctor
 
 The ADB sandbox, zero paired-device/power-0, and socket-denied full-suite
 failures remain environment limitations. No native Bluetooth row is passed.
+
+## Doctor config-path retest — Codex (2026-12-08)
+
+Retested the fix on HEAD `ce12341` (macOS 27.2.1, Go 1.27.4 darwin/arm64).
+The temporary config was:
+
+```toml
+tcp_port = 1740
+[bluetooth]
+enabled = true
+```
+
+Both `/tmp/kcd-native-current --config /tmp/kcd-bt-enabled.toml doctor` and
+`KCD_CONFIG=/tmp/kcd-bt-enabled.toml /tmp/kcd-native-current doctor` now honor
+the selected config: `config file readable` passes, the TCP check uses 1740,
+and the Bluetooth check returns the actionable failure
+`Bluetooth controller is powered off`. This confirms the `7cfb9ae` fix. Doctor
+exits 1 overall because this managed shell denies its Unix/TCP/UDP socket
+checks; the Bluetooth result is independently clear.
+
+`go test -count=1 ./internal/doctor` and `go vet ./...` pass. A fresh
+CGO-disabled `cmd/kcd` build succeeds and produces a Mach-O arm64 executable.
+ADB devices/logcat retries still fail because the ADB server cannot bind local
+port 5037 (`Operation not permitted`). The throwaway IOBluetooth probe still
+reports zero paired devices and power state 0, so no SDP/RFCOMM query or phone
+connection was attempted. No native Bluetooth row passed. The matrix and
+reports record this retry; `git diff --check` passes.
+
+## SDP probe callback confirmed; record lookup fixed — OpenCode (2026-12-08)
+
+The user ran the probe on macOS 27.2.1 against itel RS4. The key result:
+
+```text
+device paired=true connected=true
+querying all services
+performSDPQuery ret=0x0
+callback sdpQueryComplete status=0
+```
+
+The SDP completion callback **does fire**. The crash was only the probe calling
+`[IOBluetoothDevice getServiceRecords]`, which is not a valid selector. The
+probe now uses `getServiceRecordForUUID:` for the standard and byte-reversed
+UUIDs, prints the record and `getRFCOMMChannelID:`, and falls back to
+`[device services]` for a description dump.
+
+Run the corrected Appendix A source:
+
+```sh
+cd /tmp/kcd-bt-spike
+go build -o spike .
+./spike -mode=sdp -addr 54:21:A9:E3:7D:18 -timeout=60s
+```
+
+If `getServiceRecordForUUID` returns a record and channel, the daemon timeout is
+in RFCOMM open (use the new `--log-level debug` stage logs from `98bc121`). If
+both records are 0, KDE Connect Android is not advertising its RFCOMM service;
+keep it foregrounded with its Bluetooth toggle on, or restart the app.
+
+Config UX is also in this commit: first-run config creation, `kcd config init`,
+and `kcd bluetooth enable/disable`.

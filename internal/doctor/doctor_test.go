@@ -110,6 +110,16 @@ func TestCheckBluetoothProbeErrorFails(t *testing.T) {
 	}
 }
 
+func TestCheckConfigFileSuggestsInit(t *testing.T) {
+	check := checkConfigFile(filepath.Join(t.TempDir(), "missing.toml"))
+	if check.Pass {
+		t.Fatalf("missing config check = %+v, want a failure", check)
+	}
+	if !strings.Contains(check.Detail, "kcd config init") || !strings.Contains(check.Detail, "kcd bluetooth enable") {
+		t.Fatalf("detail = %q, want actionable commands", check.Detail)
+	}
+}
+
 func TestDarwinDesktopDependencies(t *testing.T) {
 	available := map[string]bool{"osascript": true, "pbcopy": true, "pbpaste": true, "afplay": true}
 	checks := desktopDependencyChecks("darwin", false, "auto", func(name string) (string, error) {

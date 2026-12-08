@@ -3,6 +3,7 @@ package client
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"net"
 	"path/filepath"
 	"testing"
@@ -70,6 +71,19 @@ func TestHelloUsesCurrentAPIVersion(t *testing.T) {
 }
 
 var errUnexpectedHelloRequest = errorString("unexpected hello request")
+
+func TestIsDaemonUnavailable(t *testing.T) {
+	client := New(filepath.Join(t.TempDir(), "missing.sock"))
+	client.Timeout = time.Second
+	if err := client.ConfigSet(map[string]any{"bluetooth.enabled": true}); err == nil {
+		t.Fatal("ConfigSet to a missing socket succeeded")
+	} else if !IsDaemonUnavailable(err) {
+		t.Fatalf("IsDaemonUnavailable(%v) = false, want true", err)
+	}
+	if IsDaemonUnavailable(errors.New("permission denied")) {
+		t.Fatal("a non-dial error was treated as an unavailable daemon")
+	}
+}
 
 type errorString string
 

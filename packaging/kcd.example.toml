@@ -1,5 +1,7 @@
 # kcd configuration file
-# Copy this file to ~/.config/kcd/kcd.toml and edit to taste.
+# The daemon creates this file with defaults on first start, or run
+# `kcd config init` to create it explicitly. It never overwrites an existing
+# file. Copy this file to ~/.config/kcd/kcd.toml and edit to taste.
 # All settings are optional — safe defaults are applied automatically.
 # `systemctl --user reload kcd` re-reads this file and applies [commands],
 # the [notifications] filters and log_level. Everything else needs
@@ -61,6 +63,8 @@
 # link. SFTP is not supported over the native Bluetooth transport. If the link
 # drops, run the daemon with --log-level debug and capture btmon on Linux.
 # Changing this section requires a daemon restart.
+# Enable without editing TOML: `kcd bluetooth enable`
+# (or `kcd bluetooth disable`). Either command prints a restart reminder.
 # Default: false
 # bluetooth.enabled = false
 # Restrict to one adapter (for example "hci0"). Empty uses the first powered

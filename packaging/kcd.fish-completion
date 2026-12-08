@@ -60,7 +60,7 @@ complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a devices     -d 'List all known and reachable devices'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
-    -a bluetooth   -d 'Inspect the OS Bluetooth transport'
+    -a bluetooth   -d 'Inspect and configure the OS Bluetooth transport'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a connect     -d 'Manually connect to a device by IP or Bluetooth address'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
@@ -129,6 +129,10 @@ complete -c kcd -n "__fish_seen_subcommand_from bluetooth" \
     -a list -d 'List OS-bonded Bluetooth devices'
 complete -c kcd -n "__fish_seen_subcommand_from bluetooth" \
     -a status -d 'Alias for list'
+complete -c kcd -n "__fish_seen_subcommand_from bluetooth" \
+    -a enable -d 'Enable the Bluetooth transport in config'
+complete -c kcd -n "__fish_seen_subcommand_from bluetooth" \
+    -a disable -d 'Disable the Bluetooth transport in config'
 complete -c kcd -n "__fish_seen_subcommand_from bluetooth && __fish_seen_subcommand_from list status" \
     -l json -d 'Output in JSON format'
 
