@@ -117,6 +117,22 @@ func (c *Config) Save(path string) error {
 	return nil
 }
 
+// EnsureFile writes the default configuration to path when that file is
+// absent. It reports whether it created the file and never rewrites an
+// existing one: a user's config stays byte-for-byte intact.
+func EnsureFile(path string) (bool, error) {
+	path = expandUserPath(path)
+	if _, err := os.Lstat(path); err == nil {
+		return false, nil
+	} else if !os.IsNotExist(err) {
+		return false, fmt.Errorf("config: stat %s: %w", path, err)
+	}
+	if err := Defaults().Save(path); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // WriteAPIDropIn atomically writes configuration values from the IPC API.
 func WriteAPIDropIn(path string, values map[string]any) error {
 	dir := filepath.Dir(path)

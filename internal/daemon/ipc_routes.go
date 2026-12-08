@@ -290,6 +290,7 @@ func configAPIValues(cfg *config.Config) map[string]any {
 		"popups.enabled":             cfg.Popups.Enabled,
 		"popups.backend":             cfg.Popups.Backend,
 		"runcommand.default_timeout": time.Duration(cfg.RunCommand.DefaultTimeout).String(),
+		"bluetooth.enabled":          cfg.Bluetooth.Enabled,
 	}
 }
 
@@ -304,6 +305,8 @@ func configAPISchema() []map[string]any {
 		{"key": "popups.enabled", "type": "bool", "live": false},
 		{"key": "popups.backend", "type": "string", "enum": []string{"auto", "notify-send", "dbus", "osascript", "none"}, "live": false},
 		{"key": "ipc.readonly_socket", "type": "string", "live": false},
+		{"key": "runcommand.default_timeout", "type": "string", "live": false},
+		{"key": "bluetooth.enabled", "type": "bool", "live": false},
 	}
 }
 
@@ -316,6 +319,7 @@ func configAPIWritableValues(raw map[string]json.RawMessage) (map[string]any, er
 		"popups.enabled":             "bool",
 		"popups.backend":             "string",
 		"runcommand.default_timeout": "string",
+		"bluetooth.enabled":          "bool",
 	}
 	result := make(map[string]any)
 	for key, data := range raw {

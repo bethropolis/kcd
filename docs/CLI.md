@@ -84,6 +84,7 @@ Inspect and validate configuration.
     kcd config show [--json] [--origin]
     kcd config defaults
     kcd config path
+    kcd config init
 
 **Subcommands**
 
@@ -93,6 +94,7 @@ Inspect and validate configuration.
   - `--origin`: Print the primary configuration file path to stderr.
 - `defaults`: Output the built-in default configuration in TOML format.
 - `path`: Print the configuration lookup paths (primary config file and `.d` drop-in directory).
+- `init`: Create the primary config file with built-in defaults if it is missing, and print its path. An existing file is reported as already present, never rewritten.
 
 ---
 
@@ -103,6 +105,10 @@ Start the `kcd` background daemon. This is the only command that does not connec
 ```
 kcd daemon [--config <path>] [--log-level <level>]
 ```
+
+On first start, when the selected config file is missing, the daemon creates it
+with the built-in defaults. An existing file is never rewritten. `kcd config
+init` performs the same creation explicitly.
 
 The daemon:
 - Listens for device announcements via UDP and mDNS (always on).
@@ -152,7 +158,9 @@ is not running (the daemon-running check will show as failed).
 
 `kcd doctor` honors the global `--config <path>` flag and `KCD_CONFIG`; the
 config-file, certificate, TCP-port, SFTP, and Bluetooth checks all read the
-selected file, not the default path.
+selected file, not the default path. When the config file is missing, the
+config check suggests `kcd config init` or `kcd bluetooth enable`; it does not
+create the file itself.
 
 Checks include daemon reachability, discovery ports, config and certificate
 files, plus platform desktop tools. On macOS, `osascript`, `pbcopy`, `pbpaste`,
@@ -292,11 +300,13 @@ kcd devices --json | jq '.[0] | {name, transport, bluetooth_address, battery: .b
 
 ## bluetooth
 
-Inspect the daemon-owned Bluetooth transport and list OS-bonded devices.
+Inspect and configure the daemon-owned Bluetooth transport.
 
 ```
 kcd bluetooth list [--json]
 kcd bluetooth status [--json]   # alias for list
+kcd bluetooth enable
+kcd bluetooth disable
 ```
 
 **Flags**
@@ -304,6 +314,13 @@ kcd bluetooth status [--json]   # alias for list
 | Flag | Description |
 |---|---|
 | `--json` | Output the raw `bluetooth_status` response |
+
+`enable` and `disable` set `bluetooth.enabled` for the next daemon start. When
+the daemon is reachable the change is written through `config_set`; otherwise
+the command writes `kcd.toml.d/90-bluetooth.toml` itself and validates the
+result by reloading the configuration. Both paths print a restart reminder:
+configuration is not hot-reloaded. The equivalent manual setting is
+`[bluetooth] enabled = true` in the main config file.
 
 `list` prints the OS bond list from the daemon. Each row shows the normalized
 address, OS device name, whether the OS bond exists (`PAIRED`), and whether the

@@ -159,7 +159,11 @@ func checkConfigFile(path string) Check {
 	if _, err := os.Stat(path); err == nil {
 		return Check{Name: "config file readable", Pass: true}
 	}
-	return Check{Name: "config file readable", Detail: "not found at " + path + " (using defaults)", Pass: false}
+	return Check{
+		Name:   "config file readable",
+		Detail: "not found at " + path + " (using defaults); run `kcd config init` to create it, or `kcd bluetooth enable` to also enable Bluetooth",
+		Pass:   false,
+	}
 }
 
 func checkCertFile(configPath string) Check {

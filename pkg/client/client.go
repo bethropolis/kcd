@@ -5,6 +5,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"time"
@@ -58,6 +59,13 @@ func (c *Client) Hello() (*ipc.HelloResponse, error) {
 func (c *Client) ConfigSet(values map[string]any) error {
 	_, err := c.Call(ipc.CmdConfigSet, ipc.ConfigSetPayload{Values: marshalConfigValues(values)})
 	return err
+}
+
+// IsDaemonUnavailable reports whether err is a failed dial to the daemon
+// socket, distinguishing a stopped daemon from a request the daemon rejected.
+func IsDaemonUnavailable(err error) bool {
+	var opErr *net.OpError
+	return errors.As(err, &opErr) && opErr.Op == "dial"
 }
 
 func marshalConfigValues(values map[string]any) map[string]json.RawMessage {

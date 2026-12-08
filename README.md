@@ -251,7 +251,25 @@ kcd mpris previous
 
 ## Configuration
 
-The daemon reads `$XDG_CONFIG_HOME/kcd/kcd.toml` (typically `~/.config/kcd/kcd.toml`). All settings are optional — sensible defaults are applied automatically.
+The daemon reads `$XDG_CONFIG_HOME/kcd/kcd.toml` (typically `~/.config/kcd/kcd.toml`). All settings are optional — sensible defaults are applied automatically. On first start the daemon creates the file with the defaults; it never rewrites a file that already exists. You can create it ahead of time with:
+
+```bash
+kcd config init    # create the default config file if it is missing
+kcd config path    # show the config file and drop-in directory
+```
+
+To enable the experimental Bluetooth transport without editing TOML:
+
+```bash
+kcd bluetooth enable    # or: kcd bluetooth disable
+```
+
+That writes the change for the next daemon start; restart the daemon to apply it (`systemctl --user restart kcd` on Linux). Configuration is not hot-reloaded. The equivalent manual setting is:
+
+```toml
+[bluetooth]
+enabled = true
+```
 
 ```toml
 device_name = "my-desktop"
@@ -429,7 +447,9 @@ LaunchAgent can hold that grant is still unverified (see
 [Bluetooth on macOS](docs/MACOS_SUPPORT.md#bluetooth-on-macos)).
 
 List the OS bonds and copy an address with `kcd bluetooth list` (add `--json`
-for scripting). Then dial it or pair over it:
+for scripting). The transport must be enabled first (`kcd bluetooth enable`,
+then restart the daemon; or set `[bluetooth] enabled = true`). Then dial it or
+pair over it:
 
 ```bash
 kcd bluetooth list                     # OS-bonded devices and link state

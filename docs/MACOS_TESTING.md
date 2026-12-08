@@ -207,6 +207,29 @@ Linux/Darwin static builds; re-sync the final commit and rerun before recording
 any result. No native Bluetooth row has passed. Full command results are in
 [the Bluetooth implementation report](review/macos-bluetooth-transport/IMPLEMENTATION.md).
 
+### Current-commit rerun — 2026-12-08
+
+On commit `b415445`, `go vet ./...`, `golangci-lint run` (0 issues), and
+CGO-disabled Linux and Darwin arm64/amd64 builds pass. `go test -count=1 ./...`
+still fails in this managed shell where Unix/TCP sockets are denied; the
+Bluetooth and macbridge packages pass. The opt-in native probe reports the
+controller off and zero paired devices in this context. ADB is installed but
+its local server cannot bind, so there are no Android log lines. No SDP or
+RFCOMM test ran.
+
+The daemon-owned `kcd bluetooth list/status` command exists but cannot reach a
+daemon in this shell. `kcd doctor --config ...` also ignores the selected config
+and reloads the default path; it showed the default-config Bluetooth check as
+green, so an enabled-config probe error was not verified. See the report for
+commands and exact outcomes.
+
+The doctor config-path fix in `7cfb9ae` was retested on `ce12341`: the focused
+doctor tests pass, and both `--config` and `KCD_CONFIG` select the temporary
+enabled config. Doctor now reports `Bluetooth (IOBluetooth)` as failed because
+the probe reads the controller as powered off. Overall doctor exit 1 also
+includes sandbox-denied socket checks. ADB still cannot start its local server,
+the paired-device list remains empty, and no SDP/RFCOMM test ran.
+
 ## Repository bug hunt native daemon checks (issue 013)
 
 1. Apple Silicon: use the Mac input path to scroll in multiple steps and type
