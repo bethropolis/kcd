@@ -150,6 +150,10 @@ is not running (the daemon-running check will show as failed).
 
     kcd doctor
 
+`kcd doctor` honors the global `--config <path>` flag and `KCD_CONFIG`; the
+config-file, certificate, TCP-port, SFTP, and Bluetooth checks all read the
+selected file, not the default path.
+
 Checks include daemon reachability, discovery ports, config and certificate
 files, plus platform desktop tools. On macOS, `osascript`, `pbcopy`, `pbpaste`,
 and `afplay` are required. `sshfs` is checked only for an explicit SSHFS SFTP

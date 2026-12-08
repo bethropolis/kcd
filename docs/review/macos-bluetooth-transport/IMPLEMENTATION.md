@@ -1299,6 +1299,29 @@ daemon connect/pair, or Android log inspection ran. The current failures and
 ADB sandbox limitation are also recorded in `bridge.md`. No incoming or
 recovery row is passed.
 
+## Current-commit test rerun — Codex (2026-12-08)
+
+Environment: macOS 27.2.1 (26B131), MacBook Air Mac14,2 (Apple M2), Go
+1.27.4 darwin/arm64. Commit under test: `b415445`.
+
+| Check | Result | Notes |
+|---|---|---|
+| `go test -count=1 ./...` | Fail in managed sandbox | `internal/bluetooth` and `internal/bluetooth/macbridge` pass. CLI/daemon/IPC/transport/SFTP/share/client tests that need Unix or TCP sockets fail with `operation not permitted`; advertise-only tests time out when broadcast sockets cannot start. The paused-player CLI stub cases also fail after their Unix IPC stub cannot bind. |
+| `go vet ./...` | Pass | No diagnostics. |
+| `golangci-lint run` | Pass | `0 issues`; cache persistence warnings because the home cache is not writable here. |
+| `CGO_ENABLED=0 go build ./...` | Pass | Go emitted a non-fatal module stat-cache write warning. |
+| Darwin arm64/amd64 `CGO_ENABLED=0 go build ./...` | Pass | Both exit 0 with the same non-fatal module stat-cache warning. |
+| `KCD_BT_HW=1 go test -count=1 -v ./internal/bluetooth/macbridge -run '^TestHardwareBridge$'` | Blocked at probe | `Probe: macbridge: Bluetooth controller is powered off`; no paired-device or RFCOMM step ran. |
+| `/tmp/kcd-bt-spike/spike -mode=list` / `-mode=power` | Blocked | `paired devices: 0`, `controller power state: 0`; `system_profiler` returned `controllerInfo == nil`. |
+| `adb devices -l` / KDE Connect logcat | Blocked | ADB 37.0.3 is installed, but its local server cannot bind port 5037 (`Operation not permitted`). No phone logs were collected. |
+| `kcd bluetooth list` | Blocked | The command exists, but no daemon is running and the sandbox denies IPC socket connection. Help confirms `status` is an alias for `list`. |
+| `kcd doctor --config /tmp/kcd-bt-enabled.toml` and `KCD_CONFIG=/tmp/kcd-bt-enabled.toml kcd doctor` | Finding | Both runs report the default config missing and show `✓ Bluetooth (IOBluetooth)` from default disabled settings. `doctor.Run()`/`checkBluetooth()` reload `config.DefaultConfigPath()` instead of the selected CLI config, so the enabled-controller error could not be tested and the custom config is ignored by doctor. |
+
+No native SDP query, RFCOMM dial, connect/pair, MTU, incoming, sleep/wake, or
+LaunchAgent/.app permission check ran. Do not mark those rows passed. The
+current automated full-suite failures are environmental socket denials; the
+doctor config-selection behavior is a separate actionable issue for review.
+
 ### Final-tree reconciliation — OpenCode
 
 The compile failures in the Mac preflight above were from a mid-write tree: the
@@ -1312,3 +1335,12 @@ The ADB failure was a sandbox limitation (`smartsocket` listener denied), not an
 adb install problem; run `adb` from a normal Terminal. The zero paired devices /
 controller power 0 reading means the radio or phone was not visible in that
 execution context. No native Bluetooth row has passed.
+
+### Doctor config-path fix (2026-12-08)
+
+Codex found that `kcd doctor --config <path>` and `KCD_CONFIG` were ignored:
+the doctor helpers reloaded `config.DefaultConfigPath()`. Fixed in `7cfb9ae`;
+`doctor.Run` now accepts the selected path, the CLI passes `configPathFor(cmd)`,
+and the config/cert/TCP/SFTP/Bluetooth checks use it. Added a selected-path
+regression test. Rerun the controller-off check with an enabled temporary
+config to exercise the real probe failure.
