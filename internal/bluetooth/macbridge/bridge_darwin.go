@@ -197,14 +197,18 @@ func (b *Bridge) Dial(ctx context.Context, canonical string) (net.Conn, error) {
 		return nil, fmt.Errorf("macbridge: dial %s: %w", canonical, err)
 	}
 
+	b.logger.Debug("macbridge: dial start", log.String("address", canonical))
 	dial := newDialState(ctx, canonical)
 	if err := b.loop.Post(func() { b.startDial(dial) }); err != nil {
 		return nil, err
 	}
 	conn, err := awaitDial(ctx, b.loop.Done(), dial, func() { b.cancelDial(dial) })
 	if err != nil {
+		b.logger.Debug("macbridge: dial failed",
+			log.String("address", canonical), log.Error(err))
 		return nil, fmt.Errorf("macbridge: dial %s: %w", canonical, err)
 	}
+	b.logger.Debug("macbridge: dial delivered", log.String("address", canonical))
 	return conn, nil
 }
 
@@ -247,9 +251,12 @@ func (b *Bridge) startDial(dial *dialState) {
 	}
 	device, err := b.api.deviceWithAddress(dial.canonical)
 	if err != nil {
+		b.logger.Debug("macbridge: dial device lookup failed",
+			log.String("address", dial.canonical), log.Error(err))
 		b.finishDial(dial, nil, err)
 		return
 	}
+	b.logger.Debug("macbridge: dial device found", log.String("address", dial.canonical))
 	// Candidate native behavior: deviceWithAddressString: returns a borrowed
 	// object, so retain it until the link is installed and the channel device
 	// cannot disappear mid-open.
@@ -260,6 +267,8 @@ func (b *Bridge) startDial(dial *dialState) {
 		return
 	}
 	if !b.api.devicePaired(device) {
+		b.logger.Debug("macbridge: dial device is not OS-paired",
+			log.String("address", dial.canonical))
 		b.finishDial(dial, nil, fmt.Errorf("%w: %s", ErrNotPaired, dial.canonical))
 		return
 	}
@@ -269,6 +278,8 @@ func (b *Bridge) startDial(dial *dialState) {
 	}
 
 	if channel, err := b.resolveService(device); err == nil {
+		b.logger.Debug("macbridge: dial service cached",
+			log.String("address", dial.canonical), log.Int("channel", int(channel)))
 		b.openChannel(dial, device, channel)
 		return
 	}
@@ -282,8 +293,11 @@ func (b *Bridge) startDial(dial *dialState) {
 		return
 	}
 	b.beginSDP(dial, device)
+	b.logger.Debug("macbridge: dial SDP query start", log.String("address", dial.canonical))
 	if err := b.api.startSDPQuery(device, b.delegate, uuids); err != nil {
 		b.clearSDPDial(dial)
+		b.logger.Debug("macbridge: dial SDP query failed",
+			log.String("address", dial.canonical), log.Error(err))
 		b.finishDial(dial, nil, err)
 		return
 	}
@@ -295,6 +309,8 @@ func (b *Bridge) startDial(dial *dialState) {
 	if stillPending {
 		if channel, err := b.resolveService(device); err == nil {
 			b.clearSDPDial(dial)
+			b.logger.Debug("macbridge: dial service cached after SDP",
+				log.String("address", dial.canonical), log.Int("channel", int(channel)))
 			if err := b.dialStopped(dial); err != nil {
 				b.finishDial(dial, nil, err)
 				return
@@ -369,6 +385,8 @@ func (b *Bridge) handleSDPComplete(device objc.ID, status int32) {
 	if dial == nil {
 		return
 	}
+	b.logger.Debug("macbridge: dial SDP complete",
+		log.String("address", dial.canonical), log.Int("status", int(status)))
 	if err := b.dialStopped(dial); err != nil {
 		b.finishDial(dial, nil, err)
 		return
@@ -382,9 +400,13 @@ func (b *Bridge) handleSDPComplete(device objc.ID, status int32) {
 	}
 	channel, err := b.resolveService(device)
 	if err != nil {
+		b.logger.Debug("macbridge: dial SDP has no KDE Connect service",
+			log.String("address", dial.canonical), log.Error(err))
 		b.finishDial(dial, nil, err)
 		return
 	}
+	b.logger.Debug("macbridge: dial SDP resolved service",
+		log.String("address", dial.canonical), log.Int("channel", int(channel)))
 	b.openChannel(dial, device, channel)
 }
 
@@ -402,9 +424,13 @@ func (b *Bridge) openChannel(dial *dialState, device objc.ID, channelID uint8) {
 	b.openDial = dial
 	b.mu.Unlock()
 
+	b.logger.Debug("macbridge: dial RFCOMM open start",
+		log.String("address", dial.canonical), log.Int("channel", int(channelID)))
 	channel, err := b.api.openRFCOMMChannel(device, channelID, b.delegate)
 	if err != nil {
 		b.clearOpenDial(dial)
+		b.logger.Debug("macbridge: dial RFCOMM open call failed",
+			log.String("address", dial.canonical), log.Error(err))
 		b.finishDial(dial, nil, err)
 		return
 	}
@@ -443,6 +469,9 @@ func (b *Bridge) handleOpenComplete(channel objc.ID, status int32) {
 		}
 		return
 	}
+	b.logger.Debug("macbridge: dial RFCOMM open complete",
+		log.String("address", dial.canonical), log.Int("status", int(status)),
+		log.Bool("channel", channel != 0))
 	if status != 0 {
 		if channel != 0 {
 			b.api.closeChannel(channel)
