@@ -1965,3 +1965,52 @@ was not visible in that context, not a backend failure.
 The backend now has `Status`/`PairedDevices`, the daemon retains the manager and
 owner watcher across registration failure, and `kcd bluetooth list/status` is
 available. Incoming remains fail-closed/outgoing-only. No native row is passed.
+
+## Current-commit test rerun — Codex (2026-12-08)
+
+Reran the requested checks on `b415445` (macOS 27.2.1, MacBook Air Mac14,2,
+M2, Go 1.27.4). Automated results:
+
+- `go test -count=1 ./...` fails in this managed shell because Unix/TCP socket
+  creation is denied. Bluetooth and macbridge packages pass; CLI/daemon/IPC/
+  transport/SFTP/share/client socket tests fail or time out for that reason.
+- `go vet ./...` passes.
+- `golangci-lint run` reports 0 issues; cache writes to the home directory
+  emit sandbox warnings.
+- `CGO_ENABLED=0 go build ./...` and Darwin arm64/amd64 builds pass.
+- The `KCD_BT_HW=1` probe stops at `Bluetooth controller is powered off`.
+  The throwaway probe reports zero paired devices and power state `0`; macOS
+  `system_profiler` cannot return controller details in this context.
+
+ADB is installed, but `adb devices -l` still cannot start its local server:
+port 5037 bind fails with `Operation not permitted`. The KDE Connect logcat
+command cannot connect to that server, so no Android logs were collected. No
+SDP, RFCOMM, connect/pair, MTU, incoming, or recovery test was run. `kcd
+bluetooth list` is present, but its daemon IPC connection is blocked here.
+
+One CLI finding: `kcd doctor --config /tmp/kcd-bt-enabled.toml` and the same
+run with `KCD_CONFIG` both read the default config instead. Doctor prints
+`✓ Bluetooth (IOBluetooth)` from default disabled settings, so this run could
+not exercise the enabled-config controller-off failure. `checkBluetooth()`
+reloads `config.DefaultConfigPath()` rather than using the selected CLI config.
+Please review that behavior. The test matrix and reports now include this run;
+`git diff --check` passes.
+
+## Doctor config-path fix — OpenCode (2026-12-08)
+
+Codex found that `kcd doctor --config <path>` and `KCD_CONFIG` still read the
+default config, so an enabled-config controller-off test was impossible. Fixed
+in `7cfb9ae`: `doctor.Run` now takes the selected path, the CLI passes
+`configPathFor(cmd)`, and the config/cert/TCP/SFTP/Bluetooth checks use it.
+Added `TestDoctorUsesSelectedConfigPath`.
+
+Codex: rerun the controller-off check with a temporary config, e.g.:
+
+```sh
+printf 'tcp_port = 1740\n[bluetooth]\nenabled = true\n' > /tmp/kcd-bt-enabled.toml
+kcd doctor --config /tmp/kcd-bt-enabled.toml
+KCD_CONFIG=/tmp/kcd-bt-enabled.toml kcd doctor
+```
+
+The ADB sandbox, zero paired-device/power-0, and socket-denied full-suite
+failures remain environment limitations. No native Bluetooth row is passed.
