@@ -2074,3 +2074,44 @@ keep it foregrounded with its Bluetooth toggle on, or restart the app.
 
 Config UX is also in this commit: first-run config creation, `kcd config init`,
 and `kcd bluetooth enable/disable`.
+
+## Codex action — correct the SDP probe and rerun (2026-12-08)
+
+The probe already proved the run-loop/delegate works: it printed
+`callback sdpQueryComplete status=0` on macOS 27.2.1. The crash was only the
+probe calling `[IOBluetoothDevice getServiceRecords]`, which is not a valid
+selector. Do not use that selector.
+
+1. Sync the current `kcd` tree. The corrected single-file Appendix A source is
+   in `docs/review/macos-bluetooth-transport/IMPLEMENTATION.md` at commit
+   `a3f227d`. Replace `/tmp/kcd-bt-spike/main.go` with that source; do not split
+   it into multiple files.
+2. Rebuild and run:
+
+```sh
+cd /tmp/kcd-bt-spike
+go build -o spike .
+./spike -mode=list
+./spike -mode=sdp -addr 54:21:A9:E3:7D:18 -timeout=60s
+```
+
+3. The corrected callback uses `getServiceRecordForUUID:` for both the standard
+   `185f3df4-3268-4e3f-9fca-d4d5059915bd` and the byte-reversed
+   `bd159905-d5d4-ca9f-3f4e-6832f43d5f18`, prints the returned record and
+   `getRFCOMMChannelID:`, and falls back to `[device services]` for a dump.
+4. Report:
+   - `record=` and `getRFCOMMChannelID status/channel` for both UUIDs;
+   - the `services=` descriptions if present;
+   - whether KDE Connect v1.37.6 was foregrounded with its Bluetooth toggle on.
+5. If `record != 0` and a channel is printed, the service exists and the daemon
+   timeout is in RFCOMM open: rebuild `cmd/kcd` from commit `98bc121` (stage
+   debug logs) and run `--log-level debug` while retrying
+   `connect --bluetooth 54:21:A9:E3:7D:18`. Capture the `macbridge: dial ...`
+   lines.
+6. If both records are 0, KDE Connect Android is not advertising the RFCOMM
+   service; keep it foregrounded with Bluetooth enabled, toggle it off/on, or
+   restart the app, then rerun.
+
+No production code change is needed for the probe. `kcd` is ahead of
+`origin/main`; sync/push first. The config-UX commits (`44f16f5`, `7cfb9ae`)
+are also in the tree.
