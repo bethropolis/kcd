@@ -2199,3 +2199,25 @@ capture the `macbridge: dial ...` lines. The earlier log had no Bluetooth connec
 attempt. If `dial SDP complete`/`resolved service channel=4` appear but
 `RFCOMM open complete` does not, the daemon's open callback wiring is the
 remaining bug; the probe proves the API works.
+
+## RFCOMM open callback lifetime fix — OpenCode (2026-12-08)
+
+The daemon debug logs pin the failure exactly:
+
+```text
+macbridge: dial service cached  {"channel": 4}
+macbridge: dial RFCOMM open start {"channel": 4}
+macbridge: dial failed {"error": "context deadline exceeded"}
+```
+
+The probe's open works sometimes (`openComplete status=0`, write/data), and
+sometimes times out after `openRFCOMMChannelAsync ret=0x0`. That is the
+signature of the opened channel object being autoreleased before the async
+delegate callback.
+
+Fixed in `06b7056`: retain the channel immediately after
+`openRFCOMMChannelAsync` returns, hold it through the callback, transfer that
+reference into the link, and release it on cancellation/failure. Rebuild and
+retry; expect `macbridge: dial RFCOMM open complete status=0` followed by the
+KDE Connect handshake. If KDE Connect still holds a stale socket from the
+previous probe/daemon attempts, restart the KDE Connect app once.
