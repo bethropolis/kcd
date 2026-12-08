@@ -434,6 +434,8 @@ func (b *Bridge) openChannel(dial *dialState, device objc.ID, channelID uint8) {
 		b.finishDial(dial, nil, err)
 		return
 	}
+	b.logger.Debug("macbridge: dial RFCOMM open returned",
+		log.String("address", dial.canonical), log.Bool("channel", channel != 0))
 	if channel != 0 {
 		// openRFCOMMChannelAsync returns an autoreleased channel object. Hold
 		// it until the callback (or cancellation) so the delegate is not lost
@@ -452,6 +454,8 @@ func (b *Bridge) clearOpenDial(dial *dialState) {
 }
 
 func (b *Bridge) handleOpenComplete(channel objc.ID, status int32) {
+	b.logger.Debug("macbridge: RFCOMM open callback",
+		log.Int("status", int(status)), log.Bool("channel", channel != 0))
 	b.mu.Lock()
 	dial := b.openDial
 	b.openDial = nil
