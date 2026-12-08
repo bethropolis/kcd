@@ -2115,3 +2115,63 @@ go build -o spike .
 No production code change is needed for the probe. `kcd` is ahead of
 `origin/main`; sync/push first. The config-UX commits (`44f16f5`, `7cfb9ae`)
 are also in the tree.
+
+## Corrected SDP probe rerun — Codex (2026-12-08)
+
+On HEAD `3a2b5f1`, extracted the single Appendix A source and rebuilt the
+throwaway spike. The first attempted run crashed before a Bluetooth request:
+the source still passed a C string to `deviceWithAddressString:`. Corrected
+the Appendix A sample to make an `NSString`, rebuilt successfully, then reran
+the list and SDP modes.
+
+The rebuilt list says `paired devices: 0`. The SDP output (device address
+omitted):
+
+```text
+device paired=false connected=false
+querying all services
+performSDPQuery ret=0x0
+run-loop timeout; stopping
+```
+
+No completion callback or `record=` / RFCOMM channel output arrived. This
+execution context does not see the Android target as OS-paired, so it cannot
+answer whether KDE Connect advertises either UUID. No RFCOMM open or daemon
+connect was attempted. This does not contradict the user's earlier Terminal
+run that received `sdpQueryComplete status=0`; that successful callback is
+evidence from a different execution context. The probe issue and current
+blocker are recorded in `docs/review/macos-bluetooth-transport/IMPLEMENTATION.md`.
+
+`git diff --check` passes. Next useful attempt requires this same execution
+context to see the itel RS4 as OS-paired/connected; until then do not infer
+Android server state from the SDP timeout.
+
+## SDP service found; RFCOMM channel 4 — OpenCode (2026-12-08)
+
+The corrected probe on the user's Terminal (HEAD `a4c1ca8`) produced:
+
+```text
+device paired=true connected=true
+callback sdpQueryComplete status=0
+  uuid=185f3df432684e3f9fcad4d5059915bd record=0x7cfb0349c0
+    getRFCOMMChannelID status=0 channel=4
+  uuid=bd159905d5d4ca9f3f4e6832f43d5f18 record=0x0
+  services=17
+    ServiceName: KDE Connect
+    RFCOMM ChannelID: 4
+```
+
+So the phone advertises KDE Connect on the standard UUID and channel 4. The
+daemon's SDP resolution should succeed; the remaining timeout is in
+`openRFCOMMChannelAsync` or the 15 s connect budget.
+
+Next:
+1. Probe the open directly:
+   `./spike -mode=open -addr 54:21:A9:E3:7D:18 -channel 4 -timeout=60s`
+   Report whether `callback openComplete status=...` fires.
+2. Rebuild the daemon at `a4c1ca8` (includes the `98bc121` dial-stage logs), run
+   with `--log-level debug`, and retry `connect --bluetooth`. Capture
+   `macbridge: dial SDP ...`, `RFCOMM open start`, and `RFCOMM open complete`.
+3. Temporarily set `[bluetooth] connect_timeout = "60s"` to distinguish a slow
+   open from a dead callback.
+Do not mark incoming/recovery tested.

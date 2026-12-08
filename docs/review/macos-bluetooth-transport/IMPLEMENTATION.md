@@ -1407,3 +1407,20 @@ No RFCOMM channel was opened. The user-reported Terminal run that received
 `sdpQueryComplete status=0` is a separate successful callback observation; the
 current sandboxed run could not reproduce it. See `bridge.md` for the exact
 context and next blocker.
+
+### SDP service and RFCOMM channel confirmed (2026-12-08)
+
+The corrected Appendix A probe on the user's Terminal (HEAD `a4c1ca8`) found the
+KDE Connect service:
+
+```text
+uuid=185f3df432684e3f9fcad4d5059915bd record=0x7cfb0349c0
+  getRFCOMMChannelID status=0 channel=4
+services=17 (includes ServiceName: KDE Connect, RFCOMM ChannelID: 4)
+```
+
+The SDP completion callback fired with status 0, and the standard UUID record
+resolved to channel 4. The daemon's remaining connect timeout is therefore in
+`openRFCOMMChannelAsync` or the 15 s budget, not service discovery. The next
+checks are a direct probe open on channel 4 and daemon debug-stage logs; no
+native transport row is passed yet.
