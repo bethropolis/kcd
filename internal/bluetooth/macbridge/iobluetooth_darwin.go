@@ -245,18 +245,21 @@ func (a *runtimeAPI) incomingServiceDictionary() (objc.ID, error) {
 }
 
 func (a *runtimeAPI) startSDPQuery(device, delegate objc.ID, uuids []objc.ID) error {
+	// Native evidence from the throwaway probe: the one-argument query reliably
+	// delivers sdpQueryComplete, while the UUID-filtered variant did not fire on
+	// the tested macOS. Prefer the full query and cache the records.
 	switch {
+	case a.cache.respond(device, "performSDPQuery:"):
+		if status := a.cache.sendInt32(device, "performSDPQuery:", delegate); status != 0 {
+			return fmt.Errorf("macbridge: perform SDP query: IOReturn %d", status)
+		}
+		return nil
 	case a.cache.respond(device, "performSDPQuery:uuids:"):
 		array, err := a.cache.nsArray(uuids)
 		if err != nil {
 			return err
 		}
 		if status := a.cache.sendInt32(device, "performSDPQuery:uuids:", delegate, array); status != 0 {
-			return fmt.Errorf("macbridge: perform SDP query: IOReturn %d", status)
-		}
-		return nil
-	case a.cache.respond(device, "performSDPQuery:"):
-		if status := a.cache.sendInt32(device, "performSDPQuery:", delegate); status != 0 {
 			return fmt.Errorf("macbridge: perform SDP query: IOReturn %d", status)
 		}
 		return nil
