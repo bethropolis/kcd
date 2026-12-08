@@ -2175,3 +2175,27 @@ Next:
 3. Temporarily set `[bluetooth] connect_timeout = "60s"` to distinguish a slow
    open from a dead callback.
 Do not mark incoming/recovery tested.
+
+## RFCOMM channel 4 opens and exchanges bytes — OpenCode (2026-12-08)
+
+The direct probe open on the user's Terminal succeeded:
+
+```text
+device paired=true
+openRFCOMMChannelAsync ret=0x0 channel=0x105869640
+callback openComplete status=0 channel=0x105869640
+writeAsync ret=0x0 len=13
+callback data channel=0x105869640 len=23 "\x00\x00\x04..."
+```
+
+The 23-byte data frame is KDE Connect's mux preamble. This proves the OS-bond
+gate, SDP channel, RFCOMM open, async write, and data callback all work on
+channel 4. The remaining daemon timeout is in its own dial path, not the radio
+or the phone service.
+
+Next: with the debug daemon (`3235321` or newer, rebuilt after the SDP change)
+running, run `connect --bluetooth 54:21:A9:E3:7D:18` from another Terminal and
+capture the `macbridge: dial ...` lines. The earlier log had no Bluetooth connect
+attempt. If `dial SDP complete`/`resolved service channel=4` appear but
+`RFCOMM open complete` does not, the daemon's open callback wiring is the
+remaining bug; the probe proves the API works.
