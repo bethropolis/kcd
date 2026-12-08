@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -21,6 +23,20 @@ func TestPortChecksUseConfiguredPort(t *testing.T) {
 	tcp := checkTCPPort(true, port)
 	if tcp.Name != fmt.Sprintf("port %d/tcp open", port) || !tcp.Pass {
 		t.Errorf("tcp check = %+v, want name port %d/tcp open passing", tcp, port)
+	}
+}
+
+func TestDoctorUsesSelectedConfigPath(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "kcd.toml")
+	if err := os.WriteFile(path, []byte("tcp_port = 1740\n[bluetooth]\nenabled = true\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := configuredTCPPort(path); got != 1740 {
+		t.Fatalf("configuredTCPPort(%q) = %d, want 1740", path, got)
+	}
+	check := checkBluetoothPath(path, "test", func(context.Context, string) error { return nil })
+	if !check.Pass || check.Name != "Bluetooth (test)" {
+		t.Fatalf("selected-config Bluetooth check = %+v, want passing test backend", check)
 	}
 }
 
