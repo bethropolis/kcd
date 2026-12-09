@@ -90,7 +90,7 @@ type Manager struct {
 }
 
 // NewManager opens the platform backend. Register must be called before use.
-func NewManager(adapter string, settle, payloadIdle time.Duration, logger log.Logger) (*Manager, error) {
+func NewManager(adapter string, settle, payloadIdle time.Duration, logger log.Logger, publishIncoming ...bool) (*Manager, error) {
 	if settle <= 0 {
 		settle = 500 * time.Millisecond
 	}
@@ -110,7 +110,7 @@ func NewManager(adapter string, settle, payloadIdle time.Duration, logger log.Lo
 		retryBase:         200 * time.Millisecond,
 		unregisterTimeout: 2 * time.Second,
 	}
-	backend, err := newPlatform(adapter, logger, m.deliverConn)
+	backend, err := newPlatform(adapter, logger, m.deliverConn, publishIncoming...)
 	if err != nil {
 		lifecycleCancel()
 		return nil, err

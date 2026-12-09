@@ -67,6 +67,11 @@
 # (or `kcd bluetooth disable`). Either command prints a restart reminder.
 # Default: false
 # bluetooth.enabled = false
+# Publish the incoming KDE Connect SDP service on macOS. This is useful for
+# dial-only testing when false; incoming support remains gated on native
+# bond-order verification even when enabled.
+# Default: false
+# bluetooth.publish_incoming = false
 # Restrict to one adapter (for example "hci0"). Empty uses the first powered
 # adapter. Ignored on macOS.
 # bluetooth.adapter = ""

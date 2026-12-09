@@ -1,0 +1,174 @@
+//go:build darwin
+
+package macbridge
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"os/exec"
+	"strings"
+	"sync"
+	"time"
+	"unsafe"
+
+	"github.com/ebitengine/purego"
+	"github.com/ebitengine/purego/objc"
+)
+
+var callbackDiag struct {
+	sync.Once
+	current      func() uintptr
+	main         func() uintptr
+	copyMode     func(uintptr) uintptr
+	release      func(uintptr)
+	stringToUTF8 func(uintptr, unsafe.Pointer, int, uint32) int8
+	threadID     func(uintptr, *uint64) int32
+}
+
+func initCallbackDiagnostics() {
+	callbackDiag.Do(func() {
+		cf, err := purego.Dlopen(coreFoundationFramework, purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		if err != nil {
+			return
+		}
+		for _, binding := range []struct {
+			name   string
+			target any
+		}{
+			{"CFRunLoopGetCurrent", &callbackDiag.current},
+			{"CFRunLoopGetMain", &callbackDiag.main},
+			{"CFRunLoopCopyCurrentMode", &callbackDiag.copyMode},
+			{"CFRelease", &callbackDiag.release},
+			{"CFStringGetCString", &callbackDiag.stringToUTF8},
+		} {
+			symbol, e := purego.Dlsym(cf, binding.name)
+			if e != nil {
+				return
+			}
+			purego.RegisterFunc(binding.target, symbol)
+		}
+		lib, err := purego.Dlopen("/usr/lib/libSystem.B.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+		if err == nil {
+			if sym, e := purego.Dlsym(lib, "pthread_threadid_np"); e == nil {
+				purego.RegisterFunc(&callbackDiag.threadID, sym)
+			}
+		}
+	})
+}
+
+// logCallback deliberately uses no Bridge state: callbacks call it before
+// loading activeBridge, which is the race being diagnosed.
+func logCallback(name string) {
+	initCallbackDiagnostics()
+	var tid uint64
+	if callbackDiag.threadID != nil {
+		_ = callbackDiag.threadID(0, &tid)
+	}
+	var current, main uintptr
+	mode := "<unavailable>"
+	if callbackDiag.current != nil && callbackDiag.main != nil {
+		current, main = callbackDiag.current(), callbackDiag.main()
+		mode = "<default>"
+		if callbackDiag.copyMode != nil {
+			if m := callbackDiag.copyMode(current); m != 0 {
+				if callbackDiag.stringToUTF8 != nil {
+					var buffer [512]byte
+					if callbackDiag.stringToUTF8(m, unsafe.Pointer(&buffer[0]), len(buffer), 0x08000100) != 0 {
+						mode = strings.TrimRight(string(buffer[:]), "\x00")
+					}
+				}
+				if callbackDiag.release != nil {
+					callbackDiag.release(m)
+				}
+			}
+		}
+	}
+	fmt.Fprintf(os.Stderr, "macbridge: callback name=%s thread=%d main_run_loop=%t mode=%q\n", name, tid, current != 0 && current == main, mode)
+}
+
+func logRunLoopThreadID() {
+	initCallbackDiagnostics()
+	var tid uint64
+	if callbackDiag.threadID != nil {
+		_ = callbackDiag.threadID(0, &tid)
+	}
+	var current, main uintptr
+	if callbackDiag.current != nil {
+		current = callbackDiag.current()
+	}
+	if callbackDiag.main != nil {
+		main = callbackDiag.main()
+	}
+	fmt.Fprintf(os.Stderr, "macbridge: runloop thread=%d main_run_loop=%t\n", tid, current != 0 && current == main)
+}
+
+func logProcessIdentity() {
+	executable, _ := os.Executable()
+	parent := os.Getppid()
+	var processName [256]byte
+	name := "<unavailable>"
+	if proc, err := purego.Dlopen("/usr/lib/libproc.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL); err == nil {
+		if sym, e := purego.Dlsym(proc, "proc_name"); e == nil {
+			var procName func(int32, unsafe.Pointer, uint32) int32
+			purego.RegisterFunc(&procName, sym)
+			if procName(int32(parent), unsafe.Pointer(&processName[0]), uint32(len(processName))) > 0 {
+				name = string(processName[:])
+				if end := strings.IndexByte(name, 0); end >= 0 {
+					name = name[:end]
+				}
+			}
+		}
+	}
+	identity := "<unavailable>"
+	if executable != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, "/usr/bin/codesign", "-dv", "--verbose=2", executable)
+		if output, err := cmd.CombinedOutput(); err == nil {
+			identity = strings.TrimSpace(string(output))
+		} else {
+			identity = fmt.Sprintf("unavailable: %v", err)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "macbridge: startup codesign=%q parent_pid=%d parent_name=%q\n", identity, parent, name)
+}
+
+func logDelegateDiagnostics(cache *objcCache, delegate objc.ID, api *runtimeAPI) {
+	var classGetMethod func(objc.Class, objc.SEL) uintptr
+	var methodEncoding func(uintptr) *byte
+	objcLib, err := purego.Dlopen("/usr/lib/libobjc.A.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
+	if err == nil {
+		if sym, e := purego.Dlsym(objcLib, "class_getInstanceMethod"); e == nil {
+			purego.RegisterFunc(&classGetMethod, sym)
+		}
+		if sym, e := purego.Dlsym(objcLib, "method_getTypeEncoding"); e == nil {
+			purego.RegisterFunc(&methodEncoding, sym)
+		}
+	}
+	selectors := []string{"rfcommChannelOpenComplete:status:", "rfcommChannelClosed:", "rfcommChannelData:data:length:", "rfcommChannelWriteComplete:refcon:status:", "sdpQueryComplete:status:", incomingNotificationSelector}
+	for _, name := range selectors {
+		selector, err := cache.sel(name)
+		encoding := "<unavailable>"
+		if err == nil && classGetMethod != nil && methodEncoding != nil {
+			if method := classGetMethod(delegateClass, selector); method != 0 {
+				encoding = readCString(unsafe.Pointer(methodEncoding(method)))
+			}
+		}
+		fmt.Fprintf(os.Stderr, "macbridge: delegate selector=%s encoding=%s\n", name, encoding)
+	}
+	if api.cfRunLoopCopyAllModes != nil {
+		modes := api.cfRunLoopCopyAllModes(api.cfRunLoopGetCurrent())
+		if modes != 0 {
+			selector, _ := cache.sel("description")
+			text := "<unavailable>"
+			if selector != 0 {
+				if description := objc.Send[objc.ID](objc.ID(modes), selector); description != 0 {
+					text, _ = cache.goString(description)
+				}
+			}
+			fmt.Fprintf(os.Stderr, "macbridge: runloop modes=%s\n", text)
+			api.cfRelease(modes)
+		}
+	}
+}

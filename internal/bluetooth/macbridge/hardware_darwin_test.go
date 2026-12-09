@@ -55,6 +55,25 @@ func TestHardwareBridge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Dial %s: %v", address, err)
 	}
+	defer conn.Close()
+	if err := conn.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatalf("SetWriteDeadline: %v", err)
+	}
+	payload := []byte("KCD-BT-PROBE\n")
+	if n, err := conn.Write(payload); err != nil || n != len(payload) {
+		t.Fatalf("raw write = %d, %v", n, err)
+	}
+	t.Logf("raw write completed: %q", payload)
+
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline: %v", err)
+	}
+	buf := make([]byte, 512)
+	n, err := conn.Read(buf)
+	t.Logf("raw read = %d bytes, err=%v, data=% x", n, err, buf[:n])
+	if err != nil {
+		t.Fatalf("raw read after write: %v (no channel-data callback reached the bridge)", err)
+	}
 	if err := conn.Close(); err != nil {
 		t.Fatalf("close dialed connection: %v", err)
 	}

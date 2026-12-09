@@ -66,6 +66,15 @@ func TestCheckBluetoothUnsupportedIsOptional(t *testing.T) {
 	}
 }
 
+func TestCheckBluetoothDarwinReportsOutgoingOnly(t *testing.T) {
+	cfg := config.Defaults()
+	cfg.Bluetooth.Enabled = true
+	check := checkBluetoothConfig(cfg, "IOBluetooth", func(context.Context, string) error { return nil })
+	if !check.Pass || !strings.Contains(check.Detail, "outgoing-only") {
+		t.Fatalf("Bluetooth doctor check = %+v, want passing outgoing-only status", check)
+	}
+}
+
 // A macOS build that still reports an unsupported transport must stay
 // optional and non-green: compilation is not evidence that the IOBluetooth
 // permission and RFCOMM paths work, so doctor must not imply they were

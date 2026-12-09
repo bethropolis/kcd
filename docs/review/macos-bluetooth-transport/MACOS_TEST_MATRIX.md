@@ -1,8 +1,8 @@
 # macOS Bluetooth transport — native test matrix
 
-Status: **unexecuted**. Every row below is `NOT RUN` until a native macOS run
-records evidence. No pass in this document is implied by a Linux test, a
-Darwin cross-build, or a previous paired-device listing.
+Status: **partially executed**. Only rows with dated native evidence are marked
+below; all remaining rows retain their individual `NOT RUN` state. Cross-builds
+and unit tests do not count as hardware evidence.
 
 Date created: 2026-12-07
 Owner: user (native Mac + Android phone); OpenCode records results
@@ -156,10 +156,10 @@ or the production bridge once it exists. Keep it outside the repository.
 
 | ID | Check | Expected | Evidence | Result |
 |---|---|---|---|---|
-| P0-1a | Create an Objective-C delegate class and register RFCOMM/SDP methods | Class registers; no type-encoding error | Spike stderr/stdout | NOT RUN |
-| P0-1b | Run callbacks on one locked OS thread with a `CFRunLoop` | Callback fires on that thread; no crash | Callback log with thread id | NOT RUN |
-| P0-1c | Trigger `rfcommChannelOpenComplete:status:` | Callback fires exactly once per open | Timestamped callback log | NOT RUN |
-| P0-1d | Trigger `rfcommChannelData:data:length:` | Callback receives bytes without a Go pointer/GC crash | Length + payload log | NOT RUN |
+| P0-1a | Create an Objective-C delegate class and register RFCOMM/SDP methods | Class registers; no type-encoding error | Native bridge test logged all six encodings, including `v@:@^vi` for write completion | PASS (2026-12-08) |
+| P0-1b | Run callbacks on one locked OS thread with a `CFRunLoop` | Callback fires on that thread; no crash | Native bridge test: SDP/open callbacks share thread 3454513 and report `main_run_loop=true` | PASS (2026-12-08) |
+| P0-1c | Trigger `rfcommChannelOpenComplete:status:` | Callback fires exactly once per open | Hardware bridge test and daemon dial each logged one successful open callback | PASS (2026-12-08) |
+| P0-1d | Trigger `rfcommChannelData:data:length:` | Callback receives bytes without a Go pointer/GC crash | Passive-open and version-only tests each received the phone's valid 23-byte mux version frame; `cbChannelData` logged on the main run loop | PASS (data callback) (2026-12-09) |
 | P0-1e | Close while a callback is pending | No callback after release; clean shutdown | Shutdown log, no crash | NOT RUN |
 | P0-1f | Repeat the callback run at least 20 times | Stable; no flaky crash | Run count + failures | NOT RUN |
 
@@ -170,7 +170,7 @@ selector, type encoding, and error.
 
 | ID | Check | Expected | Evidence | Result |
 |---|---|---|---|---|
-| P0-2a | List paired devices through IOBluetooth | Names and addresses match System Settings → Bluetooth | Redacted list + screenshot | BLOCKED (probe returned zero devices; controller data unavailable here) |
+| P0-2a | List paired devices through IOBluetooth | Names and addresses match System Settings → Bluetooth | Native bridge enumerated paired devices; System Settings comparison not captured | PARTIAL (2026-12-08) |
 | P0-2b | Include a disconnected but still-paired phone | Phone appears with `paired=true` | Output row | NOT RUN |
 | P0-2c | Compare address formats | macOS form is normalized for kcd; no duplicate/malformed address | Before/after normalization | NOT RUN |
 | P0-2d | Remove the OS bond, then list again | Phone disappears or reports `paired=false` | Before/after output | NOT RUN |
@@ -244,16 +244,17 @@ its Bluetooth toggle is on, and the KDE Connect service UUID is visible to SDP.
 
 | ID | Check | Expected | Evidence | Result |
 |---|---|---|---|---|
-| P0-4a | SDP query for KDE Connect UUID `185f3df4-3268-4e3f-9fca-d4d5059915bd` | Completion callback fires; service record and RFCOMM channel ID found | Selector, status, channel ID, cached records | NOT RUN |
-| P0-4b | Query the byte-reversed UUID `bd159905-d5d4-ca9f-3f4e-6832f43d5f18` if the standard one is absent | Record whether Android advertises only the reversed form | Both query results | NOT RUN |
-| P0-4c | Open `openRFCOMMChannelAsync:withChannelID:delegate:` | Open callback reports success; channel stays open | Return code + callback log | NOT RUN |
-| P0-4d | Exchange a small payload with the phone's KDE Connect service | Link accepts the bytes; no crash/timeout | Write/read log | NOT RUN |
-| P0-4e | `kcd connect --bluetooth <address>` | Handshake completes; device ID returned; `transport=bluetooth` | Command output + daemon log | NOT RUN |
+| P0-4a | SDP query for KDE Connect UUID `185f3df4-3268-4e3f-9fca-d4d5059915bd` | Completion callback fires; service record and RFCOMM channel ID found | Standalone probe and daemon callback returned status 0; channel 4 | PASS (2026-12-08) |
+| P0-4b | Query the byte-reversed UUID `bd159905-d5d4-ca9f-3f4e-6832f43d5f18` if the standard one is absent | Record whether Android advertises only the reversed form | Standard UUID was present; reversed UUID follow-up not needed | N/A (2026-12-08) |
+| P0-4c | Open `openRFCOMMChannelAsync:withChannelID:delegate:` | Open callback reports success; channel stays open | Native bridge opened successfully on 2026-12-08; later 2b/repeat attempts completed SDP but timed out before `cbOpenComplete` (see P0-4k) | PASS historically; intermittent open hang observed (2026-12-09) |
+| P0-4d | Exchange mux data with the phone's KDE Connect service | Valid mux exchange proceeds without timeout | In TestHardwareConnectFirst, valid phone version arrived; after our version and 4096-credit writes, phone sent a type-4 identity frame (2456-byte payload) and a type-3 credit frame (4096). This was raw RFCOMM frame decoding, not the real Mux/daemon handshake | PARTIAL (valid raw mux exchange; real Mux identity parsing remains unverified) (2026-12-09) |
+| P0-4e | `kcd connect --bluetooth <address>` | Handshake completes; device ID returned; `transport=bluetooth` | Native protocol test opened SDP/RFCOMM, but identity write timed out waiting for peer mux credit; no peer data/device ID | FAIL (2026-12-09) |
 | P0-4f | Ping/notification flow after connect | Ping arrives on the phone and a phone notification reaches the Mac | Phone screenshot + `kcd watch` output | NOT RUN |
 | P0-4g | `kcd pair --bluetooth <address>` on an OS-bonded but KCD-unpaired phone | Pair request reaches the phone; verification key matches; state becomes Paired | Phone UI + `kcd devices` | NOT RUN |
 | P0-4h | Present a wrong certificate for a paired device | Handshake fails; name/`LastSeen`/pin/`devices.json` unchanged | Before/after `devices.json`, daemon log | NOT RUN |
 | P0-4i | Unbond the phone in System Settings, then `kcd connect --bluetooth` | Clear OS-bond error; no crash; no fabricated session | Command output | NOT RUN |
 | P0-4j | Re-bond and retry | Connect succeeds again without daemon restart | Command output | NOT RUN |
+| P0-4k | Repeat RFCOMM open while recording baseband state, close callback, and `isConnected` | Open callback follows SDP; clean close callback arrives before bridge shutdown; connection state is logged immediately before/after dial | Earlier attempts 13:01–13:10Z and fresh-service experiments are detailed in `NATIVE_FINDINGS.md`. Timed series used a clean pass at 16:41:40.962Z, then retries at +60 s, +2 min, and +5 min from test start. All failed, with exact start-vs-completion offset documented. Protocol-first after restart at 16:48:15.963Z passed and reported peer identity fields. Deliberate abort and immediate retry both timed out during Dial before fault injection. At 18:24Z and 18:30Z later baseline attempts also timed out during Dial. ADB disappeared before the recovery-trigger checks, and the 18:24Z failure had no Bluetooth capture. Full per-attempt table and capture paths are in `NATIVE_FINDINGS.md` | H-conn baseband setup PASS once from disconnected; no timed recovery; protocol-first after restart PASS; H-wedge unverified; phone radio/Wi-Fi/foreground triggers BLOCKED by unavailable ADB (2026-12-09) |
 
 ## 7. Phase 0 #5 — incoming callback
 

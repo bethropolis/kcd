@@ -18,6 +18,6 @@ func Probe(context.Context, string) error {
 	return fmt.Errorf("%w: no Bluetooth backend for this platform", ErrUnsupported)
 }
 
-func newPlatform(string, log.Logger, func(address string, raw net.Conn, incoming bool)) (platform, error) {
+func newPlatform(_ string, _ log.Logger, _ func(address string, raw net.Conn, incoming bool), _ ...bool) (platform, error) {
 	return nil, fmt.Errorf("%w: no Bluetooth backend for this platform", ErrUnsupported)
 }

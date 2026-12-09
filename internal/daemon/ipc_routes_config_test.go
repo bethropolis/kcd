@@ -50,4 +50,16 @@ func TestConfigAPIAdvertisesBluetoothEnabled(t *testing.T) {
 	if _, ok := values["bluetooth.enabled"]; !ok {
 		t.Fatal("config get does not expose bluetooth.enabled")
 	}
+	if values["bluetooth.publish_incoming"] != false {
+		t.Fatalf("bluetooth.publish_incoming = %#v, want false by default", values["bluetooth.publish_incoming"])
+	}
+	if _, err := configAPIWritableValues(map[string]json.RawMessage{"bluetooth.publish_incoming": json.RawMessage("true")}); err != nil {
+		t.Fatalf("publish_incoming config key is not writable: %v", err)
+	}
+	for _, entry := range configAPISchema() {
+		if entry["key"] == "bluetooth.publish_incoming" && entry["type"] == "bool" {
+			return
+		}
+	}
+	t.Fatal("config schema does not advertise bluetooth.publish_incoming")
 }

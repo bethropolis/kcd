@@ -50,16 +50,17 @@ type macBridge interface {
 var openMacBridge = macbridge.Open
 
 type darwinPlatform struct {
-	bridge  macBridge
-	deliver func(address string, raw net.Conn, incoming bool)
-	logger  log.Logger
+	bridge          macBridge
+	deliver         func(address string, raw net.Conn, incoming bool)
+	logger          log.Logger
+	publishIncoming bool
 
 	mu      sync.Mutex
 	profile *profile
 	state   macbridge.Registration
 }
 
-func newPlatform(adapter string, logger log.Logger, deliver func(address string, raw net.Conn, incoming bool)) (platform, error) {
+func newPlatform(adapter string, logger log.Logger, deliver func(address string, raw net.Conn, incoming bool), publishIncoming ...bool) (platform, error) {
 	bridge, err := openMacBridge(logger, deliver)
 	if err != nil {
 		// Only a missing framework means the platform has no usable backend.
@@ -75,10 +76,12 @@ func newPlatform(adapter string, logger log.Logger, deliver func(address string,
 		logger.Warn("bluetooth: adapter is ignored on macOS; the single controller is used",
 			log.String("adapter", adapter))
 	}
+	publish := len(publishIncoming) > 0 && publishIncoming[0]
 	return &darwinPlatform{
-		bridge:  bridge,
-		deliver: deliver,
-		logger:  logger,
+		bridge:          bridge,
+		deliver:         deliver,
+		logger:          logger,
+		publishIncoming: publish,
 	}, nil
 }
 
@@ -107,13 +110,15 @@ func (p *darwinPlatform) Register(ctx context.Context) error {
 		return fmt.Errorf("bluetooth: register: %w", macbridge.ErrNotPowerOn)
 	}
 	incoming := false
-	if macbridge.IncomingSupportVerified {
+	if p.publishIncoming && macbridge.IncomingSupportVerified {
 		if err := p.bridge.EnableIncoming(ctx); err != nil {
 			return fmt.Errorf("bluetooth: register incoming service: %w", err)
 		}
 		incoming = true
-	} else {
+	} else if p.publishIncoming {
 		p.logger.Debug("bluetooth: macOS incoming RFCOMM is disabled pending native bond-order evidence")
+	} else {
+		p.logger.Debug("bluetooth: incoming SDP publication disabled by bluetooth.publish_incoming")
 	}
 	if err := p.state.Register(incoming); err != nil {
 		return fmt.Errorf("bluetooth: register: %w", err)

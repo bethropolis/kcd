@@ -210,7 +210,7 @@ type bluezPlatform struct {
 	logger  log.Logger
 }
 
-func newPlatform(adapter string, logger log.Logger, deliver func(address string, raw net.Conn, incoming bool)) (platform, error) {
+func newPlatform(adapter string, logger log.Logger, deliver func(address string, raw net.Conn, incoming bool), _publishIncoming ...bool) (platform, error) {
 	bus, err := dbus.SystemBus()
 	if err != nil {
 		return nil, fmt.Errorf("bluetooth: system bus: %w", err)

@@ -232,7 +232,7 @@ func main() {
 						}
 					}()
 
-					return daemon.Run(daemonCtx, cfg)
+					return runDaemon(daemonCtx, cfg)
 				},
 			},
 			devicesCmd,
@@ -264,7 +264,7 @@ func main() {
 		},
 	}
 
-	if err := app.Run(context.Background(), os.Args); err != nil {
+	if err := runApp(app, os.Args); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}

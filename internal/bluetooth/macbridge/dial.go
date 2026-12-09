@@ -140,6 +140,14 @@ func (d *dialState) takeChannel() uintptr {
 	return id
 }
 
+// channelID reports the channel associated with this open attempt. It is used
+// to route data that arrives before the connection callback sink is installed.
+func (d *dialState) channelID() uintptr {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.channel
+}
+
 // awaitDial waits for completion, caller cancellation, or bridge shutdown. The
 // abandon callback must atomically cancel the dial and close any connection it
 // already produced, covering both cancellation paths.
