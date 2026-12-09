@@ -77,7 +77,7 @@ func (f *fakeBluetoothManager) Close() error {
 func TestStartBluetoothRetainsManagerOnRegisterFailure(t *testing.T) {
 	fake := &fakeBluetoothManager{registerErr: errors.New("register failed")}
 	original := newBluetoothManager
-	newBluetoothManager = func(string, time.Duration, time.Duration, log.Logger) (bluetoothManager, error) {
+	newBluetoothManager = func(string, time.Duration, time.Duration, log.Logger, bool) (bluetoothManager, error) {
 		return fake, nil
 	}
 	t.Cleanup(func() { newBluetoothManager = original })

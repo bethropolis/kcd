@@ -2251,3 +2251,434 @@ Bluetooth (or the phone) and retry once. If it then works, the issue is Android
 server state, not the daemon.
 
 The open-time channel retain is still correct and stays.
+
+## Native callback diagnostics — daemon SDP completion still absent (2026-12-08)
+
+The diagnostics build was started from Terminal and attempted one manual dial to
+the paired itel RS4. Startup reports an ad-hoc `a.out` signature, parent
+`zsh`, run-loop thread `3402656`, and only `kCFRunLoopDefaultMode`. Delegate
+encodings are:
+
+```text
+rfcommChannelOpenComplete:status:       v@:@i
+rfcommChannelClosed:                    v@:@
+rfcommChannelData:data:length:          v@:@^vQ
+rfcommChannelWriteComplete:refcon:status: v@:@^vi
+sdpQueryComplete:status:                v@:@i
+newChannelNotification:channel:          v@:@@
+```
+
+These match the SDK callback shapes. Incoming SDP publication was disabled as
+configured. The dial trace reaches `dial SDP query start`, then times out after
+15 seconds. No `macbridge: callback` line appears, including no SDP completion
+callback, so the daemon has not progressed to RFCOMM open. The earlier
+`cbWriteComplete` encoding was missing its void-pointer refcon; it now uses
+`unsafe.Pointer` and reports the expected encoding above. That write callback
+is not reached in this SDP failure.
+
+Next compare a direct SDP probe and the daemon query from the same Terminal
+launch context, capturing whether the probe's completion callback fires and
+whether the daemon callback appears. Do not change dial behavior based on this
+trace alone. MPRIS D-Bus warnings and TCP device discovery are unrelated.
+
+## Darwin run-loop setup hardening — OpenCode (2026-12-08)
+
+Following `ai_studio_code.txt`, the run-loop setup gaps were fixed without
+changing SDP/RFCOMM request semantics: the dedicated test/caller loop touches
+`[NSRunLoop currentRunLoop]` at startup; its `PostBeforeRun` jobs each run
+inside an autorelease pool; and the Objective-C delegate is instantiated
+through `PostWait` on the bridge thread. The normal source-queue drain retains
+its autorelease-pool scope as well.
+
+The later native comparison below confirms daemon callback delivery requires
+the main run loop in this environment. The daemon-only main-loop host is now
+implemented and covered by the subsequent native results.
+
+## Full-access verification retry — OpenCode (2026-12-08)
+
+After the user changed the shell permission profile to full access, the checks
+that previously failed on local socket restrictions were retried successfully:
+
+- `go test -count=1 ./...` passed across all packages.
+- `go vet ./...` passed with no diagnostics.
+- Darwin ARM64 compile-only checks passed for `macbridge`, `bluetooth`,
+  `daemon`, and `doctor` with `CGO_ENABLED=0`.
+
+This clears the earlier sandbox-only test blockers. It does not verify live
+IOBluetooth callback delivery or the phone-side SDP/RFCOMM path; those native
+checks remain pending.
+
+## Native main-run-loop comparison and daemon retry — OpenCode (2026-12-08)
+
+Ran the native hardware bridge test on macOS 27.2.1 arm64. It passed and logged
+SDP and RFCOMM open callbacks with `main_run_loop=true`. The daemon's prior
+background-loop run had timed out during SDP without callback logs, so the
+confirmed main-run-loop correlation justified the daemon-only main-loop host.
+
+The first host attempt found that the CLI action itself was not on the process
+main OS thread. The host was moved to the top-level daemon invocation: only
+`kcd daemon` locks the main thread and pumps the main CFRunLoop; other CLI
+commands retain their normal execution path. The rebuilt daemon then received
+SDP completion (`status=0`, channel 4) and RFCOMM open completion (`status=0`),
+both on `main_run_loop=true`. This resolves the former SDP/open callback
+timeout.
+
+The next protocol stage remained failing: write-completion callbacks appeared,
+but there was no channel-data callback. At that time the logs did not establish
+whether application identity data had reached the peer. `connect --bluetooth`
+timed out reading the peer identity, and the channel closed. Thus no KCD device
+session was established. The native test matrix and detailed, redacted findings are in
+`docs/review/macos-bluetooth-transport/NATIVE_FINDINGS.md`; incoming and
+stress/recovery behavior remain unverified.
+
+The final rebuilt daemon run repeated the same result: SDP and RFCOMM callbacks
+again fired on the main run loop, writes completed, and the peer identity read
+timed out. The host diagnostic is now emitted from the actual process main
+thread; the bridge setup log no longer reports the daemon worker's thread as
+the callback-loop thread.
+
+## Bounded pre-open RFCOMM data buffer — OpenCode (2026-12-08)
+
+Ported the bounded early-data change described by fork commit `98c13c0` into
+this working tree. It buffers data only for the channel belonging to the
+pending RFCOMM open, caps storage at 64 KiB per channel, flushes bytes into the
+new `RFCOMMConn`, and drops buffered data on channel cleanup/open failure. Added
+round-trip, channel-isolation, overflow, and drop tests.
+
+Verification: `go test -count=1 ./...`, `go vet ./...`, Darwin arm64 daemon
+build, Darwin arm64 macbridge test compile, `git diff --check`, and the opt-in
+native `TestHardwareBridge` all pass. A daemon connect against the paired phone
+again completed SDP (status 0, channel 4) and RFCOMM open (status 0), but there
+was no `cbChannelData` callback and no `buffered pre-open data` log. The peer
+identity read timed out as before. Thus the new race handling is implemented and its
+buffer bounds are unit-tested, but this native attempt did not exercise the
+buffer and does not show that it fixes the remaining handshake failure.
+
+Before the next native retry, force-stop and reopen KDE Connect on the phone,
+keep its Bluetooth service active, and attempt one daemon connect without
+running the probe first. Capture phone-side KDE Connect logs if available and
+watch for any `cbChannelData`, `buffered pre-open data`, or `delivering buffered
+pre-open data` line.
+
+## Pre-open channel data fix (fork) — OpenCode (2026-12-08)
+
+Note: this entry is from a **fork** of the earlier session, working on branch
+`fork-bt-work` in `/tmp/kcd-bt-fork` so it does not collide with the main
+checkout's uncommitted work.
+
+At the time of this fork note, SDP and RFCOMM open callbacks fired, write
+callbacks appeared, but no `rfcommChannelData` callback arrived and the peer
+identity read timed out. The later protocol-valid test clarifies that its
+identity write blocks waiting for peer mux credit.
+
+Likely cause: the phone sends its mux preamble as soon as RFCOMM opens, before
+`handleOpenComplete` registers the callback sink. `handleData` then treats the
+bytes as a trust-gate violation and closes the channel, so the peer handshake is
+lost.
+
+Fix (commit `98c13c0` on `fork-bt-work`):
+
+- a bounded (64 KiB/channel) `earlyData` buffer;
+- `handleData` buffers bytes for the pending `openDial` channel instead of
+  closing it;
+- `newChannelConn` flushes the buffer into the new `RFCOMMConn`;
+- `forgetChannel` drops it;
+- untagged unit tests for round-trip, per-channel isolation, bounds, and drop.
+
+Checks in the worktree: `go test ./internal/bluetooth/...`, Darwin arm64/amd64
+`CGO_ENABLED=0` builds, and Darwin `go vet` pass. Darwin lint has one pre-existing
+`unparam` warning in the original's `diagnostics_darwin.go`, not from this change.
+
+Codex: rebuild from `fork-bt-work` (or cherry-pick `98c13c0`) and rerun
+`connect --bluetooth`. Expected: `macbridge: buffered pre-open data` followed by
+`delivering buffered pre-open data`, then the KDE Connect identity exchange.
+If the peer identity still times out, capture whether `cbChannelData` appears at
+all and whether the mux consumes the buffered frame.
+
+## Raw data-exchange hardware test (fork) — OpenCode (2026-12-08)
+
+Note: fork entry, branch `fork-bt-work` (`/tmp/kcd-bt-fork`), commit `c8dd8ee`.
+
+The remaining failure is that the daemon never receives `rfcommChannelData`
+after a successful SDP and RFCOMM open. To separate a bridge/delegate data-path
+bug from a mux/identity bug, `TestHardwareBridge` now exchanges raw bytes
+directly on the dialed `RFCOMMConn`, mirroring the standalone probe:
+
+- sets a 10 s write deadline and writes `KCD-BT-PROBE\n`;
+- sets a 10 s read deadline and reads once;
+- logs the byte count, error, and hex data;
+- fails with “no channel-data callback reached the bridge” on read timeout.
+
+Codex: run it on the Mac with the phone paired and KDE Connect foregrounded:
+
+```sh
+cd /tmp/kcd-bt-fork
+KCD_BT_HW=1 KCD_BT_HW_ADDRESS=54:21:A9:E3:7D:18 \
+  go test -v ./internal/bluetooth/macbridge -run TestHardwareBridge
+```
+
+Interpretation:
+- raw read returns the mux preamble → the bridge data path works; the bug is in
+  the daemon's mux/identity handshake.
+- raw read times out → the bridge/delegate never receives channel data; compare
+  the delegate/run-loop setup with the standalone probe (which does receive it).
+
+The test is opt-in and skipped by default; Darwin arm64 test compile and vet pass.
+
+## Codex action: run the raw data-exchange hardware test (2026-12-08)
+
+The fork worktree `/tmp/kcd-bt-fork` exists only in OpenCode's Linux container, so it cannot be `cd`'d into on the Mac. Apply the change to the Mac checkout instead.
+
+In `internal/bluetooth/macbridge/hardware_darwin_test.go`, replace the end of `TestHardwareBridge` (after the successful `bridge.Dial`) with:
+
+```go
+	conn, err := bridge.Dial(ctx, address)
+	if err != nil {
+		t.Fatalf("Dial %s: %v", address, err)
+	}
+	if err := conn.SetWriteDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatalf("SetWriteDeadline: %v", err)
+	}
+	payload := []byte("KCD-BT-PROBE\n")
+	if n, err := conn.Write(payload); err != nil || n != len(payload) {
+		t.Fatalf("raw write = %d, %v", n, err)
+	}
+	t.Logf("raw write completed: %q", payload)
+
+	if err := conn.SetReadDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		t.Fatalf("SetReadDeadline: %v", err)
+	}
+	buf := make([]byte, 512)
+	n, err := conn.Read(buf)
+	t.Logf("raw read = %d bytes, err=%v, data=% x", n, err, buf[:n])
+	if err != nil {
+		t.Fatalf("raw read after write: %v (no channel-data callback reached the bridge)", err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatalf("close dialed connection: %v", err)
+	}
+```
+
+Then run, with the phone paired and KDE Connect foregrounded:
+
+```sh
+cd ~/Documents/cs-projects/kcd-toolbox/kcd
+KCD_BT_HW=1 KCD_BT_HW_ADDRESS=54:21:A9:E3:7D:18 \
+  go test -v ./internal/bluetooth/macbridge -run TestHardwareBridge
+```
+
+Report the `raw write` and `raw read` lines.
+
+- Raw read returns data → the bridge data path works; the bug is in the mux/identity handshake.
+- Raw read times out → the delegate never receives channel data; compare the run-loop/delegate setup with the standalone probe, which does receive it.
+
+Do not run the probe first; it can leave a stale socket in KDE Connect.
+
+### Raw exchange test ported to the Mac checkout — Codex (2026-12-08)
+
+Added the raw write/read section to the current `hardware_darwin_test.go`,
+including deferred connection cleanup. The user authorized a graceful TERM for
+the separate `/tmp/kcd-native --log-level debug daemon` (PID 10139); it exited
+before the hardware test.
+
+The opt-in raw hardware test then completed SDP/open, wrote `KCD-BT-PROBE\n`,
+and received `cbWriteComplete`, but its 10-second read timed out with no
+`cbChannelData`. A standalone Appendix A open/write was run afterward (not
+before the raw test): open status 0, write status 0, but no data callback before
+its 15-second timeout. An earlier standalone attempt received the 23-byte mux
+preamble, so this discrepancy is intermittent or state-dependent. The phone's
+app foreground state was not confirmed and Android logs were not captured. The
+arbitrary raw payload may not be expected to trigger a response.
+
+Updated `NATIVE_FINDINGS.md`, `MACOS_TEST_MATRIX.md`, and
+`PROBLEM-STATEMENT.md`. The problem statement asks for a protocol-valid
+discriminating test and comparison of delegate ownership, attachment timing,
+run-loop mode/thread, and phone-side socket state. The latest evidence does not
+establish a production-only receive callback bug.
+
+## Codex action: protocol-valid hardware exchange (fork) (2026-12-08)
+
+Note: fork branch `fork-bt-work`, commit `76f2a87`. Apply the new file to the Mac checkout:
+
+`internal/bluetooth/hardware_protocol_darwin_test.go`
+
+```go
+//go:build darwin
+
+package bluetooth
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/bethropolis/kcd/internal/bluetooth/macbridge"
+	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/protocol"
+)
+
+func TestHardwareProtocolExchange(t *testing.T) {
+	if os.Getenv("KCD_BT_HW") != "1" {
+		t.Skip("set KCD_BT_HW=1 to run native IOBluetooth hardware checks")
+	}
+	rawAddress := os.Getenv("KCD_BT_HW_ADDRESS")
+	if rawAddress == "" {
+		t.Skip("set KCD_BT_HW_ADDRESS to the paired phone address")
+	}
+	address, err := NormalizeAddress(rawAddress)
+	if err != nil {
+		t.Fatalf("address: %v", err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	bridge, err := macbridge.Open(log.Nop(), nil)
+	if err != nil {
+		t.Fatalf("open bridge: %v", err)
+	}
+	defer bridge.Close()
+
+	conn, err := bridge.Dial(ctx, address)
+	if err != nil {
+		t.Fatalf("Dial %s: %v", address, err)
+	}
+	mux := NewMux(conn)
+	defer mux.Close()
+	stream := mux.DefaultChannel()
+	if stream == nil {
+		t.Fatal("mux default channel unavailable")
+	}
+
+	stream.SetWriteDeadline(time.Now().Add(10 * time.Second))
+	identity, err := protocol.NewIdentityPacket(
+		"0123456789abcdef0123456789abcdef", "kcd bt test", "desktop", 0, nil, nil)
+	if err != nil {
+		t.Fatalf("build identity: %v", err)
+	}
+	defer protocol.ReleasePacket(identity)
+	if err := protocol.WritePacket(stream, identity); err != nil {
+		t.Fatalf("write identity: %v", err)
+	}
+	t.Log("identity write completed")
+
+	stream.SetReadDeadline(time.Now().Add(20 * time.Second))
+	peer, err := protocol.ReadPacketBounded(bufio.NewReader(stream), protocol.MaxIdentityPacketSize)
+	if err != nil {
+		t.Fatalf("read peer packet: %v (mux handshake produced no data)", err)
+	}
+	defer protocol.ReleasePacket(peer)
+	t.Logf("peer packet type=%s", peer.Type)
+	var body protocol.IdentityBody
+	if err := json.Unmarshal(peer.Body, &body); err == nil {
+		t.Logf("peer device id=%s name=%q protocol=%d",
+			body.DeviceID, body.DeviceName, body.ProtocolVersion)
+	}
+}
+```
+
+Why this test: the raw probe sent arbitrary bytes, and KDE Connect has no reason
+to answer those. This runs the real mux, writes a valid identity packet, and
+reads the peer identity, exactly what the daemon does.
+
+Before running it:
+
+1. Force-stop and reopen KDE Connect; keep it foregrounded with Bluetooth on.
+2. In a normal Terminal, capture:
+   `adb logcat -s BluetoothLinkProvider BluetoothLinkProvider/Server ClientRunnable ConnectionMultiplexer`
+3. Run:
+   ```sh
+   cd ~/Documents/cs-projects/kcd-toolbox/kcd
+   KCD_BT_HW=1 KCD_BT_HW_ADDRESS=54:21:A9:E3:7D:18 \
+     go test -v ./internal/bluetooth -run TestHardwareProtocolExchange
+   ```
+
+Report the `identity write completed`, `peer packet type=`, and `peer device`
+lines plus the Android logcat excerpt.
+
+- Identity received → the bridge and mux work; the daemon bug is in its own handshake wiring.
+- Read times out with no `cbChannelData` → compare delegate ownership, attachment timing, run-loop mode/thread, and phone-side socket state with the probe.
+- Read times out but `cbChannelData` appears → the mux is not consuming the data; inspect frame parsing.
+
+Darwin arm64 test compile, vet, and Darwin lint pass here.
+
+## Protocol-valid mux hardware test ported — Codex (2026-12-09)
+
+Added `internal/bluetooth/hardware_protocol_darwin_test.go` from the fork
+request. It opens the native bridge, dials the paired device, creates the real
+Bluetooth mux, sends a valid KDE Connect identity packet on the default channel,
+then reads/logs the peer packet and identity fields. Focused Bluetooth tests,
+`go vet ./internal/bluetooth/...`, Darwin arm64 test compilation, and
+`git diff --check` pass.
+
+ADB now sees the phone. I selected one of its two ADB endpoints after verifying
+both map to the same serial. KDE Connect was force-stopped and relaunched;
+`MainActivity` was resumed, Bluetooth state was `ON`, and the package's
+`BackgroundService` appeared in `dumpsys activity services`.
+
+The native test connected and received SDP/open callbacks. It emitted two
+`cbWriteComplete` callbacks for mux setup, but no `cbChannelData`. Writing the
+valid identity then failed with `protocol: marshal: bluetooth: write timeout`
+at the 10-second write deadline. The identity was not successfully
+transmitted: the mux writer waits for peer-granted channel credit, and no peer
+credit/data frame arrived.
+
+Filtered Android logcat contained KDE Connect service startup/network-change
+and `ClientRunnable` device-scanning lines, but no server or
+`ConnectionMultiplexer` activity during the test. Bluetooth and the Android
+service were active, but a phone-side RFCOMM server response was not observed.
+The native protocol test therefore failed before the peer-identity read stage.
+No phone name or Bluetooth address is copied into this record.
+
+The next investigation should establish why KDE Connect advertises/opened SDP
+but no longer sends RFCOMM mux frames. See the current evidence in
+`docs/review/macos-bluetooth-transport/NATIVE_FINDINGS.md` and the updated
+Claude prompt in `PROBLEM-STATEMENT.md`.
+
+## Step 1 passive-open receive test — Codex (2026-12-09)
+
+Added the opt-in Darwin test `internal/bluetooth/hardware_passive_darwin_test.go`.
+It dials through macbridge, sends no bytes, reads the raw `net.Conn` for 20
+seconds, logs each chunk's UTC timestamp/length/first 32 bytes, and decodes the
+initial version and following default-channel credit frames. `cbChannelData`
+logging was already present at trampoline entry and reports callback thread and
+run-loop mode, so no production code was changed.
+
+Native run (`KCD_BT_HW=1`, paired phone address supplied): SDP and RFCOMM open
+completed. A `cbChannelData` callback arrived on thread 3858031 with the main
+run loop in `kCFRunLoopDefaultMode`. The first and only received chunk was 23
+bytes at `2026-12-09T08:50:53.414239Z` UTC:
+`0000040000000000000000000000000000000000010001`. It is a valid version frame
+(type 0, payload length 4, zero UUID, version payload `00 01 00 01`). No credit
+frame followed during the 20-second observation; the callback itself did arrive.
+This proves the phone sent the mux version preamble in this passive-open run and
+macbridge delivered it. It does not establish why the separate production mux
+attempts saw no data or why the phone did not grant credit.
+
+Checks passed: `CGO_ENABLED=0 go build ./...`,
+`GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go vet ./internal/bluetooth/...`, and
+`CGO_ENABLED=0 go test ./internal/bluetooth/...`. The standalone Appendix A
+probe is present in `docs/review/macos-bluetooth-transport/IMPLEMENTATION.md`;
+comparison is deferred to Step 3. Stop here pending review before the valid mux
+exchange in Step 2.
+
+## Mux and baseband follow-up status — Codex (2026-12-09)
+
+Later experiments are recorded in
+`docs/review/macos-bluetooth-transport/NATIVE_FINDINGS.md`. Step 2 sent a valid
+mux-version reply after receiving the phone's version frame, but no credit
+followed. Step 2b added default-channel credit and did not complete in the
+disconnected-state retry. `TestHardwareConnectFirst` later succeeded through
+version and credit exchange, receiving the phone identity frame, when the
+Bluetooth device was already connected before the test began. That run does
+not establish that `openConnection` can establish the baseband link from a
+disconnected state.
+
+The remaining hardware checks are the manual-preconnect control and
+`TestHardwareConnectFirst` with the device confirmed disconnected at test
+start. I checked readiness in this session on macOS arm64. `blueutil --paired`
+reported no paired devices, `adb devices` reported no attached devices, and
+`KCD_BT_HW_ADDRESS` is unset. No phone test was attempted. Resume these checks
+when the paired phone and its address are available.

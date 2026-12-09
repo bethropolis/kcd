@@ -469,6 +469,11 @@ default (`bluetooth.prefer = "lan"`), with Bluetooth as the fallback. See
 [macOS Bluetooth test matrix](docs/review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md)
 for the checks that still need evidence.
 
+For dial-only macOS testing, leave `bluetooth.publish_incoming = false` (the
+default) to skip incoming SDP publication. Setting it to `true` does not bypass
+the native verification gate; `kcd doctor` reports the backend as outgoing-only
+while incoming support remains unverified.
+
 ---
 
 ## Troubleshooting

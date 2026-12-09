@@ -205,5 +205,8 @@ func checkBluetoothConfig(cfg *config.Config, backend string, probe func(context
 		}
 		return Check{Name: name, Detail: err.Error(), Pass: false}
 	}
+	if backend == "IOBluetooth" {
+		return Check{Name: name, Detail: "controller available; macOS Bluetooth is outgoing-only and incoming SDP publication is not verified", Pass: true}
+	}
 	return Check{Name: name, Pass: true}
 }

@@ -296,3 +296,54 @@ excluded from the read-only socket. Incoming remains fail-closed/outgoing-only;
 macOS power/sleep/wake transitions may still require a daemon restart until
 Phase 6 is verified. Linux tests/vet/lint and Linux/Darwin builds pass; native
 checks remain in `MACOS_TEST_MATRIX.md`.
+
+### macOS Bluetooth callback and identity-exchange status (2026-12-08)
+
+The daemon now hosts IOBluetooth callbacks on the process main CFRunLoop when
+Bluetooth is enabled. Native testing confirms SDP completion and RFCOMM open
+callbacks, but KCD identity reading still times out because no channel-data
+callback arrives. A bounded 64 KiB per-channel buffer is implemented for data
+that races ahead of the open callback; the latest hardware run did not exercise
+that buffer. See the latest `bridge.md` entry and
+`docs/review/macos-bluetooth-transport/NATIVE_FINDINGS.md`. Next retry should
+force-stop/reopen KDE Connect on the phone, then dial once without a probe first.
+
+The raw byte-exchange test requested in the newest bridge entry is now in
+`internal/bluetooth/macbridge/hardware_darwin_test.go`. Unit tests and Darwin
+test compilation pass. The hardware test was run after the user authorized
+stopping the other `/tmp/kcd-native` daemon (PID 10139).
+
+The user authorized stopping PID 10139; it exited cleanly. The raw bridge test
+then wrote `KCD-BT-PROBE\n` successfully but timed out reading with no
+`cbChannelData`. A subsequent standalone probe also opened RFCOMM and wrote
+successfully but got no data callback within 15 seconds (an earlier probe had
+once received the 23-byte mux preamble). Current failure is intermittent or
+phone-state/protocol dependent; no production-only cause is established. The
+raw test used a diagnostic payload, so it is not known whether Android is
+expected to reply. Phone foreground state and Android logs remain unchecked.
+See `docs/review/macos-bluetooth-transport/PROBLEM-STATEMENT.md` for the
+Claude-ready problem statement.
+
+Added the protocol-valid hardware test at
+`internal/bluetooth/hardware_protocol_darwin_test.go`. Focused Bluetooth tests,
+vet, and Darwin arm64 test compilation pass. The phone was attached over ADB;
+KDE Connect was force-stopped/reopened, its main activity resumed, Bluetooth
+was `ON`, and its `BackgroundService` was running. SDP/open passed, mux setup
+writes completed, but no channel-data callback or peer credit arrived. The
+identity write timed out before transmission. Filtered Android logs showed
+service startup/scanning but no server/multiplexer activity. See the newest
+`bridge.md` entry and updated `PROBLEM-STATEMENT.md` for the current diagnosis.
+
+### Mux and baseband follow-up — 2026-12-09
+
+Later native tests advanced beyond that protocol-test result. A valid mux
+version reply did not receive credit in Step 2. A version-plus-credit test
+timed out during Dial in the disconnected-state attempt. `TestHardwareConnectFirst`
+completed version and credit exchange and received the phone identity frame
+when the device was already connected before the test began. It did not test
+whether the connect-first call can establish a link from disconnected state.
+See `docs/review/macos-bluetooth-transport/NATIVE_FINDINGS.md` and the latest
+`bridge.md` entry for evidence. Remaining checks are the manual-preconnect
+control and connect-first from a confirmed disconnected state. The latest
+execution shell reported zero paired Bluetooth devices and zero ADB devices,
+so those hardware checks remain pending.

@@ -93,8 +93,8 @@ type bluetoothManager interface {
 
 // newBluetoothManager is a seam for tests; production always constructs the
 // platform-backed manager.
-var newBluetoothManager = func(adapter string, settle, payloadIdle time.Duration, logger log.Logger) (bluetoothManager, error) {
-	return bluetooth.NewManager(adapter, settle, payloadIdle, logger)
+var newBluetoothManager = func(adapter string, settle, payloadIdle time.Duration, logger log.Logger, publishIncoming bool) (bluetoothManager, error) {
+	return bluetooth.NewManager(adapter, settle, payloadIdle, logger, publishIncoming)
 }
 
 // startBluetooth registers the platform Bluetooth profile. A missing adapter,
@@ -109,6 +109,7 @@ func startBluetooth(ctx context.Context, env *transportEnv, certificate string) 
 		config.Duration(env.cfg.Bluetooth.SettleDelay),
 		config.Duration(env.cfg.Network.TransferIdleTimeout),
 		env.logger,
+		env.cfg.Bluetooth.PublishIncoming,
 	)
 	if err != nil {
 		// An unsupported platform is expected, not a startup failure. Report

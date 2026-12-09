@@ -17,7 +17,7 @@ const delegateClassName = "KCDBluetoothDelegate"
 
 // incomingNotificationSelector is the candidate target/selector pair passed to
 // IOBluetoothRegisterForChannelOpenNotifications.
-const incomingNotificationSelector = "newChannelNotification:"
+const incomingNotificationSelector = "newChannelNotification:channel:"
 
 var (
 	delegateOnce  sync.Once
@@ -71,18 +71,21 @@ func newDelegateInstance(cache *objcCache) (objc.ID, error) {
 }
 
 func cbOpenComplete(_ objc.ID, _ objc.SEL, channel objc.ID, status int32) {
+	logCallback("cbOpenComplete")
 	if bridge := activeBridge.Load(); bridge != nil {
 		bridge.handleOpenComplete(channel, status)
 	}
 }
 
 func cbChannelClosed(_ objc.ID, _ objc.SEL, channel objc.ID) {
+	logCallback("cbChannelClosed")
 	if bridge := activeBridge.Load(); bridge != nil {
 		bridge.handleChannelClosed(channel)
 	}
 }
 
 func cbChannelData(_ objc.ID, _ objc.SEL, channel objc.ID, data unsafe.Pointer, length uint) {
+	logCallback("cbChannelData")
 	bridge := activeBridge.Load()
 	if bridge == nil {
 		return
@@ -97,21 +100,25 @@ func cbChannelData(_ objc.ID, _ objc.SEL, channel objc.ID, data unsafe.Pointer, 
 	bridge.handleData(channel, unsafe.Slice((*byte)(data), int(length)))
 }
 
-func cbWriteComplete(_ objc.ID, _ objc.SEL, refcon uintptr, status int32) {
+func cbWriteComplete(_ objc.ID, _ objc.SEL, channel objc.ID, refcon unsafe.Pointer, status int32) {
+	logCallback("cbWriteComplete")
+	_ = channel
 	if bridge := activeBridge.Load(); bridge != nil {
-		bridge.handleWriteComplete(refcon, status)
+		bridge.handleWriteComplete(uintptr(refcon), status)
 	}
 }
 
 // cbSDPComplete uses the SDK-confirmed four-argument shape
 // (IOBluetoothDevice *, IOReturn) recorded during the feasibility work.
 func cbSDPComplete(_ objc.ID, _ objc.SEL, device objc.ID, status int32) {
+	logCallback("cbSDPComplete")
 	if bridge := activeBridge.Load(); bridge != nil {
 		bridge.handleSDPComplete(device, status)
 	}
 }
 
-func cbChannelNotification(_ objc.ID, _ objc.SEL, channel objc.ID) {
+func cbChannelNotification(_ objc.ID, _ objc.SEL, _ objc.ID, channel objc.ID) {
+	logCallback("cbChannelNotification")
 	if bridge := activeBridge.Load(); bridge != nil {
 		bridge.handleIncomingChannel(channel)
 	}

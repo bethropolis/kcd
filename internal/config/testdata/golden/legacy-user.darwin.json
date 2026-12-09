@@ -30,6 +30,7 @@
   },
   "Bluetooth": {
     "Enabled": false,
+    "PublishIncoming": false,
     "Adapter": "",
     "SettleDelay": "500ms",
     "ConnectTimeout": "15s",

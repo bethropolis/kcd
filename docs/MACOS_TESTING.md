@@ -243,3 +243,11 @@ the paired-device list remains empty, and no SDP/RFCOMM test ran.
    connected; confirm a gap/resync and then live events rather than a silent
    stream.
 See `review/kcd-repository-bughunt/IMPLEMENTATION.md`.
+# Latest native Bluetooth run
+
+The 2026-12-08 native run verified SDP and RFCOMM open callbacks on the daemon's
+main run loop. The KCD identity read still timed out after open, so full
+Bluetooth connectivity is not yet verified. See
+[`docs/review/macos-bluetooth-transport/NATIVE_FINDINGS.md`](review/macos-bluetooth-transport/NATIVE_FINDINGS.md)
+and the per-row statuses in
+[`MACOS_TEST_MATRIX.md`](review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md).

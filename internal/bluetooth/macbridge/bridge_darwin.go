@@ -56,6 +56,7 @@ type Bridge struct {
 	conns          map[uintptr]*RFCOMMConn
 	channels       map[uintptr]string
 	devices        map[uintptr]uintptr
+	early          *earlyData
 	sdpDial        *dialState
 	sdpDevice      objc.ID
 	openDial       *dialState
@@ -71,6 +72,7 @@ type Bridge struct {
 // Open loads the frameworks, starts the run-loop thread, and registers the
 // delegate. A missing framework or delegate encoding is a normal error.
 func Open(logger log.Logger, deliver func(address string, raw net.Conn, incoming bool)) (*Bridge, error) {
+	logProcessIdentity()
 	if deliver == nil {
 		deliver = func(string, net.Conn, bool) {}
 	}
@@ -82,10 +84,18 @@ func Open(logger log.Logger, deliver func(address string, raw net.Conn, incoming
 	if err := loop.start(); err != nil {
 		return nil, err
 	}
-	delegate, err := newDelegateInstance(&api.cache)
+	var delegate objc.ID
+	var delegateErr error
+	err = loop.PostWait(context.Background(), func() {
+		delegate, delegateErr = newDelegateInstance(&api.cache)
+	})
 	if err != nil {
 		_ = loop.Close()
 		return nil, err
+	}
+	if delegateErr != nil {
+		_ = loop.Close()
+		return nil, delegateErr
 	}
 	bridge := &Bridge{
 		logger:    logger,
@@ -100,6 +110,10 @@ func Open(logger log.Logger, deliver func(address string, raw net.Conn, incoming
 		conns:     make(map[uintptr]*RFCOMMConn),
 		channels:  make(map[uintptr]string),
 		devices:   make(map[uintptr]uintptr),
+		early:     newEarlyData(64 << 10),
+	}
+	if err := loop.PostWait(context.Background(), func() { logDelegateDiagnostics(&api.cache, delegate, api) }); err != nil {
+		logger.Warn("macbridge: delegate diagnostics unavailable", log.Error(err))
 	}
 	if !activeBridge.CompareAndSwap(nil, bridge) {
 		_ = loop.Close()
@@ -357,12 +371,14 @@ func (b *Bridge) handleSDPComplete(device objc.ID, status int32) {
 		// A completion for a superseded device must not touch the current
 		// query; leave its owner in place.
 		b.mu.Unlock()
+		b.logger.Debug("macbridge: SDP completion ignored: device mismatch", log.Int("status", int(status)))
 		return
 	}
 	b.sdpDial = nil
 	b.sdpDevice = 0
 	b.mu.Unlock()
 	if dial == nil {
+		b.logger.Debug("macbridge: SDP completion ignored: no active dial", log.Int("status", int(status)))
 		return
 	}
 	b.logger.Debug("macbridge: dial SDP complete",
@@ -440,7 +456,14 @@ func (b *Bridge) handleOpenComplete(channel objc.ID, status int32) {
 	dial := b.openDial
 	b.openDial = nil
 	b.mu.Unlock()
+	bufferedChannel := uintptr(0)
 	if dial != nil {
+		bufferedChannel = dial.channelID()
+		defer func() {
+			if bufferedChannel != 0 {
+				b.early.Drop(bufferedChannel)
+			}
+		}()
 		// Release the open-time channel retain unless ownership is transferred
 		// to the RFCOMMConn below.
 		defer func() {
@@ -569,11 +592,20 @@ func (b *Bridge) newChannelConn(channel objc.ID, mtu int, address string, device
 		b.forgetChannel(id)
 		return nil, err
 	}
+	if early := b.early.Take(id); len(early) > 0 {
+		b.logger.Debug("macbridge: delivering buffered pre-open data",
+			log.Int("length", len(early)))
+		if err := conn.Push(early); err != nil {
+			b.forgetChannel(id)
+			return nil, err
+		}
+	}
 	return conn, nil
 }
 
 func (b *Bridge) forgetChannel(id uintptr) bool {
 	b.callbacks.unregister(id)
+	b.early.Drop(id)
 	b.mu.Lock()
 	address, device, known := dropChannel(b.conns, b.channels, b.devices, id)
 	b.mu.Unlock()
@@ -591,16 +623,38 @@ func (b *Bridge) forgetChannel(id uintptr) bool {
 
 func (b *Bridge) handleData(channel objc.ID, data []byte) {
 	id := uintptr(channel)
-	if !b.callbacks.dispatch(id, data) {
-		// Data before the trust gate or for a released channel is a fatal
-		// ordering violation; close instead of accepting bytes.
-		count := b.dataBeforeGate.Add(1)
-		if count == 1 || count%100 == 0 {
-			b.logger.Warn("macbridge: data before bond gate",
-				log.Int64("count", count))
-		}
-		b.api.closeChannel(channel)
+	if b.callbacks.dispatch(id, data) {
+		return
 	}
+	// The peer may send its mux preamble as soon as RFCOMM opens, before
+	// handleOpenComplete has registered the channel's data sink.
+	if b.bufferEarlyData(id, data) {
+		return
+	}
+	// Data for an unknown channel remains a fatal ordering violation.
+	count := b.dataBeforeGate.Add(1)
+	if count == 1 || count%100 == 0 {
+		b.logger.Warn("macbridge: data before bond gate",
+			log.Int64("count", count), log.Uint64("channel", uint64(id)))
+	}
+	b.api.closeChannel(channel)
+}
+
+func (b *Bridge) bufferEarlyData(id uintptr, data []byte) bool {
+	b.mu.Lock()
+	dial := b.openDial
+	b.mu.Unlock()
+	if dial == nil || dial.channelID() != id {
+		return false
+	}
+	if err := b.early.Add(id, data); err != nil {
+		b.logger.Warn("macbridge: pre-open data overflow",
+			log.Uint64("channel", uint64(id)), log.Error(err))
+		return false
+	}
+	b.logger.Debug("macbridge: buffered pre-open data",
+		log.Uint64("channel", uint64(id)), log.Int("length", len(data)))
+	return true
 }
 
 func (b *Bridge) handleBadData(channel objc.ID) {
