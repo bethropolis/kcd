@@ -525,6 +525,7 @@ authors, not by kcd.
 | [omaconnect](https://github.com/ekollof/omaconnect) | Omarchy bar widget: pairing, SMS, file share, phone storage mounting | @ekollof |
 | [omarchy-kcd-plugin](https://github.com/bethropolis/omarchy-kcd-plugin) | Omarchy bar widget: battery, media controls, quick actions | @bethropolis |
 | [kcd-indicator](https://github.com/Rishabh672003/kcd-indicator) | Tray indicator and GTK window: battery, file browsing, SMS, notifications with replies | @Rishabh672003 |
+| [KCDBar](https://github.com/faw7an/kcdbar) | Native macOS menu bar app for kcd; [download the latest DMG](https://github.com/faw7an/kcdbar/releases/latest) | @faw7an |
 
 
 **Built something?** Open a PR adding a row. It should work with a current
