@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/bluetooth"
@@ -16,9 +17,10 @@ import (
 
 // Check is the result of a single diagnostic check.
 type Check struct {
-	Name   string
-	Detail string // shown on failure
-	Pass   bool
+	Name     string
+	Detail   string // shown on failure
+	Pass     bool
+	Optional bool
 }
 
 // Run performs all checks and returns their results in order.
@@ -29,26 +31,7 @@ func Run() []Check {
 	daemonCheck := checkDaemon()
 	checks = append(checks, daemonCheck)
 
-	// notify-send
-	checks = append(checks, checkBin("notify-send", "notify-send", "install libnotify-bin"))
-
-	// wl-copy / xclip
-	checks = append(checks, checkAny("wl-copy / xclip",
-		"install wl-clipboard (Wayland) or xclip (X11)",
-		"wl-copy", "xclip"))
-
-	// sshfs
-	checks = append(checks, checkBin("sshfs", "sshfs", "install sshfs"))
-
-	// ydotool / xdotool
-	checks = append(checks, checkAny("ydotool / xdotool",
-		"install ydotool (Wayland) or xdotool (X11)",
-		"ydotool", "xdotool"))
-
-	// wtype (Wayland text input for mousepad plugin)
-	if os.Getenv("WAYLAND_DISPLAY") != "" {
-		checks = append(checks, checkBin("wtype", "wtype", "install wtype for Wayland keyboard input"))
-	}
+	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", configuredSFTPBackend(), exec.LookPath)...)
 
 	// port 1716/udp open (discovery port is always 1716)
 	checks = append(checks, checkUDPPort(daemonCheck.Pass, protocol.DefaultDiscoveryPort))
@@ -67,6 +50,51 @@ func Run() []Check {
 	checks = append(checks, checkBluetooth())
 
 	return checks
+}
+
+func desktopDependencyChecks(goos string, wayland bool, sftpBackend string, lookPath func(string) (string, error)) []Check {
+	check := func(name, bin, hint string, optional bool) Check {
+		_, err := lookPath(bin)
+		return Check{Name: name, Detail: hint, Pass: err == nil, Optional: optional}
+	}
+	checkAny := func(name, hint string, optional bool, bins ...string) Check {
+		for _, bin := range bins {
+			if _, err := lookPath(bin); err == nil {
+				return Check{Name: name, Pass: true, Optional: optional}
+			}
+		}
+		return Check{Name: name, Detail: hint, Optional: optional}
+	}
+	if goos == "darwin" {
+		checks := []Check{
+			check("osascript", "osascript", "macOS scripting support is unavailable", false),
+			check("pbcopy", "pbcopy", "clipboard tools are unavailable", false),
+			check("pbpaste", "pbpaste", "clipboard tools are unavailable", false),
+			check("afplay", "afplay", "macOS audio playback is unavailable", false),
+		}
+		if sftpBackend == "sshfs" {
+			checks = append(checks, check("sshfs (SFTP)", "sshfs", "install a macFUSE-compatible sshfs and macFUSE", true))
+		}
+		return checks
+	}
+	checks := []Check{
+		check("notify-send", "notify-send", "install libnotify-bin", false),
+		checkAny("wl-copy / xclip", "install wl-clipboard (Wayland) or xclip (X11)", false, "wl-copy", "xclip"),
+		check("sshfs", "sshfs", "install sshfs", false),
+		checkAny("ydotool / xdotool", "install ydotool (Wayland) or xdotool (X11)", false, "ydotool", "xdotool"),
+	}
+	if wayland {
+		checks = append(checks, check("wtype", "wtype", "install wtype for Wayland keyboard input", false))
+	}
+	return checks
+}
+
+func configuredSFTPBackend() string {
+	cfg, err := config.Load(config.DefaultConfigPath())
+	if err != nil || cfg.SFTP.Backend == "" {
+		return "auto"
+	}
+	return cfg.SFTP.Backend
 }
 
 // configuredTCPPort returns tcp_port from the on-disk config, falling back
@@ -96,22 +124,6 @@ func checkDaemon() Check {
 		return Check{Name: "daemon running", Pass: true}
 	}
 	return Check{Name: "daemon running", Detail: "daemon not reachable at " + socketPath, Pass: false}
-}
-
-func checkBin(name, bin, hint string) Check {
-	if _, err := exec.LookPath(bin); err == nil {
-		return Check{Name: name, Pass: true}
-	}
-	return Check{Name: name, Detail: hint, Pass: false}
-}
-
-func checkAny(name, hint string, bins ...string) Check {
-	for _, b := range bins {
-		if _, err := exec.LookPath(b); err == nil {
-			return Check{Name: name, Pass: true}
-		}
-	}
-	return Check{Name: name, Detail: hint, Pass: false}
 }
 
 func checkUDPPort(daemonRunning bool, port int) Check {

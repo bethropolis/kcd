@@ -1,6 +1,6 @@
 # kcd CLI Reference
 
-`kcd` is both the daemon and the command-line client. Sub-commands that interact with a running daemon communicate over a Unix socket (`/run/user/$UID/kcd/kcd.sock`). The daemon itself is started with `kcd daemon`.
+`kcd` is both the daemon and the command-line client. Sub-commands that interact with a running daemon communicate over a Unix socket (`/run/user/$UID/kcd/kcd.sock` on Linux; `~/Library/Caches/kcd-run/kcd/kcd.sock` by default on macOS). The daemon itself is started with `kcd daemon`.
 
 ---
 
@@ -29,19 +29,19 @@ Commands supporting `--json` emit two-space indented JSON for readability and ea
 Edit `$XDG_CONFIG_HOME/kcd/kcd.toml` (default `~/.config/kcd/kcd.toml`).
 All settings are optional; see the annotated example in the packaging directory.
 
-Changes take effect either by reload or by restart:
+Configuration changes take effect on reload only for the three settings
+listed here. Other settings require a restart.
 
-| What changed | How to apply |
-|---|---|
-| `[commands]` / `[commands_per_device]` | `systemctl --user reload kcd` |
-| `[notifications]` filters | `systemctl --user reload kcd` |
-| `log_level` | `systemctl --user reload kcd` |
-| Everything else — network timing, storage paths, plugin toggles, branding | `systemctl --user restart kcd` |
+| What changed | Linux service | macOS LaunchAgent / manual daemon |
+|---|---|---|
+| `[commands]` / `[commands_per_device]`, `[notifications]` filters, `log_level` | `systemctl --user reload kcd` | Send `SIGHUP` |
+| Everything else — network timing, storage paths, plugin toggles, branding | `systemctl --user restart kcd` | Restart the daemon |
 
 A reload re-reads the file and applies only those three; the rest of the
-configuration is captured at startup. Running the daemon directly, send
-`SIGHUP` (`kill -HUP <pid>`) instead. Notification *branding*
-(`[notifications].app_name`) is not reloaded — only the per-app filters are.
+configuration is captured at startup. On macOS, reload the LaunchAgent with
+`launchctl kill SIGHUP gui/$(id -u)/io.github.bethropolis.kcd`; for a manually
+started daemon use `kill -HUP <pid>`. Notification branding
+(`[notifications].app_name`) is not reloaded; only per-app filters are.
 
 | Section | Settings and defaults |
 |---|---|
@@ -116,7 +116,7 @@ The daemon:
 - Opens the IPC Unix socket for CLI clients
 - Sends SIGINT or SIGTERM to stop cleanly
 
-**Running as a systemd user service (recommended)**
+**Running as a systemd user service (Linux)**
 
 ```bash
 cp packaging/kcd-user.service ~/.config/systemd/user/kcd.service
@@ -136,6 +136,10 @@ systemctl --user status kcd
 journalctl --user -u kcd -f
 ```
 
+On macOS, `scripts/install.sh` installs and loads a per-user LaunchAgent.
+`scripts/uninstall.sh` removes it; pass `--no-service` to install only the
+binary. The Homebrew cask installs the CLI without a LaunchAgent.
+
 ---
 
 ## doctor
@@ -146,16 +150,12 @@ is not running (the daemon-running check will show as failed).
 
     kcd doctor
 
-Checks performed:
-- Daemon reachable via IPC socket
-- `notify-send` installed (desktop notifications)
-- `wl-copy` or `xclip` installed (clipboard sync)
-- `sshfs` installed (SFTP mount)
-- `ydotool` or `xdotool` installed (mousepad)
-- Port 1716/UDP available
-- Port 1716/TCP available
-- Config file readable
-- TLS cert file exists
+Checks include daemon reachability, discovery ports, config and certificate
+files, plus platform desktop tools. On macOS, `osascript`, `pbcopy`, `pbpaste`,
+and `afplay` are required. `sshfs` is checked only for an explicit SSHFS SFTP
+backend; the default native backend needs no extra mount tool. Linux checks include
+`notify-send`, clipboard tools, `sshfs`, and
+mouse input tools.
 
 ---
 
@@ -893,12 +893,17 @@ kcd lock   [device-id]
 kcd unlock [device-id]
 ```
 
-These send the KDE Connect lock packet to the **remote** device — they do not lock this PC. The reverse direction is separate: when a paired device sends a lock request, the daemon runs `loginctl lock-session` / `loginctl unlock-session` on this desktop.
+These send the KDE Connect lock packet to the **remote** device — they do not lock this PC. The reverse direction is separate: when a paired device sends a lock request, Linux runs `loginctl`; macOS runs `pmset displaysleepnow`.
 
 Incoming remote lock requests can lock the desktop by default. Remote unlock is disabled unless `[lockdevice].allow_remote_unlock = true` is set in `kcd.toml`.
 
+On macOS, remote unlock is unsupported regardless of that setting. Locking sleeps the display and only requires authentication if macOS is configured to require a password immediately after sleep. State requests report `isLocked: false` because macOS lock state is not queried.
+
 > Peer support varies: Plasma desktops and other `kcd` instances honour
 > the request, but the Android app ships no lock plugin and ignores it.
+
+The Android app also does not send incoming LockDevice requests. To test the
+macOS desktop-lock path, use a paired desktop peer that supports this plugin.
 
 ---
 
@@ -980,7 +985,8 @@ SD card                  →  /storage/ABCD-1234
 
 ### sftp mount
 
-Request credentials and immediately mount the phone's filesystem using `sshfs`.
+Request credentials and immediately mount the phone's filesystem. Linux uses
+`sshfs`; macOS uses the built-in WebDAV client and needs no filesystem driver.
 
 ```
 kcd sftp mount <device-id> [--ro] [--no-ro]
@@ -996,13 +1002,35 @@ Connect) — the CLI's own deadline is derived from that same setting, so you ge
 that message rather than a socket timeout.
 
 The mount point is printed to stdout. Mounting is idempotent: if the device
-is already mounted, the existing mount point is returned and `sshfs` is not run
+is already mounted, the existing mount point is returned without mounting
 again, so repeating the command is a cheap way to re-open the file manager.
 
 `--ro` mounts read-only, so writes and deletions fail locally instead of
-reaching the phone. `--no-ro` forces writable when `[sftp] read_only = true`.
-Neither means the configured default applies. A mode cannot be changed on an
-existing mount, so unmount first to switch.
+reaching the phone. `[sftp] read_only` defaults to `true` on macOS until
+real-device writes are verified; Linux keeps its previous writable default.
+`--no-ro` or `read_only = false` enables writes on macOS. Uploads stream to a
+temporary sibling and replace the destination only after a successful transfer. Replacing
+an existing file requires atomic rename support from the phone's SFTP server;
+otherwise the upload fails and preserves the original. A mode cannot be changed
+on an existing mount, so unmount first to switch. Writable mode has not yet
+completed broad real-device testing.
+
+`[sftp] backend` accepts `auto`, `native`, or `sshfs`. `auto` selects native
+WebDAV mounting on macOS and SSHFS on Linux. `native` is macOS-only; `sshfs`
+selects the legacy SSHFS mount path explicitly.
+
+The native backend pins the phone's SSH host key per paired device in
+`$XDG_STATE_HOME/kcd/sftp_host_keys.json` (mode 0600). The first mount enrolls
+the key; every later mount or reconnect must present the same key. A changed
+key fails the mount with a message naming the pinned and offered fingerprints.
+If the phone was reinstalled or its key rotated deliberately, run
+`kcd unpair <device-id>` and pair again: an explicit unpair removes the pin,
+while a failed mount or ordinary disconnect keeps it. A corrupt or unwritable
+pin file also fails the mount rather than silently trusting a new key, and
+`kcd unpair` refuses to report success while the pin cannot be reset. To recover
+from an unreadable or corrupt pin file, repair its permissions, or remove
+`$XDG_STATE_HOME/kcd/sftp_host_keys.json` if you accept discarding the pins for
+every device and re-enrolling each key on its next mount.
 
 ### sftp unmount
 
@@ -1012,26 +1040,38 @@ Cleanly unmount a previously mounted phone filesystem.
 kcd sftp unmount <device-id>
 ```
 
-Calls `fusermount3` (or `fusermount` on older systems) and removes the
-mount point directory. Failures are distinguishable so a client can react
+Unmounts the filesystem and removes the mount point directory. Linux calls
+`fusermount3` (or `fusermount` on older systems); macOS uses `umount` with a
+guarded `diskutil` fallback. Failures are distinguishable so a client can react
 to each:
 
 | Error contains | Meaning |
 |---|---|
 | `not mounted` | Nothing is mounted for this device. Any leftover mount directory was removed as part of this |
-| `stale SFTP mount at <path> could not be released` | The mount is still in the kernel but `fusermount` could not detach it; retry, or unmount by path |
+| `stale SFTP mount at <path> could not be released` | The mount remains in the kernel after platform unmount attempts; retry, or unmount by path |
 | _(none)_ | Unmounted cleanly |
 
 Unmount is idempotent. A mount that has already gone — its FUSE connection
 died, or it was released by hand — is reported as unmounted and the daemon
 forgets it, rather than retrying forever against a mount that no longer
-exists. A mount that is still present but unresponsive is retried with a lazy
-unmount, which detaches it.
+exists. A mount that is still present but unresponsive is retried with the
+platform's force or lazy-unmount mechanism.
 
-Mounts survive a daemon restart. The daemon treats the kernel's mount table
-as the source of truth and its own record as a cache, so a mount made before a
-restart is still reported as mounted, is adopted for cleanup, and can be
-unmounted by device id as usual.
+SSHFS mounts survive a daemon restart. The daemon treats the kernel's mount
+table as the source of truth and its own record as a cache, so an SSHFS mount
+made before a restart is still reported as mounted, is adopted for cleanup, and
+can be unmounted by device id as usual.
+
+Native macOS WebDAV mounts do not resume after a restart: their SSH session,
+loopback WebDAV server, and random mount credentials belong to the old daemon
+process. At startup kcd releases this instance's kcd-owned
+`/Volumes/<name>-kcdinst-<instance>-kcd-<16hex>.localhost` WebDAV mounts it
+finds with a normal unmount and logs whether each mount was released or
+still present; a mount that needs a forced release is taken over the next
+time you mount that device. `MountedPath` never reports a kernel entry without a live
+WebDAV session as mounted. If the phone is offline when you next need the
+share, reconnect it and run `kcd sftp mount` again to request fresh
+credentials; do not expect the old volume to become usable.
 
 ### sftp browse
 
@@ -1055,7 +1095,7 @@ Mount a volume: kcd sftp browse <device-id> <index|name|path>
 ```
 
 **With a volume argument** — requests fresh credentials and mounts the
-specified volume via sshfs, opening it in the default file manager:
+specified volume through the platform mount backend, opening it in the default file manager:
 
 ```
 $ kcd sftp browse a1b2c3d4 "SD card"

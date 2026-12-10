@@ -51,7 +51,7 @@ func TestProbeBackend_WaylandFromSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	backend, disp := probeBackend()
+	backend, disp := probeBackendFor("linux")
 	if backend != backendWayland {
 		t.Fatalf("expected wayland via socket probe, got %v", backend)
 	}
@@ -69,7 +69,7 @@ func TestProbeBackend_WaylandFromEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	backend, disp := probeBackend()
+	backend, disp := probeBackendFor("linux")
 	if backend != backendWayland || disp != "wayland-0" {
 		t.Fatalf("expected wayland-0, got backend=%v disp=%q", backend, disp)
 	}
@@ -86,7 +86,7 @@ func TestProbeBackend_StaleEnvFallsBackToSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	backend, disp := probeBackend()
+	backend, disp := probeBackendFor("linux")
 	if backend != backendWayland || disp != "wayland-3" {
 		t.Fatalf("expected fallback to wayland-3, got backend=%v disp=%q", backend, disp)
 	}
@@ -98,7 +98,7 @@ func TestProbeBackend_X11Fallback(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	shimBin(t, "xclip")
 
-	backend, disp := probeBackend()
+	backend, disp := probeBackendFor("linux")
 	if backend != backendX11 {
 		t.Fatalf("expected x11 fallback, got %v", backend)
 	}
@@ -113,9 +113,17 @@ func TestProbeBackend_None(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	shimBin(t, "wl-paste", "xclip")
 
-	backend, _ := probeBackend()
+	backend, _ := probeBackendFor("linux")
 	if backend != backendUnknown {
 		t.Fatalf("expected unknown backend, got %v", backend)
+	}
+}
+
+func TestProbeBackend_Darwin(t *testing.T) {
+	shimBin(t, "pbcopy", "pbpaste")
+	backend, display := probeBackendFor("darwin")
+	if backend != backendDarwin || display != "" {
+		t.Fatalf("probeBackendFor(darwin) = %v, %q", backend, display)
 	}
 }
 
@@ -155,6 +163,22 @@ func TestClipboardPlugin_CmdInjectsWaylandEnv(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected WAYLAND_DISPLAY=wayland-9 in subprocess env, got %v", cmd.Env)
+	}
+}
+
+func TestClipboardPlugin_DarwinCommandUsesUTF8(t *testing.T) {
+	p := NewClipboardPlugin(nil, log.Nop(), false)
+	setProbe(t, p, func() (clipboardBackend, string) { return backendDarwin, "" })
+	cmd := p.clipboardCmd("pbcopy")
+	found := false
+	for _, value := range cmd.Env {
+		if value == "LC_CTYPE=UTF-8" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected LC_CTYPE=UTF-8 in subprocess environment, got %v", cmd.Env)
 	}
 }
 
@@ -336,6 +360,34 @@ func TestPush_DoesNotEchoReceivedClipboard(t *testing.T) {
 	}
 	if len(dev.Sent()) != 1 {
 		t.Fatalf("expected 1 packet, got %d", len(dev.Sent()))
+	}
+}
+
+func TestPush_DarwinReadsTextAndSuppressesEcho(t *testing.T) {
+	p := NewClipboardPlugin(nil, log.Nop(), false)
+	setProbe(t, p, func() (clipboardBackend, string) { return backendDarwin, "" })
+	p.lastContent = "emoji 🙂"
+	shimWith(t, "pbpaste", "#!/bin/sh\nprintf 'emoji 🙂'\n")
+	dev := testutil.NewFakeSender("fake")
+	if err := Push(context.Background(), dev, p); err != nil {
+		t.Fatalf("Push() = %v", err)
+	}
+	if len(dev.Sent()) != 0 {
+		t.Fatalf("echoed local copy to phone: %d packets", len(dev.Sent()))
+	}
+	shimWith(t, "pbpaste", "#!/bin/sh\nprintf 'new emoji 🙂'\n")
+	if err := Push(context.Background(), dev, p); err != nil {
+		t.Fatalf("Push() = %v", err)
+	}
+	if len(dev.Sent()) != 1 {
+		t.Fatalf("sent %d packets, want 1", len(dev.Sent()))
+	}
+	var body ClipboardBody
+	if err := json.Unmarshal(dev.Sent()[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Content != "new emoji 🙂" {
+		t.Fatalf("content = %q, want emoji text", body.Content)
 	}
 }
 

@@ -64,6 +64,9 @@ func (c *Client) WatchSince(ctx context.Context, filter []string, since uint64, 
 
 	if !res.OK {
 		conn.Close()
+		if res.Code != "" {
+			return &Error{Code: res.Code, Message: res.Error, Details: res.Details}
+		}
 		return fmt.Errorf("daemon error: %s", res.Error)
 	}
 

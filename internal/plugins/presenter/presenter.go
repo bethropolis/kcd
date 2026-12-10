@@ -6,13 +6,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/macinput"
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/bethropolis/kcd/internal/sysexec"
@@ -20,17 +24,44 @@ import (
 
 var _ plugin.Plugin = (*PresenterPlugin)(nil)
 
+const (
+	presenterCommandTimeout = 2 * time.Second
+	maxScreenDimension      = 1 << 20
+	// presenterMoveInterval coalesces sensor bursts while keeping pointer
+	// updates near 60 per second.
+	presenterMoveInterval = 16 * time.Millisecond
+)
+
+type screenBounds struct {
+	left   int
+	top    int
+	right  int
+	bottom int
+}
+
+func (b screenBounds) width() int  { return b.right - b.left }
+func (b screenBounds) height() int { return b.bottom - b.top }
+func (b screenBounds) point(x, y float64) (int, int) {
+	return b.left + int(x*float64(max(b.width()-1, 0))),
+		b.top + int(y*float64(max(b.height()-1, 0)))
+}
+
 // PresenterPlugin handles kdeconnect.presenter packets containing
 // gyroscope-based pointer deltas (dx/dy) from the Android presenter remote.
 type PresenterPlugin struct {
-	logger log.Logger
+	logger    log.Logger
+	exec      *sysexec.Exec
+	goos      string
+	useNative bool
+	ctx       context.Context
+	cancel    context.CancelFunc
 
 	mu      sync.Mutex
+	failLog sync.Once
 	xPos    float64
 	yPos    float64
 	ratio   float64
-	screenW int
-	screenH int
+	bounds  screenBounds
 
 	moveCh chan struct{}
 }
@@ -43,12 +74,27 @@ type PresenterBody struct {
 }
 
 // NewPresenterPlugin creates a new presenter remote plugin.
-func NewPresenterPlugin(logger log.Logger) *PresenterPlugin {
+func NewPresenterPlugin(logger log.Logger, cfg config.PresenterConfig, executors ...*sysexec.Exec) *PresenterPlugin {
+	if cfg.Backend == "" {
+		cfg.Backend = "auto"
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	exec := sysexec.New(nil)
+	if len(executors) > 0 && executors[0] != nil {
+		exec = executors[0]
+	}
 	p := &PresenterPlugin{
 		logger: logger.With(log.String("plugin", "Presenter")),
+		exec:   exec,
+		goos:   runtime.GOOS,
+		ctx:    ctx,
+		cancel: cancel,
 		xPos:   0.5,
 		yPos:   0.5,
 		moveCh: make(chan struct{}, 1),
+	}
+	if p.goos == "darwin" {
+		p.useNative = true
 	}
 	p.detectScreen()
 	go p.worker()
@@ -56,16 +102,15 @@ func NewPresenterPlugin(logger log.Logger) *PresenterPlugin {
 }
 
 func (p *PresenterPlugin) detectScreen() {
-	w, h := getScreenSize()
-	if w > 0 && h > 0 {
-		p.screenW = w
-		p.screenH = h
-		p.ratio = float64(w) / float64(h)
-	} else {
-		p.screenW = 1920
-		p.screenH = 1080
-		p.ratio = 1920.0 / 1080.0
+	bounds, err := getScreenBounds(p.ctx, p.exec, p.goos)
+	if err != nil {
+		p.logger.Warn("presenter: screen size detection failed; using fallback bounds", log.Error(err))
+		bounds = screenBounds{right: 1920, bottom: 1080}
 	}
+	p.mu.Lock()
+	p.bounds = bounds
+	p.ratio = float64(bounds.width()) / float64(bounds.height())
+	p.mu.Unlock()
 }
 
 func (p *PresenterPlugin) Name() string            { return "Presenter" }
@@ -81,7 +126,13 @@ func (p *PresenterPlugin) OnDisconnect(_ device.Peer) {}
 func (p *PresenterPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.Packet) error {
 	var body PresenterBody
 	if err := json.Unmarshal(pkt.Body, &body); err != nil {
-		return err
+		return fmt.Errorf("presenter: decode body: %w", err)
+	}
+	if body.Dx != nil && (math.IsNaN(*body.Dx) || math.IsInf(*body.Dx, 0)) {
+		return fmt.Errorf("presenter: reject non-finite dx")
+	}
+	if body.Dy != nil && (math.IsNaN(*body.Dy) || math.IsInf(*body.Dy, 0)) {
+		return fmt.Errorf("presenter: reject non-finite dy")
 	}
 
 	p.mu.Lock()
@@ -95,18 +146,8 @@ func (p *PresenterPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol
 		if body.Dy != nil {
 			p.yPos += *body.Dy * p.ratio
 		}
-		if p.xPos < 0 {
-			p.xPos = 0
-		}
-		if p.xPos > 1 {
-			p.xPos = 1
-		}
-		if p.yPos < 0 {
-			p.yPos = 0
-		}
-		if p.yPos > 1 {
-			p.yPos = 1
-		}
+		p.xPos = clampUnit(p.xPos)
+		p.yPos = clampUnit(p.yPos)
 	}
 	p.mu.Unlock()
 
@@ -117,59 +158,164 @@ func (p *PresenterPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol
 	return nil
 }
 
+func clampUnit(value float64) float64 {
+	if value < 0 {
+		return 0
+	}
+	if value > 1 {
+		return 1
+	}
+	return value
+}
+
 func (p *PresenterPlugin) worker() {
-	for range p.moveCh {
+	for {
+		select {
+		case <-p.ctx.Done():
+			return
+		case <-p.moveCh:
+		}
+
+		if p.goos == "darwin" {
+			timer := time.NewTimer(presenterMoveInterval)
+			select {
+			case <-p.ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+			for {
+				select {
+				case <-p.moveCh:
+				default:
+					goto move
+				}
+			}
+		}
+
+	move:
+		select {
+		case <-p.ctx.Done():
+			return
+		default:
+		}
 		p.mu.Lock()
-		x := int(p.xPos * float64(p.screenW))
-		y := int(p.yPos * float64(p.screenH))
+		bounds := p.bounds
+		x, y := bounds.point(p.xPos, p.yPos)
 		p.mu.Unlock()
-		moveCursor(x, y)
+		p.moveCursor(x, y)
 	}
 }
 
-// getScreenSize attempts to detect the screen resolution via xdpyinfo (X11)
-// or wlr-randr (Wayland). Returns 0x0 if neither is available.
-func getScreenSize() (int, int) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+func getScreenBounds(ctx context.Context, exec *sysexec.Exec, goos string) (screenBounds, error) {
+	ctx, cancel := context.WithTimeout(ctx, presenterCommandTimeout)
 	defer cancel()
-
-	out, err := sysexec.Output(ctx, "xdpyinfo")
-	if err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			if strings.Contains(line, "dimensions:") {
-				var w, h int
-				if _, err := fmt.Sscanf(line, "  dimensions: %dx%d pixels", &w, &h); err == nil {
-					return w, h
-				}
-			}
+	if goos == "darwin" {
+		out, err := exec.Output(ctx, "osascript", "-e", "tell application \"Finder\" to get bounds of window of desktop")
+		if err != nil {
+			return screenBounds{}, fmt.Errorf("presenter: read Finder desktop bounds: %w", err)
 		}
+		return parseFinderBounds(string(out))
 	}
 
-	out, err = sysexec.Output(ctx, "wlr-randr")
+	out, err := exec.Output(ctx, "xdpyinfo")
 	if err == nil {
-		for _, line := range strings.Split(string(out), "\n") {
-			line = strings.TrimSpace(line)
-			if strings.Contains(line, "x") && strings.HasSuffix(line, " px") {
-				var w, h int
-				if _, err := fmt.Sscanf(line, "%dx%d px", &w, &h); err == nil {
-					return w, h
-				}
-			}
+		if bounds, parseErr := parseXDPYInfo(string(out)); parseErr == nil {
+			return bounds, nil
 		}
 	}
-
-	return 0, 0
+	out, err = exec.Output(ctx, "wlr-randr")
+	if err == nil {
+		if bounds, parseErr := parseWLRRandr(string(out)); parseErr == nil {
+			return bounds, nil
+		}
+	}
+	return screenBounds{}, fmt.Errorf("presenter: no supported display-size command succeeded")
 }
 
-// moveCursor moves the system cursor to the given absolute screen coordinates.
-// Prefers ydotool (Wayland) with xdotool as fallback (X11).
-func moveCursor(x, y int) {
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+func parseFinderBounds(output string) (screenBounds, error) {
+	var bounds screenBounds
+	if _, err := fmt.Sscanf(strings.TrimSpace(output), "%d, %d, %d, %d", &bounds.left, &bounds.top, &bounds.right, &bounds.bottom); err != nil {
+		return screenBounds{}, fmt.Errorf("presenter: parse Finder desktop bounds %q: %w", strings.TrimSpace(output), err)
+	}
+	if err := validateBounds(bounds); err != nil {
+		return screenBounds{}, err
+	}
+	return bounds, nil
+}
 
-	if _, err := sysexec.Run(ctx, "ydotool", "mousemove", "--absolute", "-x", strconv.Itoa(x), "-y", strconv.Itoa(y)); err == nil {
+func parseXDPYInfo(output string) (screenBounds, error) {
+	for _, line := range strings.Split(output, "\n") {
+		if !strings.Contains(line, "dimensions:") {
+			continue
+		}
+		var width, height int
+		if _, err := fmt.Sscanf(strings.TrimSpace(line), "dimensions: %dx%d pixels", &width, &height); err == nil {
+			bounds := screenBounds{right: width, bottom: height}
+			if err := validateBounds(bounds); err == nil {
+				return bounds, nil
+			}
+		}
+	}
+	return screenBounds{}, fmt.Errorf("presenter: parse xdpyinfo dimensions")
+}
+
+func parseWLRRandr(output string) (screenBounds, error) {
+	for _, line := range strings.Split(output, "\n") {
+		line = strings.TrimSpace(line)
+		if !strings.Contains(line, "x") || !strings.Contains(line, " px") {
+			continue
+		}
+		var width, height int
+		if _, err := fmt.Sscanf(line, "%dx%d px", &width, &height); err == nil {
+			bounds := screenBounds{right: width, bottom: height}
+			if err := validateBounds(bounds); err == nil {
+				return bounds, nil
+			}
+		}
+	}
+	return screenBounds{}, fmt.Errorf("presenter: parse wlr-randr dimensions")
+}
+
+func validateBounds(bounds screenBounds) error {
+	if bounds.width() <= 0 || bounds.height() <= 0 || bounds.width() > maxScreenDimension || bounds.height() > maxScreenDimension {
+		return fmt.Errorf("presenter: invalid screen bounds %d,%d,%d,%d", bounds.left, bounds.top, bounds.right, bounds.bottom)
+	}
+	return nil
+}
+
+// logMoveError reports the first native cursor move failure.
+func (p *PresenterPlugin) logMoveError(err error) {
+	if err != nil {
+		p.failLog.Do(func() {
+			p.logger.Warn("presenter: native cursor move failed", log.Error(err))
+		})
+	}
+}
+
+func (p *PresenterPlugin) moveCursor(x, y int) {
+	if p.useNative {
+		p.logMoveError(macinput.MoveAbsolute(x, y, false))
 		return
 	}
+	ctx, cancel := context.WithTimeout(p.ctx, presenterCommandTimeout)
+	defer cancel()
+	name := "ydotool"
+	args := []string{"mousemove", "--absolute", "-x", strconv.Itoa(x), "-y", strconv.Itoa(y)}
+	if _, err := p.exec.Run(ctx, name, args...); err == nil {
+		return
+	}
+	name = "xdotool"
+	args = []string{"mousemove", strconv.Itoa(x), strconv.Itoa(y)}
+	if _, err := p.exec.Run(ctx, name, args...); err != nil && p.ctx.Err() == nil {
+		p.failLog.Do(func() {
+			p.logger.Warn("presenter: move cursor failed", log.String("cmd", name), log.Error(err))
+		})
+	}
+}
 
-	_, _ = sysexec.Run(ctx, "xdotool", "mousemove", strconv.Itoa(x), strconv.Itoa(y))
+// Close stops the presenter worker.
+func (p *PresenterPlugin) Close() error {
+	p.cancel()
+	return nil
 }

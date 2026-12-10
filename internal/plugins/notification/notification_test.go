@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,6 +24,24 @@ import (
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
+func TestNotificationHandlerLeasesAreReferenceCounted(t *testing.T) {
+	p := &NotificationPlugin{}
+	releaseFirst := p.AcquireNotificationHandler()
+	releaseSecond := p.AcquireNotificationHandler()
+	if !p.notificationsHandled() {
+		t.Fatal("notification handling should suppress popups while a watch owns them")
+	}
+	releaseFirst()
+	if !p.notificationsHandled() {
+		t.Fatal("one remaining watch should keep popup suppression active")
+	}
+	releaseFirst()
+	releaseSecond()
+	if p.notificationsHandled() {
+		t.Fatal("popup suppression should end after every watch releases")
+	}
+}
+
 func newPlugin(t *testing.T) *NotificationPlugin {
 	t.Helper()
 	logger := log.NewTest(t)
@@ -31,6 +50,8 @@ func newPlugin(t *testing.T) *NotificationPlugin {
 	cfg.Defaults()
 	// tlsConfig is nil — icon fetching is skipped in unit tests.
 	p := NewNotificationPlugin(cfg, bus, nil, logger)
+	p.goos = "linux"
+	p.backend = "notify-send"
 	t.Cleanup(func() { _ = p.Close() })
 	// Never touch the real notification daemon from tests.
 	p.newExec = func(_ context.Context, name string, args ...string) *exec.Cmd {
@@ -294,6 +315,8 @@ func newFakePlugin(t *testing.T, replace bool) (*NotificationPlugin, *fakeNotifi
 	cfg.Defaults()
 	cfg.ReplaceNotifications = replace
 	p := NewNotificationPlugin(cfg, bus, nil, logger)
+	p.goos = "linux"
+	p.backend = "notify-send"
 	t.Cleanup(func() { _ = p.Close() })
 	p.canCloseNotifs = true
 	f := &fakeNotifier{}
@@ -301,6 +324,35 @@ func newFakePlugin(t *testing.T, replace bool) (*NotificationPlugin, *fakeNotifi
 		return f.command(name, args...)
 	}
 	return p, f
+}
+
+func TestDarwinNotificationUsesOsascriptArguments(t *testing.T) {
+	p, f := newFakePlugin(t, true)
+	p.goos = "darwin"
+	p.backend = "osascript"
+	p.canCloseNotifs = false
+	p.sendDesktopNotification("dev1", "Phone", "id", "-title \"quoted\"", "body\n🙂", "icon.png")
+	call := f.lastCall()
+	if len(call) < 2 || call[0] != "osascript" {
+		t.Fatalf("command = %v, want osascript", call)
+	}
+	if got, want := call[len(call)-2:], []string{"-title \"quoted\"", "body\n🙂"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("notification arguments = %#v, want %#v", got, want)
+	}
+	if p.canCloseNotifs {
+		t.Fatal("Darwin notifications must not enable close/replace IDs")
+	}
+}
+
+func TestNotificationBackendByOS(t *testing.T) {
+	for _, tt := range []struct{ goos, want string }{
+		{goos: "darwin", want: "osascript"},
+		{goos: "linux", want: "notify-send"},
+	} {
+		if got := notificationBackend(tt.goos); got != tt.want {
+			t.Errorf("notificationBackend(%q) = %q, want %q", tt.goos, got, tt.want)
+		}
+	}
 }
 
 func TestNotificationPlugin_ReplaceByID(t *testing.T) {
@@ -363,6 +415,62 @@ func TestNotificationPlugin_ReplaceByIDDisabled(t *testing.T) {
 	}
 }
 
+func TestNotificationPlugin_PublishesIconUpdateForWatchers(t *testing.T) {
+	p := newPlugin(t)
+	p.tlsConfig = &tls.Config{}
+	p.iconDir = t.TempDir()
+	sub := p.bus.Subscribe(4, events.TypeNotification)
+	defer sub.Close()
+
+	hash := "0123456789abcdef0123456789abcdef"
+	iconPath := filepath.Join(p.iconDir, hash+".png")
+	if err := os.WriteFile(iconPath, []byte("cached"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	dev := device.NewDevice("dev1", "Test", "phone", log.NewTest(t))
+	body := NotificationBody{
+		ID: "n1", AppName: "Chat", Title: "Ada", Text: "Hello", PayloadHash: hash,
+	}
+	pkt, err := protocol.NewPacket("kdeconnect.notification", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatal(err)
+	}
+
+	first := waitNotificationEvent(t, sub)
+	if _, ok := first["iconPath"]; ok {
+		t.Fatal("initial notification event should not wait for the icon")
+	}
+	second := waitNotificationEvent(t, sub)
+	if got := second["iconPath"]; got != iconPath {
+		t.Fatalf("iconPath = %v, want %q", got, iconPath)
+	}
+	if got := second["iconUpdate"]; got != true {
+		t.Fatalf("iconUpdate = %v, want true", got)
+	}
+}
+
+func waitNotificationEvent(t *testing.T, sub *events.Subscriber) map[string]any {
+	t.Helper()
+	select {
+	case ev := <-sub.C:
+		data, err := json.Marshal(ev.Payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payload map[string]any
+		if err := json.Unmarshal(data, &payload); err != nil {
+			t.Fatal(err)
+		}
+		return payload
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for notification event")
+		return nil
+	}
+}
+
 func TestNotificationPlugin_FetchIconReusesCacheOnRepost(t *testing.T) {
 	p := newPlugin(t)
 	p.tlsConfig = &tls.Config{}
@@ -389,6 +497,46 @@ func TestNotificationPlugin_FetchIconReusesCacheOnRepost(t *testing.T) {
 	// Unknown id, no payload, no cache → empty (theme fallback downstream).
 	if got := p.cachedIcon(app, "unknown-id"); got != "" {
 		t.Fatalf("expected empty icon for uncached payload-less repost, got %q", got)
+	}
+}
+
+func TestFetchIconReusesRememberedPathWhenUpdateOmitsHash(t *testing.T) {
+	p := newPlugin(t)
+	p.tlsConfig = &tls.Config{}
+	p.iconDir = t.TempDir()
+	path := filepath.Join(p.iconDir, "previous-icon.png")
+	if err := os.WriteFile(path, []byte("png"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	p.iconPaths[p.notifKey("dev1", "n1")] = path
+
+	got := p.fetchIcon(context.Background(), "dev1", "App", "n1", nil, 0, 0, false, "")
+	if got != path {
+		t.Fatalf("payload-less update icon = %q, want remembered %q", got, path)
+	}
+
+	// The association is per device; another phone must not reuse this icon.
+	if got := p.fetchIcon(context.Background(), "dev2", "App", "n1", nil, 0, 0, false, ""); got != "" {
+		t.Fatalf("other device reused icon path %q", got)
+	}
+}
+
+func TestNotificationCancelForgetsRememberedIcon(t *testing.T) {
+	p := newPlugin(t)
+	dev := device.NewDevice("dev1", "Test", "phone", log.NewTest(t))
+	key := p.notifKey(dev.ID(), "n1")
+	p.iconPaths[key] = "/tmp/n1.png"
+
+	body := NotificationBody{ID: "n1", IsCancel: true}
+	pkt, err := protocol.NewPacket("kdeconnect.notification", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := p.iconPaths[key]; ok {
+		t.Fatal("cancel must forget the notification's remembered icon path")
 	}
 }
 
@@ -673,5 +821,37 @@ func TestNotificationPlugin_EventCarriesID(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("no notification event")
+	}
+}
+
+func TestTruncateUTF8DoesNotSplitRune(t *testing.T) {
+	s := "ab😀cd"
+	if got := truncateUTF8(s, 3); got != "ab" {
+		t.Fatalf("truncateUTF8(%q, 3) = %q, want %q", s, got, "ab")
+	}
+	if got := truncateUTF8(s, 6); got != "ab😀" {
+		t.Fatalf("truncateUTF8(%q, 6) = %q, want %q", s, got, "ab😀")
+	}
+	if got := truncateUTF8(s, 0); got != "" {
+		t.Fatalf("truncateUTF8(%q, 0) = %q, want empty", s, got)
+	}
+}
+
+func TestTruncateUTF8KeepsRuneBoundary(t *testing.T) {
+	cases := []struct {
+		in    string
+		limit int
+		want  string
+	}{
+		{"hello", 5, "hello"},
+		{"hello", 4, "hell"},
+		{"a🙂b", 4, "a"},
+		{"a🙂b", 5, "a🙂"},
+		{"🙂🙂", 5, "🙂"},
+	}
+	for _, tc := range cases {
+		if got := truncateUTF8(tc.in, tc.limit); got != tc.want {
+			t.Errorf("truncateUTF8(%q, %d) = %q, want %q", tc.in, tc.limit, got, tc.want)
+		}
 	}
 }

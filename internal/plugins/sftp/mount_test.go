@@ -2,16 +2,21 @@ package sftp
 
 import (
 	"context"
+	"crypto/x509"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
+	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/protocol"
 )
 
 func newTestPlugin(t *testing.T, mountDir string) *SftpPlugin {
@@ -19,6 +24,29 @@ func newTestPlugin(t *testing.T, mountDir string) *SftpPlugin {
 	cfg := config.SFTPConfig{}
 	cfg.MountDir = mountDir
 	return NewSftpPlugin(cfg, nil, log.NewTest(t))
+}
+
+func TestSFTPBackendForOS(t *testing.T) {
+	tests := []struct {
+		configured string
+		goos       string
+		want       string
+		wantErr    bool
+	}{
+		{"auto", "darwin", "native", false},
+		{"", "darwin", "native", false},
+		{"auto", "linux", "sshfs", false},
+		{"sshfs", "darwin", "sshfs", false},
+		{"sshfs", "linux", "sshfs", false},
+		{"native", "linux", "", true},
+		{"invalid", "darwin", "", true},
+	}
+	for _, tc := range tests {
+		got, err := sftpBackendForOS(tc.configured, tc.goos)
+		if (err != nil) != tc.wantErr || got != tc.want {
+			t.Errorf("sftpBackendForOS(%q, %q) = %q, %v; want %q, error=%v", tc.configured, tc.goos, got, err, tc.want, tc.wantErr)
+		}
+	}
 }
 
 // Mounting an already-mounted device must not reach sshfs. Verified without a
@@ -37,7 +65,7 @@ func TestMountWithBody_IsIdempotent(t *testing.T) {
 
 	body := SftpBody{IP: "192.168.1.42", Port: "1776", User: "u0_a123", Password: "x", Path: "/storage/emulated/0"}
 
-	got, err := p.mountWithBody(context.Background(), "dev1", body, "", false)
+	got, err := p.mountWithSSHFS(context.Background(), "dev1", body, "", false)
 	if err != nil {
 		t.Fatalf("second mount should succeed by reusing the mount point, got: %v", err)
 	}
@@ -47,7 +75,12 @@ func TestMountWithBody_IsIdempotent(t *testing.T) {
 }
 
 func TestUnmount_NotMountedIsDistinguishable(t *testing.T) {
+	bus := events.NewBus(log.NewTest(t))
+	sub := bus.Subscribe(0, events.TypeSftpUnmounted)
+	defer sub.Close()
+
 	p := newTestPlugin(t, t.TempDir())
+	p.bus = bus
 
 	err := p.Unmount("never-mounted")
 	if err == nil {
@@ -55,6 +88,91 @@ func TestUnmount_NotMountedIsDistinguishable(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "not mounted") {
 		t.Errorf("error should say 'not mounted' so clients can react to it, got: %v", err)
+	}
+	select {
+	case ev := <-sub.C:
+		if ev.Type != events.TypeSftpUnmounted {
+			t.Errorf("got event %s, want %s", ev.Type, events.TypeSftpUnmounted)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("an idempotent unmount must publish sftp.unmounted to clear stale clients")
+	}
+}
+
+// A caller must stop waiting when a release is wedged, but the shared call
+// stays registered so another caller cannot start a second umount.
+func TestUnmountContextTimesOutWhileReleaseIsInFlight(t *testing.T) {
+	p := newTestPlugin(t, t.TempDir())
+	call := &unmountCall{done: make(chan struct{})}
+	p.unmounts["dev1"] = call
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	err := p.UnmountContext(ctx, "dev1")
+	if err == nil || !strings.Contains(err.Error(), "still running") {
+		t.Fatalf("expected a release-in-progress timeout, got %v", err)
+	}
+	if p.unmounts["dev1"] != call {
+		t.Fatal("timed-out caller discarded the shared release")
+	}
+
+	close(call.done)
+	if err := p.UnmountContext(context.Background(), "dev1"); err != nil {
+		t.Fatalf("completed release should return its result, got %v", err)
+	}
+}
+
+func TestWaitForUnmountHonorsContext(t *testing.T) {
+	p := newTestPlugin(t, t.TempDir())
+	call := &unmountCall{done: make(chan struct{})}
+	p.unmounts["dev1"] = call
+
+	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Millisecond)
+	defer cancel()
+	err := p.waitForUnmount(ctx, "dev1")
+	if err == nil || !strings.Contains(err.Error(), "still in progress") {
+		t.Fatalf("expected a previous-release error, got %v", err)
+	}
+
+	close(call.done)
+	if err := p.waitForUnmount(context.Background(), "dev1"); err != nil {
+		t.Fatalf("release completion should unblock a mount, got %v", err)
+	}
+}
+
+type sftpTestPeer struct{ id string }
+
+func (s sftpTestPeer) ID() string                    { return s.id }
+func (s sftpTestPeer) Name() string                  { return "Phone" }
+func (s sftpTestPeer) State() device.PairingState    { return device.StatePaired }
+func (s sftpTestPeer) Send(_ *protocol.Packet) error { return nil }
+func (s sftpTestPeer) IsConnected() bool             { return true }
+func (s sftpTestPeer) RemoteIP() net.IP              { return net.IPv4(127, 0, 0, 1) }
+func (s sftpTestPeer) PeerCert() *x509.Certificate   { return nil }
+func (s sftpTestPeer) HasCapability(string) bool     { return true }
+
+func TestOnDisconnectEvictsCredentialsImmediately(t *testing.T) {
+	p := newTestPlugin(t, t.TempDir())
+	p.lastBody["dev1"] = SftpBody{Password: "secret"}
+
+	p.OnDisconnect(sftpTestPeer{id: "dev1"})
+
+	if _, ok := p.lastBody["dev1"]; ok {
+		t.Fatal("disconnect must evict cached credentials synchronously")
+	}
+}
+
+func TestIsKcdNativeMountPathScopesByDevice(t *testing.T) {
+	deviceID := "phone-0123456789abcdef"
+	path := filepath.Join("/Volumes", nativeVolumeHost("Phone", deviceID))
+	if !isKcdNativeMountPath(path, deviceID) {
+		t.Fatalf("native path %q not identified for its device", path)
+	}
+	if isKcdNativeMountPath(path, "other-0123456789abcdef") {
+		t.Fatal("native path matched a different device")
+	}
+	if isKcdNativeMountPath(filepath.Join("/Volumes", "unrelated"), deviceID) {
+		t.Fatal("unrelated volume matched a kcd device")
 	}
 }
 
@@ -104,7 +222,7 @@ func TestSshfsHint(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := sshfsHint(tc.msg)
+			got := sshfsHintForOS("linux", tc.msg)
 			if tc.wantSub == "" {
 				if got != "" {
 					t.Errorf("expected no hint, got:\n%s", got)
@@ -133,7 +251,7 @@ func TestMountStateEventsPublished(t *testing.T) {
 	mountPoint := "/mnt/kcd-sftp-dev1"
 	useFakeMountTable(t, "phone:/storage/emulated/0 "+mountPoint+" fuse.sshfs rw 0 0\n")
 	p.mountPoints["dev1"] = mountPoint
-	if _, err := p.mountWithBody(context.Background(), "dev1", SftpBody{}, "", false); err != nil {
+	if _, err := p.mountWithSSHFS(context.Background(), "dev1", SftpBody{}, "", false); err != nil {
 		t.Fatalf("idempotent mount: %v", err)
 	}
 	select {
@@ -235,6 +353,9 @@ func TestUnmount_RemovesLeftoverDirectoryWithoutCache(t *testing.T) {
 // A genuinely live mount must still be released through fusermount, and the
 // normal path must not be short-circuited by the new kernel check.
 func TestUnmount_LiveMountTakesTheReleasePath(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("a fixture mount cannot safely exercise macOS umount and diskutil")
+	}
 	dir := t.TempDir()
 	mountPoint := filepath.Join(dir, "kcd-sftp-dev1")
 	if err := os.MkdirAll(mountPoint, 0700); err != nil {
@@ -405,7 +526,7 @@ func TestMountWithBody_DoesNotReuseStaleMount(t *testing.T) {
 	}
 
 	body := SftpBody{IP: "192.168.1.42", Port: "1776", User: "u0_a123", Password: "x", Path: "/storage/emulated/0"}
-	got, err := p.mountWithBody(context.Background(), "dev1", body, "", false)
+	got, err := p.mountWithSSHFS(context.Background(), "dev1", body, "", false)
 	if err != nil {
 		t.Fatalf("mountWithBody failed: %v", err)
 	}
@@ -428,7 +549,7 @@ func TestMountWithBody_RunSSHFSFailureCleansUpAndReturnsError(t *testing.T) {
 	}
 
 	body := SftpBody{IP: "192.168.1.42", Port: "1776", User: "u0_a123", Password: "x", Path: "/storage/emulated/0"}
-	_, err := p.mountWithBody(context.Background(), "dev1", body, "", false)
+	_, err := p.mountWithSSHFS(context.Background(), "dev1", body, "", false)
 	if err == nil {
 		t.Fatal("expected mountWithBody to fail")
 	}
@@ -461,7 +582,11 @@ func TestDefaultRunSSHFS_MissingBinaryReturnsHint(t *testing.T) {
 	if !strings.Contains(err.Error(), "sshfs failed:") {
 		t.Errorf("expected 'sshfs failed:' in error, got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "Hint: sshfs is not installed") {
-		t.Errorf("expected install hint in error, got: %v", err)
+	wantHint := "Hint: sshfs is not installed"
+	if runtime.GOOS == "darwin" {
+		wantHint = "macFUSE-compatible SSHFS"
+	}
+	if !strings.Contains(err.Error(), wantHint) {
+		t.Errorf("expected install hint %q in error, got: %v", wantHint, err)
 	}
 }

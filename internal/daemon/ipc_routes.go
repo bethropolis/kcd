@@ -96,7 +96,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 			Events:        events.AllTypes(),
 			OptInEvents:   eventNames(events.OptInOnly()),
 			Plugins:       pluginState,
-			Features:      []string{"errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas"},
+			Features:      []string{"errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas", "watchHandles"},
 		})
 		if err != nil {
 			return ipc.Response{OK: false, Error: "failed to build capability response"}
@@ -301,7 +301,7 @@ func configAPISchema() []map[string]any {
 		{"key": "clipboard.receive", "type": "bool", "live": false},
 		{"key": "clipboard.send", "type": "bool", "live": false},
 		{"key": "popups.enabled", "type": "bool", "live": false},
-		{"key": "popups.backend", "type": "string", "enum": []string{"auto", "notify-send", "dbus", "none"}, "live": false},
+		{"key": "popups.backend", "type": "string", "enum": []string{"auto", "notify-send", "dbus", "osascript", "none"}, "live": false},
 		{"key": "ipc.readonly_socket", "type": "string", "live": false},
 	}
 }

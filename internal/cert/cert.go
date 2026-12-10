@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -98,16 +99,9 @@ func LoadOrGenerate(certFile, keyFile, deviceID string) (*tls.Certificate, error
 	}
 	keyBlock := &pem.Block{Type: "PRIVATE KEY", Bytes: keyBytes}
 
-	// Create directory if needed
-	certDir := certFile[:len(certFile)-len("/cert.pem")]
-	if idx := len(certFile) - 1; idx > 0 {
-		for i := idx; i >= 0; i-- {
-			if certFile[i] == '/' {
-				certDir = certFile[:i]
-				break
-			}
-		}
-	}
+	// Create the certificate's directory. filepath.Dir handles bare relative
+	// names such as "cert.pem" without slicing past the string.
+	certDir := filepath.Dir(certFile)
 	if err := os.MkdirAll(certDir, 0700); err != nil {
 		return nil, fmt.Errorf("cert: create dir: %w", err)
 	}

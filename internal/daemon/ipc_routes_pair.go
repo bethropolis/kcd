@@ -12,6 +12,7 @@ import (
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/plugins/contacts"
 	"github.com/bethropolis/kcd/internal/plugins/pair"
+	"github.com/bethropolis/kcd/internal/plugins/sftp"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
@@ -87,7 +88,6 @@ func (h *pairHandler) handlePair(payload []byte) ipc.Response {
 		}
 		return ipc.Response{OK: true}
 	}
-
 	if pairPl, ok := plugin.Lookup[*pair.PairPlugin](h.plugins); ok && pairPl != nil {
 		state := dev.State()
 		if state == device.StatePairRequestedByPeer {
@@ -130,6 +130,14 @@ func (h *pairHandler) handleUnpair(payload []byte) ipc.Response {
 	dev, ok := h.devices.Get(p.DeviceID)
 	if !ok {
 		return ipc.Err(ipc.CodeDeviceNotFound, "device not found", map[string]string{"deviceId": p.DeviceID})
+	}
+	if sftpPlugin, exists := plugin.Lookup[*sftp.SftpPlugin](h.plugins); exists && sftpPlugin != nil {
+		if err := sftpPlugin.UnmountIfMounted(p.DeviceID); err != nil {
+			return ipc.Response{OK: false, Error: "failed to release SFTP mount: " + err.Error()}
+		}
+		if err := sftpPlugin.ForgetDevice(p.DeviceID); err != nil {
+			return ipc.Response{OK: false, Error: "failed to reset SFTP host-key trust: " + err.Error()}
+		}
 	}
 
 	if pairPl, ok := plugin.Lookup[*pair.PairPlugin](h.plugins); ok && pairPl != nil {

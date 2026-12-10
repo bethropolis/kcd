@@ -57,3 +57,13 @@ type ConnectivitySupplier interface {
 type MountSupplier interface {
 	MountedPath(deviceID string) string
 }
+
+// PairingInfoSupplier exposes short-lived pairing data for pending devices.
+type PairingInfoSupplier interface {
+	PairingVerificationKey(deviceID string) string
+}
+
+// NotificationHandlerSupplier lets a watch client temporarily own desktop notification display.
+type NotificationHandlerSupplier interface {
+	AcquireNotificationHandler() func()
+}

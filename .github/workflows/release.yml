@@ -10,9 +10,26 @@ permissions:
   packages: write
 
 jobs:
+  macos-test:
+    name: macOS release verification
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run macOS tests
+        run: CGO_ENABLED=0 go test -p 1 -count=1 ./...
+
   release:
     name: Release
     runs-on: ubuntu-latest
+    needs: macos-test
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
       - name: Checkout

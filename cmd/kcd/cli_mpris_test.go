@@ -11,6 +11,7 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/testutil"
 	"github.com/bethropolis/kcd/pkg/client"
 )
 
@@ -18,7 +19,7 @@ import (
 // players, and returns a client wired to it.
 func startMprisStub(t *testing.T, players []ipc.MprisRemotePlayer) *client.Client {
 	t.Helper()
-	sockPath := filepath.Join(t.TempDir(), "test.sock")
+	sockPath := filepath.Join(testutil.ShortTempDir(t), "test.sock")
 	logger := log.NewTest(t)
 
 	handler := ipc.NewHandler(device.NewRegistry(nil), plugin.NewRegistry(logger), nil)

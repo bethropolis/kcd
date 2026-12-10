@@ -23,14 +23,17 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: hook %q durations cannot be negative", event)
 		}
 	}
-	if c.Backends.Volume != "auto" && c.Backends.Volume != "pactl" && c.Backends.Volume != "wpctl" && c.Backends.Volume != "none" {
+	if c.Backends.Volume != "auto" && c.Backends.Volume != "pactl" && c.Backends.Volume != "wpctl" && c.Backends.Volume != "osascript" && c.Backends.Volume != "none" {
 		return fmt.Errorf("config: invalid volume backend %q", c.Backends.Volume)
 	}
-	if c.Backends.Notify != "auto" && c.Backends.Notify != "notify-send" && c.Backends.Notify != "dbus" && c.Backends.Notify != "none" {
+	if c.Backends.Notify != "auto" && c.Backends.Notify != "notify-send" && c.Backends.Notify != "dbus" && c.Backends.Notify != "osascript" && c.Backends.Notify != "none" {
 		return fmt.Errorf("config: invalid notify backend %q", c.Backends.Notify)
 	}
-	if c.Popups.Backend != "auto" && c.Popups.Backend != "notify-send" && c.Popups.Backend != "dbus" && c.Popups.Backend != "none" {
+	if c.Popups.Backend != "auto" && c.Popups.Backend != "notify-send" && c.Popups.Backend != "dbus" && c.Popups.Backend != "osascript" && c.Popups.Backend != "none" {
 		return fmt.Errorf("config: invalid popup backend %q", c.Popups.Backend)
+	}
+	if c.SFTP.Backend != "" && c.SFTP.Backend != "auto" && c.SFTP.Backend != "native" && c.SFTP.Backend != "sshfs" {
+		return fmt.Errorf("config: invalid sftp backend %q (expected auto, native, sshfs)", c.SFTP.Backend)
 	}
 	if protocol.SanitizeDeviceName(c.DeviceName) == "" {
 		return fmt.Errorf("config: device_name is required")
@@ -76,9 +79,15 @@ func (c *Config) Validate() error {
 
 	// Mousepad backend validation
 	switch c.Mousepad.Backend {
-	case "auto", "ydotool", "xdotool", "uinput":
+	case "auto", "native", "ydotool", "xdotool", "uinput", "cliclick": // Legacy configs remain valid; macOS maps cliclick to native input.
 	default:
-		return fmt.Errorf("config: invalid mousepad backend %q (expected auto, ydotool, xdotool)", c.Mousepad.Backend)
+		return fmt.Errorf("config: invalid mousepad backend %q (expected auto, native, ydotool, xdotool, uinput)", c.Mousepad.Backend)
+	}
+
+	switch c.Presenter.Backend {
+	case "", "auto", "native", "cliclick": // Legacy configs remain valid; macOS uses native input.
+	default:
+		return fmt.Errorf("config: invalid presenter backend %q (expected auto, native)", c.Presenter.Backend)
 	}
 
 	return nil

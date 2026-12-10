@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -118,6 +119,28 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 
 	pairPlugin := setupPlugins(cfg, bus, tlsCfg, logger, devices, localCert, requestSave, plugins)
+	if runtime.GOOS == "darwin" {
+		if pl, ok := plugins.GetByName("SFTP"); ok {
+			if sftpPlugin, ok := pl.(*sftp.SftpPlugin); ok {
+				// Release stale native mounts off the startup path: a wedged
+				// mount can hold umount for seconds, and readiness must not
+				// wait on it. A mount request before cleanup finishes takes
+				// over its own device's mounts with a forced release.
+				go func() {
+					cleanup := sftpPlugin.CleanupStaleNativeMounts(ctx)
+					if len(cleanup.Released) > 0 {
+						logger.Info("sftp: released stale native mounts at startup", log.Int("count", len(cleanup.Released)))
+					}
+					for _, failure := range cleanup.Failed {
+						logger.Warn("sftp: stale native mount cleanup incomplete",
+							log.String("mount_point", failure.MountPoint),
+							log.Error(failure.Err),
+						)
+					}
+				}()
+			}
+		}
+	}
 	hooks.New(cfg.Hooks, bus, logger).Start(ctx)
 
 	// 4. Broadcast Controller (starts stopped — activated by `kcd pair`)

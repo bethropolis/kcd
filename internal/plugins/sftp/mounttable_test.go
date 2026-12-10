@@ -9,6 +9,16 @@ import (
 	"github.com/bethropolis/kcd/internal/config"
 )
 
+func TestParseMountTable(t *testing.T) {
+	mounts, err := parseMountTable(strings.NewReader("proc /proc proc rw 0 0\nphone:/storage /tmp/kcd\\040mount fuse.sshfs rw 0 0\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(mounts) != 2 || mounts[1].mountPoint != "/tmp/kcd mount" || mounts[1].fsType != "fuse.sshfs" {
+		t.Fatalf("parsed mounts = %#v", mounts)
+	}
+}
+
 func TestUnescapeMountPath(t *testing.T) {
 	tests := []struct {
 		name string

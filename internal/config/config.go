@@ -58,6 +58,7 @@ type Config struct {
 	Clipboard           ClipboardConfig              `toml:"clipboard"`
 	Pairing             PairingConfig                `toml:"pairing"`
 	Mousepad            MousepadConfig               `toml:"mousepad"`
+	Presenter           PresenterConfig              `toml:"presenter"`
 	SMS                 SMSConfig                    `toml:"sms"`
 	PruneStaleThreshold string                       `toml:"prune_stale_threshold"` // auto-remove stale unpaired devices; Go duration, "0" = disable
 
@@ -114,6 +115,7 @@ func Defaults() *Config {
 	c.Ping.Defaults()
 	c.Pairing.Defaults()
 	c.Mousepad.Defaults()
+	c.Presenter.Defaults()
 	c.Clipboard.Defaults()
 	c.SMS.Defaults()
 	c.PruneStaleThreshold = "15m"

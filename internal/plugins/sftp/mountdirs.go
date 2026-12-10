@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/bethropolis/kcd/internal/log"
@@ -61,6 +62,9 @@ func userBulkDeletableDirs() []string {
 			dir = filepath.Join(home, d.name)
 		}
 		out = append(out, filepath.Clean(dir))
+	}
+	if runtime.GOOS == "darwin" {
+		out = append(out, filepath.Join(home, "Movies"))
 	}
 	return out
 }

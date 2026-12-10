@@ -34,6 +34,24 @@ builds:
       - -X main.commit={{.Commit}}
       - -X main.date={{.Date}}
 
+  - id: kcd-darwin
+    main: ./cmd/kcd
+    binary: kcd
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X main.version={{.Version}}
+      - -X main.commit={{.Commit}}
+      - -X main.date={{.Date}}
+
 archives:
   - id: default
     ids:
@@ -62,6 +80,30 @@ archives:
       - packaging/nautilus-kcd.py
       - scripts/install.sh
       - scripts/uninstall.sh
+      - packaging/kcd.bash-completion
+      - packaging/kcd.zsh-completion
+      - packaging/kcd.fish-completion
+  - id: darwin
+    ids:
+      - kcd-darwin
+    name_template: >-
+      {{ .ProjectName }}_
+      {{- .Version }}_
+      {{- .Os }}_
+      {{- if eq .Arch "amd64" }}x86_64
+      {{- else if eq .Arch "arm64" }}aarch64
+      {{- else }}{{ .Arch }}{{ end }}
+    formats:
+      - tar.gz
+    files:
+      - README.md
+      - LICENSE
+      - packaging/kcd.example.toml
+      - packaging/io.github.bethropolis.kcd.plist
+      - scripts/install.sh
+      - scripts/install-macos.sh
+      - scripts/uninstall.sh
+      - scripts/uninstall-macos.sh
       - packaging/kcd.bash-completion
       - packaging/kcd.zsh-completion
       - packaging/kcd.fish-completion
@@ -186,6 +228,8 @@ dockers_v2:
 
 homebrew_casks:
   - name: kcd
+    ids:
+      - darwin
     description: "Lightweight, headless implementation of the KDE Connect protocol (v8) written in Go"
     homepage: "https://github.com/bethropolis/kcd"
     license: "MIT"
