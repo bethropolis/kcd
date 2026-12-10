@@ -123,8 +123,9 @@ type PromptRespondPayload struct {
 
 // WatchPayload is used for CmdWatch to configure event streaming.
 type WatchPayload struct {
-	Events []string `json:"events,omitempty"`
-	Since  uint64   `json:"since,omitempty"`
+	Events  []string `json:"events,omitempty"`
+	Handles []string `json:"handles,omitempty"`
+	Since   uint64   `json:"since,omitempty"`
 }
 
 // Response is sent from the daemon back to the client.

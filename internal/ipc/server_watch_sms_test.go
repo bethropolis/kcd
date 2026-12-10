@@ -3,9 +3,11 @@ package ipc
 import (
 	"bufio"
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"net"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +15,9 @@ import (
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/protocol"
+	"github.com/bethropolis/kcd/internal/testutil"
+	"github.com/bethropolis/kcd/internal/transport"
 )
 
 // A bare `kcd watch` used to subscribe to every event, delivering SMS bodies
@@ -64,10 +69,247 @@ func TestNamedFilterStillDeliversItsOwnTypes(t *testing.T) {
 	}
 }
 
+func TestWatchHandlesNotificationsKeepsDefaultEvents(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	logger := log.NewTest(t)
+	sock := filepath.Join(testutil.ShortTempDir(t), "watch-handles-default.sock")
+	srv := NewServer(sock, NewHandler(device.NewRegistry(nil), plugin.NewRegistry(logger), bus), logger)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = srv.Listen(ctx) }()
+	t.Cleanup(cancel)
+
+	conn := dialWatchPayload(t, sock, WatchPayload{Handles: []string{"notifications"}})
+	t.Cleanup(func() { conn.Close() })
+	rd := bufio.NewReader(conn)
+	_, _ = rd.ReadBytes('\n')
+	_, _ = rd.ReadBytes('\n')
+	waitForSubscriber(t, bus, events.TypeBatteryUpdate)
+
+	bus.Publish(events.TypeBatteryUpdate, "dev1", map[string]any{"charge": 42})
+	bus.Publish(events.TypeNotification, "dev1", map[string]any{"title": "hello"})
+	got := drainEvents(conn, rd, time.Second)
+	if _, ok := got[events.TypeBatteryUpdate]; !ok {
+		t.Fatalf("handles-only watch dropped default event: %v", eventKeys(got))
+	}
+	if _, ok := got[events.TypeNotification]; !ok {
+		t.Fatalf("handles-only watch dropped notification: %v", eventKeys(got))
+	}
+}
+
+func TestWatchHandlesNotificationsAddsFilterAndReleasesOwnership(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	logger := log.NewTest(t)
+	owner := &notificationOwnerStub{acquired: make(chan struct{}, 1), released: make(chan struct{}, 1)}
+	plugs := plugin.NewRegistry(logger)
+	plugs.Register(owner)
+	sock := filepath.Join(testutil.ShortTempDir(t), "watch-handles.sock")
+	srv := NewServer(sock, NewHandler(device.NewRegistry(nil), plugs, bus), logger)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = srv.Listen(ctx) }()
+	t.Cleanup(cancel)
+	conn := dialWatchPayload(t, sock, WatchPayload{Events: []string{"battery.update"}, Handles: []string{"notifications"}})
+	t.Cleanup(func() { conn.Close() })
+	rd := bufio.NewReader(conn)
+	_, _ = rd.ReadBytes('\n')
+	_, _ = rd.ReadBytes('\n')
+	waitForSubscriber(t, bus, events.TypeNotification)
+	select {
+	case <-owner.acquired:
+	case <-time.After(time.Second):
+		t.Fatal("watch did not acquire notification ownership")
+	}
+	if owner.active.Load() != 1 {
+		t.Fatalf("active notification owners = %d, want 1", owner.active.Load())
+	}
+	bus.Publish(events.TypeNotification, "dev1", map[string]any{"title": "hello"})
+	got := drainEvents(conn, rd, time.Second)
+	if _, ok := got[events.TypeNotification]; !ok {
+		t.Fatalf("handles claim did not deliver notification: %v", eventKeys(got))
+	}
+	_ = conn.Close()
+	bus.Publish(events.TypeNotification, "dev1", map[string]any{"title": "disconnect probe"})
+	select {
+	case <-owner.released:
+	case <-time.After(time.Second):
+		t.Fatal("notification ownership was not released after disconnect")
+	}
+	if owner.active.Load() != 0 {
+		t.Fatalf("active notification owners after disconnect = %d, want 0", owner.active.Load())
+	}
+}
+
+func TestReadOnlyWatchRejectsNotificationHandles(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	logger := log.NewTest(t)
+	owner := &notificationOwnerStub{acquired: make(chan struct{}, 1), released: make(chan struct{}, 1)}
+	plugs := plugin.NewRegistry(logger)
+	plugs.Register(owner)
+	sock := filepath.Join(testutil.ShortTempDir(t), "watch-handles-readonly.sock")
+	srv := NewReadOnlyServer(sock, NewHandler(device.NewRegistry(nil), plugs, bus), logger)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = srv.Listen(ctx) }()
+	t.Cleanup(cancel)
+
+	conn := dialWatchPayload(t, sock, WatchPayload{Handles: []string{"notifications"}})
+	defer conn.Close()
+	rd := bufio.NewReader(conn)
+	line, err := rd.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var resp Response
+	if err := json.Unmarshal(line, &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.OK || resp.Code != CodePermissionDenied {
+		t.Fatalf("read-only handles watch = %+v, want permission_denied", resp)
+	}
+	select {
+	case <-owner.acquired:
+		t.Fatal("read-only watch acquired notification ownership")
+	default:
+	}
+}
+
+type replayStub struct{}
+
+func (replayStub) Name() string            { return "replay-test" }
+func (replayStub) IncomingTypes() []string { return nil }
+func (replayStub) OutgoingTypes() []string { return nil }
+func (replayStub) Timeout() time.Duration  { return 0 }
+func (replayStub) Handle(context.Context, device.Peer, *protocol.Packet) error {
+	return nil
+}
+func (replayStub) OnConnect(device.Peer)    {}
+func (replayStub) OnDisconnect(device.Peer) {}
+func (replayStub) Replay(deviceID string) []events.Event {
+	return []events.Event{
+		{Type: events.TypeConnectivityUpdate, DeviceID: deviceID, Payload: map[string]any{"network": "wifi"}},
+		{Type: events.TypeMprisUpdate, DeviceID: deviceID, Payload: map[string]any{"title": "replayed"}},
+	}
+}
+
+func TestWatchInitialDumpRespectsFilters(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	bus.Publish(events.TypeBatteryUpdate, "dev1", map[string]any{"charge": 55})
+
+	logger := log.NewTest(t)
+	devices := device.NewRegistry(nil)
+	dev := device.NewDevice("dev1", "Phone", "phone", logger)
+	dev.SetState(device.StatePaired)
+	devices.Add(dev)
+	dev.UpdateBattery(55, false)
+
+	local, remote := net.Pipe()
+	defer remote.Close()
+	devCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	dev.Connect(devCtx, transport.NewConn(tls.Client(local, &tls.Config{InsecureSkipVerify: true})), nil, nil, nil)
+	defer dev.Disconnect()
+
+	plugs := plugin.NewRegistry(logger)
+	plugs.Register(replayStub{})
+	sock := filepath.Join(testutil.ShortTempDir(t), "watch-initdump.sock")
+	srv := NewServer(sock, NewHandler(devices, plugs, bus), logger)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = srv.Listen(ctx) }()
+	t.Cleanup(cancel)
+
+	dial := func(payload WatchPayload) (net.Conn, *bufio.Reader) {
+		conn := dialWatchPayload(t, sock, payload)
+		rd := bufio.NewReader(conn)
+		if _, err := rd.ReadBytes('\n'); err != nil { // ok line
+			t.Fatal(err)
+		}
+		snapLine, err := rd.ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		var snap struct {
+			Type events.EventType `json:"type"`
+			Seq  *uint64          `json:"seq"`
+		}
+		if err := json.Unmarshal(snapLine, &snap); err != nil {
+			t.Fatal(err)
+		}
+		if snap.Type != events.TypeStateSnapshot {
+			t.Fatalf("second line type = %q, want state.snapshot", snap.Type)
+		}
+		if snap.Seq == nil {
+			t.Fatal("state.snapshot carries no seq")
+		}
+		return conn, rd
+	}
+
+	filtered := dialWatchPayload(t, sock, WatchPayload{Events: []string{"battery.update"}})
+	defer filtered.Close()
+	frd := bufio.NewReader(filtered)
+	if _, err := frd.ReadBytes('\n'); err != nil {
+		t.Fatal(err)
+	}
+	snapLine, err := frd.ReadBytes('\n')
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snap struct {
+		Seq *uint64 `json:"seq"`
+	}
+	if err := json.Unmarshal(snapLine, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if snap.Seq == nil {
+		t.Fatal("state.snapshot carries no seq")
+	}
+	got := drainEvents(filtered, frd, 400*time.Millisecond)
+	if _, ok := got[events.TypeBatteryUpdate]; !ok {
+		t.Errorf("filtered watch missed initial battery.update; got %v", eventKeys(got))
+	}
+	for _, typ := range []events.EventType{events.TypeDeviceConnected, events.TypeConnectivityUpdate, events.TypeMprisUpdate} {
+		if _, ok := got[typ]; ok {
+			t.Errorf("filtered watch received unrequested initial %q", typ)
+		}
+	}
+
+	// An unfiltered watch still receives the connected announcement and the
+	// replayed plugin events.
+	unfiltered, urd := dial(WatchPayload{})
+	defer unfiltered.Close()
+	got = drainEvents(unfiltered, urd, 400*time.Millisecond)
+	for _, typ := range []events.EventType{events.TypeDeviceConnected, events.TypeBatteryUpdate, events.TypeConnectivityUpdate, events.TypeMprisUpdate} {
+		if _, ok := got[typ]; !ok {
+			t.Errorf("unfiltered watch missed initial %q; got %v", typ, eventKeys(got))
+		}
+	}
+}
+
+type notificationOwnerStub struct {
+	active   atomic.Int64
+	acquired chan struct{}
+	released chan struct{}
+}
+
+func (*notificationOwnerStub) Name() string            { return "notification-owner-test" }
+func (*notificationOwnerStub) IncomingTypes() []string { return nil }
+func (*notificationOwnerStub) OutgoingTypes() []string { return nil }
+func (*notificationOwnerStub) Timeout() time.Duration  { return 0 }
+func (*notificationOwnerStub) Handle(context.Context, device.Peer, *protocol.Packet) error {
+	return nil
+}
+func (*notificationOwnerStub) OnConnect(device.Peer)    {}
+func (*notificationOwnerStub) OnDisconnect(device.Peer) {}
+func (p *notificationOwnerStub) AcquireNotificationHandler() func() {
+	p.active.Add(1)
+	p.acquired <- struct{}{}
+	return func() {
+		p.active.Add(-1)
+		p.released <- struct{}{}
+	}
+}
+
 func startWatchStream(t *testing.T, bus *events.Bus, filters []string) (net.Conn, *bufio.Reader) {
 	t.Helper()
 
-	sock := filepath.Join(t.TempDir(), "watch.sock")
+	sock := filepath.Join(testutil.ShortTempDir(t), "watch.sock")
 	logger := log.NewTest(t)
 	h := NewHandler(device.NewRegistry(nil), plugin.NewRegistry(logger), bus)
 	srv := NewServer(sock, h, logger)
@@ -90,6 +332,11 @@ func startWatchStream(t *testing.T, bus *events.Bus, filters []string) (net.Conn
 
 func dialWatch(t *testing.T, sock string, filters []string) net.Conn {
 	t.Helper()
+	return dialWatchPayload(t, sock, WatchPayload{Events: filters})
+}
+
+func dialWatchPayload(t *testing.T, sock string, payload WatchPayload) net.Conn {
+	t.Helper()
 	waitForSocket(t, sock)
 
 	conn, err := (&net.Dialer{}).DialContext(context.Background(), "unix", sock)
@@ -97,8 +344,8 @@ func dialWatch(t *testing.T, sock string, filters []string) net.Conn {
 		t.Fatalf("dial: %v", err)
 	}
 	req := Request{Command: CmdWatch}
-	if len(filters) > 0 {
-		data, _ := json.Marshal(WatchPayload{Events: filters})
+	if len(payload.Events) > 0 || len(payload.Handles) > 0 {
+		data, _ := json.Marshal(payload)
 		req.Payload = data
 	}
 	line, _ := json.Marshal(req)
@@ -134,8 +381,9 @@ func eventKeys(m map[events.EventType]events.Event) []events.EventType {
 	return out
 }
 
-// handleWatch subscribes only after the snapshot is written, so publishing
-// straight after the read races it.
+// The watch subscribes before writing the snapshot, but the initial writes are
+// still asynchronous from the test's perspective. Wait for the subscriber
+// before publishing in tests that expect a live event.
 func waitForSubscriber(t *testing.T, bus *events.Bus, typ events.EventType) {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
