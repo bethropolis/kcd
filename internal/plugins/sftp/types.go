@@ -20,6 +20,7 @@ type SftpPlugin struct {
 	logger      log.Logger
 	mu          sync.RWMutex
 	lastBody    map[string]SftpBody
+	deviceNames map[string]string
 	pending     map[string]chan sftpResult
 	mountPoints map[string]string // deviceID -> local mountPoint path
 	// mountReadOnly records the mode each mount was created with, so a later
@@ -27,13 +28,31 @@ type SftpPlugin struct {
 	mountReadOnly map[string]bool
 	// warnedDirs records mount directories the document-folder warning has
 	// already fired for, so it is logged once per location per run.
-	warnedDirs map[string]bool
-	mountPIDs  map[string]int // deviceID -> sshfs PID for graceful shutdown
-	// bluetoothNotified suppresses repeated debug chatter for the unsupported
-	// native-Bluetooth transport; Android can send negotiation packets during
-	// every connect even though SFTP cannot work there.
+	warnedDirs        map[string]bool
 	bluetoothNotified map[string]bool
+	mountPIDs         map[string]int // deviceID -> sshfs PID for graceful shutdown
 	runSSHFS          func(ctx context.Context, args []string, password, mountPoint, deviceID string) error
+	nativeMounts      map[string]*nativeMount
+	// unmounts coalesces concurrent releases for one device. A wedged network
+	// filesystem can hold umount indefinitely, and without this the disconnect
+	// cleanup and a user retry would race each other.
+	unmounts map[string]*unmountCall
+	// mounts coalesces concurrent mount attempts for one device, mirroring
+	// unmounts: two overlapping mounts would each create a session and
+	// server, and the second map registration would orphan the first.
+	mounts   map[string]*mountCall
+	hostKeys *hostKeyStore
+}
+
+// hostKeyPins returns the per-device SSH host-key pin store, creating it on
+// first use so a plugin that never pins a key does not touch the state file.
+func (p *SftpPlugin) hostKeyPins() *hostKeyStore {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.hostKeys == nil {
+		p.hostKeys = newHostKeyStore(defaultHostKeyStorePath())
+	}
+	return p.hostKeys
 }
 
 // SftpBody matches the body of a kdeconnect.sftp packet sent by the Android app.
