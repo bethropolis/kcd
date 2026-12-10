@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -56,10 +57,10 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		if p.bus != nil {
 			p.bus.Publish(events.TypeShareURL, dev.ID(), map[string]string{"url": body.Url})
 		}
-		// Only http(s) may reach xdg-open (other schemes hit unrelated
+		// Only http(s) may reach the desktop opener (other schemes hit unrelated
 		// handlers); the URL event still emits either way.
 		if p.cfg.URLAction == "open" && isOpenableURL(body.Url) {
-			sysexec.RunAsync(p.Logger, "xdg-open", body.Url)
+			sysexec.RunAsync(p.Logger, defaultOpenCommand(), body.Url)
 		} else {
 			p.Logger.Warn("share: refusing to open non-http(s) URL",
 				log.String("url", body.Url))
@@ -158,7 +159,7 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 				} else {
 					cmd := p.cfg.OpenCommand
 					if cmd == "" {
-						cmd = "xdg-open"
+						cmd = defaultOpenCommand()
 					}
 					absPath, err := filepath.Abs(destPath)
 					if err != nil {
@@ -171,4 +172,15 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 	}()
 
 	return nil
+}
+
+func defaultOpenCommand() string {
+	return defaultOpenCommandFor(runtime.GOOS)
+}
+
+func defaultOpenCommandFor(goos string) string {
+	if goos == "darwin" {
+		return "open"
+	}
+	return "xdg-open"
 }

@@ -27,6 +27,8 @@ var doctorCmd = &cli.Command{
 		for _, ch := range checks {
 			if ch.Pass {
 				fmt.Printf("%s✓%s %s\n", green, reset, ch.Name)
+			} else if ch.Optional {
+				fmt.Printf("%s•%s %s (optional) — %s\n", red, reset, ch.Name, ch.Detail)
 			} else {
 				fmt.Printf("%s✗%s %s — %s\n", red, reset, ch.Name, ch.Detail)
 				anyFailed = true

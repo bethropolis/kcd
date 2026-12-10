@@ -62,13 +62,35 @@ func loadIndex(dir string) map[string]indexEntry {
 	return idx
 }
 
-// saveIndex persists the sidecar index (0600).
+// saveIndex persists the sidecar index atomically (0600), so a crash never
+// leaves a half-written JSON file for List to discard.
 func saveIndex(dir string, idx map[string]indexEntry) error {
 	data, err := json.MarshalIndent(idx, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, "index.json"), data, 0600)
+	tmp, err := os.CreateTemp(dir, ".index-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(0600); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmpName, filepath.Join(dir, "index.json"))
 }
 
 // List returns cached summaries sorted by name, skipping pending fetches;

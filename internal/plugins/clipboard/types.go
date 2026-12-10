@@ -15,6 +15,7 @@ const (
 	backendUnknown clipboardBackend = iota
 	backendWayland
 	backendX11
+	backendDarwin
 )
 
 // ClipboardPlugin handles clipboard sync both directions.

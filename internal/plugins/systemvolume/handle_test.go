@@ -35,7 +35,7 @@ func (*volumeRunner) RunInput(context.Context, string, string, ...string) ([]byt
 
 func TestHandleMuteOnlyLeavesVolumeUntouched(t *testing.T) {
 	runner := &volumeRunner{calls: make(chan []string, 4)}
-	plugin := NewSystemVolumePlugin(nil, log.Nop(), audio.New(sysexec.New(runner)))
+	plugin := NewSystemVolumePlugin(nil, log.Nop(), audio.NewForOS("linux", sysexec.New(runner)))
 	dev := testutil.NewFakeSender("phone")
 	pkt, _ := protocol.NewPacket("kdeconnect.systemvolume.request", json.RawMessage(`{"name":"default","muted":true}`))
 	if err := plugin.Handle(context.Background(), dev, pkt); err != nil {
@@ -61,7 +61,7 @@ drained:
 
 func TestHandleZeroVolumePreservesMuteState(t *testing.T) {
 	runner := &volumeRunner{calls: make(chan []string, 4)}
-	plugin := NewSystemVolumePlugin(nil, log.Nop(), audio.New(sysexec.New(runner)))
+	plugin := NewSystemVolumePlugin(nil, log.Nop(), audio.NewForOS("linux", sysexec.New(runner)))
 	dev := testutil.NewFakeSender("phone")
 	pkt, _ := protocol.NewPacket("kdeconnect.systemvolume.request", json.RawMessage(`{"name":"default","volume":0}`))
 	if err := plugin.Handle(context.Background(), dev, pkt); err != nil {
