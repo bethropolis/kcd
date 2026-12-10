@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bendahl/uinput"
 	"github.com/bethropolis/kcd/internal/config"
@@ -19,7 +20,11 @@ type MousepadPlugin struct {
 	cfg        config.MousepadConfig
 	useYdotool bool
 	useUinput  bool
+	useNative  bool
 	isWayland  bool
+
+	nativeLeftHeld atomic.Bool
+	nativeFailLog  sync.Once
 
 	xdotoolMu sync.Mutex
 	xdotoolIn io.WriteCloser
