@@ -3,6 +3,7 @@ package mousepad
 import (
 	"context"
 	"os"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
@@ -16,6 +17,9 @@ import (
 var _ plugin.Plugin = (*MousepadPlugin)(nil)
 
 func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors ...*sysexec.Exec) *MousepadPlugin {
+	if cfg.Backend == "" {
+		cfg.Backend = "auto"
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	isWayland := os.Getenv("WAYLAND_DISPLAY") != ""
 	exec := sysexec.New(nil)
@@ -33,8 +37,9 @@ func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors .
 		done:      make(chan struct{}),
 	}
 
-	// Try uinput first if auto or explicit
-	if cfg.Backend == "auto" || cfg.Backend == "uinput" {
+	if runtime.GOOS == "darwin" && (cfg.Backend == "auto" || cfg.Backend == "native" || cfg.Backend == "cliclick") {
+		p.useNative = true
+	} else if cfg.Backend == "auto" || cfg.Backend == "uinput" {
 		if err := p.initUinput(); err != nil {
 			p.logger.Warn("uinput initialization failed, falling back to legacy backends", log.Error(err))
 		} else {
@@ -43,12 +48,18 @@ func NewMousepadPlugin(cfg config.MousepadConfig, logger log.Logger, executors .
 		}
 	}
 
-	if !p.useUinput {
+	if !p.useUinput && !p.useNative {
 		switch cfg.Backend {
 		case "ydotool":
 			p.useYdotool = true
 		case "xdotool":
 			p.useYdotool = false
+		case "cliclick":
+			p.logger.Warn("mousepad: legacy cliclick backend setting selects native macOS input; using the platform default")
+			p.useYdotool = os.Getenv("WAYLAND_DISPLAY") != ""
+		case "native":
+			p.logger.Warn("native backend is only available on macOS; using the platform default")
+			p.useYdotool = os.Getenv("WAYLAND_DISPLAY") != ""
 		default: // auto
 			p.useYdotool = os.Getenv("WAYLAND_DISPLAY") != ""
 		}

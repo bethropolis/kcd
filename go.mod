@@ -5,6 +5,7 @@ go 1.26.10
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/bendahl/uinput v1.7.0
+	github.com/ebitengine/purego v0.11.3
 	github.com/godbus/dbus/v5 v5.2.4
 	github.com/libp2p/zeroconf/v2 v2.2.0
 	github.com/urfave/cli/v3 v3.14.0

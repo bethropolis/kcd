@@ -84,7 +84,7 @@ func setupPlugins(cfg *config.Config, bus *events.Bus, tlsCfg *tls.Config, logge
 		plugins.Register(mousepad.NewMousepadPlugin(cfg.Mousepad, logger))
 	}
 	if cfg.Plugins.Presenter {
-		plugins.Register(presenter.NewPresenterPlugin(logger))
+		plugins.Register(presenter.NewPresenterPlugin(logger, cfg.Presenter))
 	}
 	if cfg.Plugins.SFTP {
 		plugins.Register(sftp.NewSftpPlugin(cfg.SFTP, bus, logger))
