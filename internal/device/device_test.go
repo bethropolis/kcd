@@ -511,3 +511,32 @@ func TestConnectRunsOnConnectAfterSessionInstalled(t *testing.T) {
 	}
 	dev.Disconnect()
 }
+
+func TestDeviceConnectedEventIncludesConnectedSince(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	sub := bus.Subscribe(0, events.TypeDeviceConnected)
+	defer sub.Close()
+	conn, peer := pipeConn(t)
+	defer peer.Close()
+
+	d := NewDevice("phone", "Phone", "phone", log.Nop())
+	d.SetBus(bus)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.Connect(ctx, conn, nil, nil, nil)
+	defer d.Disconnect()
+
+	select {
+	case event := <-sub.C:
+		payload, ok := event.Payload.(map[string]interface{})
+		if !ok {
+			t.Fatalf("connected payload is %T, want map", event.Payload)
+		}
+		connectedSince, ok := payload["connectedSince"].(int64)
+		if !ok || connectedSince == 0 {
+			t.Fatalf("connectedSince = %#v, want a nonzero Unix nanosecond timestamp", payload["connectedSince"])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("device.connected event was not published")
+	}
+}

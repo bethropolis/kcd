@@ -294,11 +294,33 @@ func (b *Bus) Publish(typ EventType, deviceID string, payload any) {
 	b.mu.Unlock()
 }
 
+// CurrentSeq returns the sequence number of the most recently published
+// event, or zero when nothing has been published yet. Watch handlers stamp
+// it on the state snapshot so clients can resume from exactly that point.
+func (b *Bus) CurrentSeq() uint64 {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.seq
+}
+
+// MatchesFilters reports whether typ passes a subscriber filter list, using
+// the same rule as Subscribe: an empty list admits every type except the
+// opt-in types, and a non-empty list admits only the named types.
+func MatchesFilters(typ EventType, filters []EventType) bool {
+	return matchesFilters(typ, filters)
+}
+
 // EventsSince returns buffered matching events after since and reports whether
 // the requested sequence predates the retained replay window.
 func (b *Bus) EventsSince(since uint64, filters ...EventType) ([]Event, bool) {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
+	// A daemon restart resets the bus sequence. A client resuming with the old
+	// counter must receive a gap signal so it can request a fresh snapshot;
+	// otherwise every new event would look older than its cursor.
+	if since > b.seq {
+		return nil, true
+	}
 	if len(b.ring) == 0 || since == 0 {
 		return nil, false
 	}
