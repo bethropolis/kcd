@@ -1,10 +1,12 @@
 package mpris
 
 import (
+	"context"
 	"fmt"
 	"net/url"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/godbus/dbus/v5"
 )
@@ -12,9 +14,21 @@ import (
 func (p *MPRISPlugin) playerState(playerName string) (*NowPlaying, error) {
 	pl := p.resolvePlayer(playerName)
 	if pl == nil {
+		if p.nativeMedia != nil && playerName == "Music" {
+			return p.nativePlayerState(playerName)
+		}
 		return nil, fmt.Errorf("mpris: cannot resolve player %q", playerName)
 	}
+	if pl.busName == "" && p.nativeMedia != nil {
+		return p.nativePlayerState(pl.displayName)
+	}
 	return p.playerStateDBus(pl.busName, playerName)
+}
+
+func (p *MPRISPlugin) nativePlayerState(player string) (*NowPlaying, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return p.nativeMedia.State(ctx, player)
 }
 
 func (p *MPRISPlugin) playerStateDBus(busName, playerName string) (*NowPlaying, error) {
