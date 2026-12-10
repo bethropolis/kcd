@@ -67,13 +67,12 @@ Never violate these. If a change would break one, stop and reconsider the approa
 ## Local companion repository
 
 In the current workspace, the standalone KCDBar repository is the sibling
-directory `../kcdbar`; this daemon repository is `../kcd`. OpenCode may inspect
-both checkouts for cross-repository work. Keep daemon/protocol/IPC-server
-changes in this repository and app/UI/installer changes in `../kcdbar`. For a
-task crossing the IPC boundary, read both repositories' `AGENTS.md`,
-`handoff.md`, and newest `bridge.md` entries, and coordinate through their
-feature briefs and review records. On machines without the sibling checkout,
-use private `faw7an/kcdbar` and follow its own instructions.
+directory `../kcdbar`; this daemon repository is `../kcd`. Keep daemon,
+protocol, and IPC-server changes in this repository and app, UI, and installer
+changes in `../kcdbar`. For work crossing the IPC boundary, consult both
+repositories' current guidance and coordinate compatible changes. On machines
+without the sibling checkout, use private `faw7an/kcdbar` and follow its own
+instructions.
 
 ## Repository Map
 
@@ -325,7 +324,7 @@ benchmarks manually; they are not a CI gate.
 provides the pinned toolchain. Report failures with their output; never claim
 a check passed without running it.
 
-## OpenCode feature workflow
+## Change workflow
 
 ### KCDBar repository boundary
 
@@ -337,28 +336,15 @@ a check passed without running it.
   daemon implementation into KCDBar or couple its build to Go. Keep the full
   IPC specification authoritative here; maintain the app-facing compatibility
   summary and app tests in `faw7an/kcdbar`.
-- For app work, check the standalone repository's latest `handoff.md` and
-  `bridge.md` as well as relevant cross-repo issues/reports. If an IPC change is
-  required, implement/document the additive daemon change here and link the
-  corresponding KCDBar work across repositories.
+- For app work, inspect the standalone repository and its current guidance. If
+  an IPC change is required, implement/document the additive daemon change here
+  and coordinate it with the corresponding KCDBar work.
 
-### User handoff and code authorization
+### Scope and authorization
 
-- The user has directed Codex not to make code changes unless they explicitly
-  ask for code changes. For new implementation requests, Codex writes or updates
-  a feature brief under `docs/feature/` and updates `bridge.md`; do not implement
-  the feature in source code. Keep the brief specific enough for OpenCode to
-  inspect, implement, and report back for review.
-- At the start of every OpenCode task, read `bridge.md` after this file and
-  `handoff.md`. Treat it as the latest conversation handoff; check its update
-  date and active instructions before coding. Codex updates `bridge.md`
-  whenever a new request, correction, or implementation finding needs to be
-  passed to OpenCode. OpenCode should preserve prior entries and append a dated
-  update when useful.
-- Before implementation and before closing a review, inspect open bug reports
-  in `docs/features/issues/` and implementation reports in `docs/review/`. Fix
-  applicable reported issues, add regression coverage, and record actual
-  outcomes in the issue/review artifacts.
+- Follow the user's current request and authorization. Keep work scoped to the
+  requested change, inspect relevant code and tests, and preserve unrelated
+  working-tree changes.
 
 ### Execution environment
 
@@ -370,26 +356,15 @@ environment. Run every relevant test suite and check that can execute in Linux,
 including platform-independent tests; do not skip runnable tests just because
 native Mac verification remains. Use Darwin cross-builds/static checks where
 available. Separate genuine failures from tests unavailable because they need
-macOS frameworks, native UI, permissions, or a physical phone. In the feature
-review report and handoff, list only those unavailable native Mac/device checks
-for the user, with setup, permissions, and expected results.
+macOS frameworks, native UI, permissions, or a physical phone.
 
-For a task prepared for OpenCode, read `AGENTS.md`, then `handoff.md`, then
-`bridge.md`, then the matching brief under `docs/feature/<feature>.md`. The
-feature brief is the task scope; consult the existing implementation and the
-linked architecture, CLI, IPC, and testing docs before editing. When a brief
-conflicts with code, verify the current behavior and update the brief or
-handoff with the discrepancy.
-
-`bridge.md` is the durable conversation bridge across Codex sessions and
-machines. Read its newest dated entry first; preserve earlier entries and
-append new user instructions, concrete findings, and cross-repository links.
-Update `handoff.md` when the active task or next steps change.
-
-Implement only the requested feature and preserve unrelated working-tree
-changes. Add or update tests for the behavior being changed, run the relevant
-checks from the brief and this file, and report only checks that actually ran.
-Update durable user documentation and `docs/MACOS_TESTING.md` when applicable.
+Read this file and applicable workspace or companion-repository guidance.
+Consult current product documentation and tests before editing. Implement only
+the requested feature and preserve unrelated working-tree changes. Add or
+update tests for changed behavior, run relevant checks, and report only checks
+that actually ran. Keep durable behavior documentation in the maintained
+product docs; do not add local handoff, feature-brief, or review-report files
+unless the user requests them.
 
 ### Fallback behavior
 
@@ -408,30 +383,13 @@ Update durable user documentation and `docs/MACOS_TESTING.md` when applicable.
   documenting the impact and getting direction where it changes user-visible
   behavior.
 
-Before handing the implementation back for review, create
-`docs/review/<feature>/IMPLEMENTATION.md`, using the feature name from
-`docs/feature/<feature>.md`. The report must summarize implemented behavior,
-important design/security/compatibility choices, files changed, checks and
-their actual results, and remaining manual verification. Keep the original
-feature brief as the request and acceptance criteria; the review report records
-what was actually delivered. Do not mark unverified behavior as complete, and
-do not push or merge unless the user asks.
+Do not mark unverified behavior as complete, and do not push or merge unless
+the user asks.
 
-### Review issue queue
-
-Before implementing a feature or marking its review complete, read applicable
-open reports under `docs/features/issues/`. Each report records an actionable
-finding, evidence, expected behavior, and regression coverage. Resolve applicable
-issues in code, add tests, and run all checks available in Linux; then update
-the report with its resolution and actual check results. Keep issue reports as
-an audit trail instead of deleting them. Leave only checks that genuinely need
-native macOS or a physical device pending for the user.
-
-KCDBar UI implementation and native retest reports now live in private
-`faw7an/kcdbar`; read its `AGENTS.md`, `handoff.md`, `bridge.md`, and issue
-queue before app work. Cross-cutting SFTP lifecycle issue 006 remains tracked
-in this daemon repository because mount behavior is owned here; coordinate its
-bar-facing state with the standalone app repo.
+KCDBar UI implementation and native retest reports live in private
+`faw7an/kcdbar`; consult its current guidance before app work. SFTP mount
+behavior is owned here; coordinate any bar-facing state with the standalone
+app repository.
 
 ---
 
@@ -453,7 +411,7 @@ bar-facing state with the standalone app repo.
 | Area | Status |
 |---|---|
 | **Un-arming the phone** | Not possible. Android's `haveMessagesBeenRequested` is set by any `sms.request*` packet and nothing clears it, so the phone pushes every new message for the life of the connection. kcd's only lever is consent: unfiltered subscribers never receive the opt-in SMS types, so an incidental `kcd watch` doesn't arm the phone. Once armed, ending it requires disabling the plugin on the phone. |
-| **macOS device verification** | Pairing and broad plugin interoperability with a KDE Connect phone are not fully verified. See `docs/MACOS_TESTING.md`; do not report the macOS milestone as fully validated until those checks pass. |
+| **macOS device verification** | Pairing and broad plugin interoperability with a KDE Connect phone are not fully verified; do not report the macOS milestone as fully validated until those checks pass. |
 | **macOS desktop features** | Apple Music.app control and call pause/resume need live Automation permission and phone verification; other Mac players and digitizer remain unsupported. Native SFTP mounting has been verified read-only on an iTel RS4; macOS writes remain opt-in pending device tests. Remote input and Presenter have partial live confirmation; scroll, keyboard, Retina alignment, and conditional screen lock still need device-level checks. |
 | **Bluetooth transport** | Opt-in and experimental (`[bluetooth] enabled = true`). It relies on the OS-level BlueZ bond, has no TLS, and SFTP is unsupported over RFCOMM. Keep LAN as the fallback. |
 

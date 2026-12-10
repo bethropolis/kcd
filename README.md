@@ -57,7 +57,7 @@ be controlled from a phone through JavaScript for Automation after granting Auto
 permission; this path and Retina-coordinate alignment still need live testing.
 Digitizer input and remote unlocking are not supported on macOS. Notifications
 cannot be closed or replaced. Pairing and broad plugin interoperability still
-need live KDE Connect device verification; see [macOS testing](docs/MACOS_TESTING.md).
+need live KDE Connect device verification.
 
 > [!NOTE]
 > Broadcast is on demand: it runs during `kcd pair` (listen mode) and while a paired device is offline so it can find the host again, then stops. The UDP/mDNS **listener** and mDNS advertisement stay always-on, so paired devices reconnect automatically via remembered addresses at ~0% idle CPU.
