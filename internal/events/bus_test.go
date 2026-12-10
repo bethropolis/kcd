@@ -59,6 +59,14 @@ func TestOnSubscriberChange(t *testing.T) {
 	}
 }
 
+func TestEventsSinceDetectsRestartCursor(t *testing.T) {
+	b := NewBus(log.Nop())
+	b.Publish(TypeBatteryUpdate, "dev1", map[string]any{"charge": 1})
+	if _, gap := b.EventsSince(99, TypeBatteryUpdate); !gap {
+		t.Fatal("a cursor newer than the current bus sequence must report a gap")
+	}
+}
+
 func TestEventsSinceAndReplayGap(t *testing.T) {
 	b := NewBus(log.Nop())
 	b.Publish(TypeBatteryUpdate, "dev1", map[string]any{"charge": 1})
