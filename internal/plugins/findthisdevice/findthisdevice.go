@@ -3,6 +3,7 @@ package findthisdevice
 import (
 	"context"
 	"os"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -60,6 +61,10 @@ func (p *FindThisDevicePlugin) OnConnect(dev device.Peer)    {}
 func (p *FindThisDevicePlugin) OnDisconnect(dev device.Peer) {}
 
 func (p *FindThisDevicePlugin) playAlarm() {
+	if runtime.GOOS == "darwin" {
+		p.playDarwinAlarm()
+		return
+	}
 	soundFile := p.findSoundFile()
 	if soundFile == "" {
 		p.logger.Warn("findthisdevice: no alarm sound file found (tried freedesktop and Oxygen paths)")
@@ -88,6 +93,21 @@ func (p *FindThisDevicePlugin) playAlarm() {
 	}
 
 	p.logger.Warn("findthisdevice: no sound player found (tried paplay, play, aplay)")
+}
+
+func (p *FindThisDevicePlugin) playDarwinAlarm() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	playCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+	defer stop()
+	for playCtx.Err() == nil {
+		if _, err := sysexec.Run(playCtx, "afplay", "/System/Library/Sounds/Ping.aiff"); err != nil {
+			if playCtx.Err() == nil {
+				p.logger.Warn("findthisdevice: failed to play macOS alarm", log.Error(err))
+			}
+			return
+		}
+	}
 }
 
 func (p *FindThisDevicePlugin) findSoundFile() string {

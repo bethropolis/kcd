@@ -2,6 +2,8 @@ package mpris
 
 import (
 	"context"
+	"errors"
+	"time"
 
 	"github.com/bethropolis/kcd/internal/events"
 )
@@ -38,39 +40,62 @@ func (p *MPRISPlugin) handleTelephonyEvent(ev events.Event) {
 // repeats are no-ops while callPausedPlayers is non-empty.
 func (p *MPRISPlugin) pauseAllPlayers() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if len(p.callPausedPlayers) > 0 {
+	alreadyPaused := len(p.callPausedPlayers) > 0
+	p.mu.Unlock()
+	if alreadyPaused {
 		return // already paused for an active call
 	}
-
+	if p.nativeMedia != nil {
+		p.refreshNativePlayers(p.watchCtx)
+	}
+	p.mu.RLock()
+	players := make(map[string]*trackedPlayer, len(p.players))
 	for name, pl := range p.players {
-		state, err := p.playerStateDBus(pl.busName, name)
+		copy := *pl
+		players[name] = &copy
+	}
+	p.mu.RUnlock()
+	var paused []string
+	for name, pl := range players {
+		state, err := p.playerState(name)
 		if err != nil {
 			continue
 		}
 		if !state.IsPlaying {
 			continue
 		}
-		obj := p.dbus.Object(pl.busName, "/org/mpris/MediaPlayer2")
-		if err := dbusCall(obj, "org.mpris.MediaPlayer2.Player.Pause").Err; err == nil {
-			p.callPausedPlayers = append(p.callPausedPlayers, name)
+		if err := p.pauseLocalPlayer(name, pl); err == nil {
+			paused = append(paused, name)
 		}
 	}
+	p.mu.Lock()
+	p.callPausedPlayers = append(p.callPausedPlayers, paused...)
+	p.mu.Unlock()
 }
 
 // resumePausedPlayers resumes every player that was paused by pauseAllPlayers.
 func (p *MPRISPlugin) resumePausedPlayers() {
 	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	for _, name := range p.callPausedPlayers {
-		pl := p.players[name]
-		if pl == nil {
-			continue
-		}
-		obj := p.dbus.Object(pl.busName, "/org/mpris/MediaPlayer2")
-		_ = dbusCall(obj, "org.mpris.MediaPlayer2.Player.Play").Err
-	}
+	players := append([]string(nil), p.callPausedPlayers...)
 	p.callPausedPlayers = p.callPausedPlayers[:0]
+	p.mu.Unlock()
+	for _, name := range players {
+		p.handleAction(name, "Play", nil, nil, nil, nil, "")
+	}
+}
+
+func (p *MPRISPlugin) pauseLocalPlayer(name string, player *trackedPlayer) error {
+	if player.busName != "" {
+		if p.dbus == nil {
+			return errors.New("mpris: D-Bus unavailable for local player")
+		}
+		return dbusCall(p.dbus.Object(player.busName, "/org/mpris/MediaPlayer2"),
+			"org.mpris.MediaPlayer2.Player.Pause").Err
+	}
+	if p.nativeMedia == nil {
+		return errors.New("mpris: no native backend for local player")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	return p.nativeMedia.Action(ctx, name, "Pause", nil, nil, nil, nil, "")
 }

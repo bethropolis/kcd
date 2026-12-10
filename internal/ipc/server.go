@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -40,6 +41,8 @@ const (
 	ipcKeepAliveDeadline = 5 * time.Minute
 	maxIPCLine           = 1 << 20
 )
+
+var errIPCLineTooLong = errors.New("ipc request exceeds max line size")
 
 // NewServer creates a new IPC server.
 func NewServer(path string, handler *Handler, logger log.Logger) *Server {
@@ -119,6 +122,9 @@ func (s *Server) handleConnection(conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(ipcReadDeadline))
 	line, err := readIPCLine(reader)
 	if err != nil {
+		if errors.Is(err, errIPCLineTooLong) {
+			s.writeResponse(conn, Err(CodeInvalidPayload, err.Error(), nil))
+		}
 		return
 	}
 	var req Request
@@ -162,8 +168,12 @@ func (s *Server) handleConnection(conn net.Conn) {
 	_ = conn.SetReadDeadline(time.Now().Add(ipcKeepAliveDeadline))
 	var workers sync.WaitGroup
 	for {
+		_ = conn.SetReadDeadline(time.Now().Add(ipcKeepAliveDeadline))
 		line, err = readIPCLine(reader)
 		if err != nil {
+			if errors.Is(err, errIPCLineTooLong) {
+				s.writeResponseID(conn, Err(CodeInvalidPayload, err.Error(), nil), nil, &writeMu)
+			}
 			break
 		}
 		var next Request
@@ -198,6 +208,11 @@ func watchIsReadOnly(payload []byte) bool {
 	if len(payload) > 0 && json.Unmarshal(payload, &request) != nil {
 		return false
 	}
+	// A handles claim can suppress daemon desktop popups, which is a mutation
+	// an untrusted read-only reader must never be able to make.
+	if len(request.Handles) > 0 {
+		return false
+	}
 	for _, typ := range request.Events {
 		if typ == string(events.TypeSMSIncoming) || typ == string(events.TypeSMSAttachment) || typ == string(events.TypePrompt) {
 			return false
@@ -207,11 +222,21 @@ func watchIsReadOnly(payload []byte) bool {
 }
 
 func readIPCLine(reader *bufio.Reader) ([]byte, error) {
-	line, err := reader.ReadBytes('\n')
-	if len(line) > maxIPCLine {
-		return nil, fmt.Errorf("ipc request exceeds %d bytes", maxIPCLine)
+	var line []byte
+	for {
+		fragment, err := reader.ReadSlice('\n')
+		if len(line)+len(fragment) > maxIPCLine {
+			return nil, fmt.Errorf("%w: limit %d bytes", errIPCLineTooLong, maxIPCLine)
+		}
+		line = append(line, fragment...)
+		if err == nil {
+			return line, nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return line, err
 	}
-	return line, err
 }
 
 func (s *Server) writeResponse(conn net.Conn, res Response) {

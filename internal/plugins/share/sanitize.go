@@ -13,7 +13,7 @@ func SanitizeFilename(name string) string {
 	return fsutil.SanitizeFilename(name)
 }
 
-// isOpenableURL reports whether a phone-shared URL may reach xdg-open: only
+// isOpenableURL reports whether a phone-shared URL may reach a desktop opener: only
 // http(s) with a host, since schemes dispatch to unrelated local programs.
 func isOpenableURL(raw string) bool {
 	u, err := url.Parse(strings.TrimSpace(raw))
@@ -34,6 +34,9 @@ var blockedAutoOpenExts = map[string]struct{}{
 	".exe": {}, ".msi": {}, ".bat": {}, ".cmd": {}, ".com": {},
 	".scr": {}, ".ps1": {}, ".vbs": {}, ".vbe": {}, ".jse": {},
 	".wsf": {}, ".wsh": {}, ".hta": {}, ".lnk": {}, ".gadget": {},
+	".app": {}, ".command": {}, ".tool": {}, ".pkg": {}, ".dmg": {},
+	".scpt": {}, ".workflow": {}, ".terminal": {}, ".webloc": {},
+	".inetloc": {}, ".fileloc": {},
 }
 
 // autoOpenBlocked reports whether a downloaded file must be excluded from

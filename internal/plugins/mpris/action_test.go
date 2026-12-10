@@ -56,8 +56,8 @@ func TestSendActionSendsSeekAsSetPosition(t *testing.T) {
 		if err := p.SendAction(dev, "music", "", tc.seek, tc.setPos, nil); err != nil {
 			t.Fatalf("%s: %v", tc.name, err)
 		}
-		if got := len(dev.sent); got != 1 {
-			t.Fatalf("%s: sent %d packets, want 1", tc.name, got)
+		if got := len(dev.sent); got != 2 {
+			t.Fatalf("%s: sent %d packets, want seek and state refresh", tc.name, got)
 		}
 		var body map[string]any
 		if err := json.Unmarshal(dev.sent[0].Body, &body); err != nil {
@@ -68,6 +68,13 @@ func TestSendActionSendsSeekAsSetPosition(t *testing.T) {
 		}
 		if got, _ := body["SetPosition"].(float64); int64(got) != tc.wantPos {
 			t.Errorf("%s: SetPosition = %v, want %d", tc.name, body["SetPosition"], tc.wantPos)
+		}
+		var refresh map[string]any
+		if err := json.Unmarshal(dev.sent[1].Body, &refresh); err != nil {
+			t.Fatal(err)
+		}
+		if refresh["requestNowPlaying"] != true || refresh["player"] != "music" {
+			t.Errorf("%s: follow-up packet = %v, want RequestNowPlaying for music", tc.name, refresh)
 		}
 	}
 }

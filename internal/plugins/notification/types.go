@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
@@ -24,9 +25,10 @@ type NotificationPlugin struct {
 	bus            *events.Bus
 	tlsConfig      *tls.Config
 	logger         log.Logger
-	notifIDs       sync.Map // maps deviceID|body.ID -> desktop notify-send ID (string)
-	pendingCloses  sync.Map // maps deviceID|body.ID -> *time.Timer (deferred close for cancel-grace)
-	iconDir        string   // temp dir for cached notification icons
+	notifIDs       sync.Map          // maps deviceID|body.ID -> desktop notify-send ID (string)
+	pendingCloses  sync.Map          // maps deviceID|body.ID -> *time.Timer (deferred close for cancel-grace)
+	iconDir        string            // temp dir for cached notification icons
+	iconPaths      map[string]string // deviceID|notificationID -> last cached icon path
 	cfg            config.NotificationPluginConfig
 	canCloseNotifs bool // whether notify-send supports --print-id
 	mu             sync.RWMutex
@@ -34,13 +36,27 @@ type NotificationPlugin struct {
 	newExec        func(ctx context.Context, name string, args ...string) *exec.Cmd
 	popups         config.PopupsConfig
 	backend        string
+	goos           string
+	handlers       atomic.Int64
 }
+
+// AcquireNotificationHandler suppresses desktop popups until the returned release function runs.
+func (p *NotificationPlugin) AcquireNotificationHandler() func() {
+	p.handlers.Add(1)
+	var once sync.Once
+	return func() { once.Do(func() { p.handlers.Add(-1) }) }
+}
+
+func (p *NotificationPlugin) notificationsHandled() bool { return p.handlers.Load() > 0 }
 
 // Close removes the icon temp directory and stops deferred closes.
 func (p *NotificationPlugin) Close() error {
-	if p.iconDir != "" {
-		_ = os.RemoveAll(p.iconDir)
-		p.iconDir = ""
+	p.mu.Lock()
+	iconDir := p.iconDir
+	p.iconDir = ""
+	p.mu.Unlock()
+	if iconDir != "" {
+		_ = os.RemoveAll(iconDir)
 	}
 	p.pendingCloses.Range(func(k, v any) bool {
 		if t, ok := v.(*time.Timer); ok {

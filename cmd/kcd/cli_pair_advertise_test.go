@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,6 +14,7 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/testutil"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -44,7 +44,7 @@ func (s *pairStub) saw(cmd string) bool { return s.count(cmd) > 0 }
 func startPairStub(t *testing.T) *pairStub {
 	t.Helper()
 
-	sock := filepath.Join(t.TempDir(), "pair.sock")
+	sock := testutil.ShortTempDir(t) + "/pair.sock"
 	logger := log.NewTest(t)
 	stub := &pairStub{}
 

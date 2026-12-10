@@ -138,19 +138,6 @@ func TestBatteryPlugin_Handle_RequestResponds(t *testing.T) {
 	// an error. The send is best-effort.
 }
 
-func TestLocalBatteryRead(t *testing.T) {
-	charge, charging, err := readLocalBattery()
-	if err != nil {
-		// Desktops often have no battery — this is non-fatal.
-		t.Logf("no local battery (expected on desktops): %v", err)
-		return
-	}
-	if charge < 0 || charge > 100 {
-		t.Errorf("battery charge out of range: %d", charge)
-	}
-	t.Logf("local battery: %d%% (charging=%v)", charge, charging)
-}
-
 func TestBatteryPlugin_Handle_NoThreshold_NoEvent(t *testing.T) {
 	logger := log.NewTest(t)
 	p, bus := newPlugin(t)

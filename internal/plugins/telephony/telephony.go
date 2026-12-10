@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
+	"github.com/bethropolis/kcd/internal/desktop/notify"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/protocol"
-	"github.com/bethropolis/kcd/internal/sysexec"
 )
 
 var _ plugin.Plugin = (*TelephonyPlugin)(nil)
@@ -100,7 +100,13 @@ func (p *TelephonyPlugin) Handle(ctx context.Context, dev device.Peer, pkt *prot
 			return
 		}
 
-		sysexec.RunAsync(p.logger, "notify-send", "-a", p.notifications.AppName(), "-u", urgency, title, message)
+		notify.RunAsync(p.logger, nil, notify.Message{
+			AppName:    p.notifications.AppName(),
+			Urgency:    urgency,
+			UseUrgency: true,
+			Title:      title,
+			Body:       message,
+		})
 	}()
 
 	return nil

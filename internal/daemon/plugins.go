@@ -3,6 +3,7 @@ package daemon
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
@@ -46,7 +47,27 @@ func setupPlugins(cfg *config.Config, bus *events.Bus, tlsCfg *tls.Config, logge
 	pairPlugin := pair.NewPairPlugin(devices, localCert, cfg.Pairing, saveDevices, bus, logger)
 	plugins.Register(pairPlugin)
 	plugins.SetDevicePluginPolicy(cfg.PluginEnabledForDevice)
-	pairPlugin.SetLifecycleCallbacks(plugins.OnConnect, plugins.OnDisconnect)
+	// Unpairing revokes SFTP host-key trust even when the phone initiates it;
+	// an ordinary disconnect keeps the pin. The unpair callback also fires
+	// when a paired phone merely re-requests pairing (Paired ->
+	// PairRequestedByPeer), so require the terminal Unpaired state before
+	// treating it as an explicit trust reset.
+	pairPlugin.SetLifecycleCallbacks(plugins.OnConnect, func(dev device.Peer) {
+		plugins.OnDisconnect(dev)
+		if dev.State() != device.StateUnpaired {
+			return
+		}
+		if pl, ok := plugins.GetByName("SFTP"); ok {
+			if sftpPlugin, ok := pl.(*sftp.SftpPlugin); ok {
+				if err := sftpPlugin.ForgetDevice(dev.ID()); err != nil {
+					logger.Warn("sftp: failed to reset SSH host-key trust on unpair",
+						log.String("device_id", dev.ID()),
+						log.Error(err),
+					)
+				}
+			}
+		}
+	})
 	if cfg.Plugins.Battery {
 		plugins.Register(battery.NewBatteryPlugin(cfg.Battery, bus, logger, cfg.Notifications))
 	}
@@ -84,7 +105,7 @@ func setupPlugins(cfg *config.Config, bus *events.Bus, tlsCfg *tls.Config, logge
 		plugins.Register(mousepad.NewMousepadPlugin(cfg.Mousepad, logger))
 	}
 	if cfg.Plugins.Presenter {
-		plugins.Register(presenter.NewPresenterPlugin(logger))
+		plugins.Register(presenter.NewPresenterPlugin(logger, cfg.Presenter))
 	}
 	if cfg.Plugins.SFTP {
 		plugins.Register(sftp.NewSftpPlugin(cfg.SFTP, bus, logger))
@@ -114,7 +135,9 @@ func setupPlugins(cfg *config.Config, bus *events.Bus, tlsCfg *tls.Config, logge
 	if cfg.Plugins.RemoteSystemVolume {
 		plugins.Register(remotesystemvolume.NewRemoteSystemVolumePlugin(bus, logger))
 	}
-	if cfg.Plugins.Digitizer {
+	if cfg.Plugins.Digitizer && runtime.GOOS == "darwin" {
+		logger.Warn("digitizer: unsupported on macOS")
+	} else if cfg.Plugins.Digitizer {
 		plugins.Register(digitizer.NewDigitizerPlugin(bus, logger))
 	}
 

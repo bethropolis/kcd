@@ -6,12 +6,12 @@ import (
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
+	"github.com/bethropolis/kcd/internal/desktop/notify"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/protocol"
-	"github.com/bethropolis/kcd/internal/sysexec"
 )
 
 var _ plugin.Plugin = (*PingPlugin)(nil)
@@ -65,11 +65,13 @@ func (p *PingPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.
 	}
 
 	// Do not block - spawn goroutine
-	sysexec.RunAsync(p.logger, "notify-send",
-		"-a", p.cfg.AppName,
-		"-i", p.cfg.Icon,
-		"Ping from "+dev.Name(), msg,
-	)
+	notify.RunAsync(p.logger, nil, notify.Message{
+		AppName: p.cfg.AppName,
+		Icon:    p.cfg.Icon,
+		UseIcon: true,
+		Title:   "Ping from " + dev.Name(),
+		Body:    msg,
+	})
 
 	return nil
 }

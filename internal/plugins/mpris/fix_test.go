@@ -106,6 +106,70 @@ func TestOnConnectRegistersDeviceAndRetainsState(t *testing.T) {
 	}
 }
 
+func TestEmptyPlayerListAnswerStopsDiscoveryRetries(t *testing.T) {
+	p := newTestMPRIS(t, events.NewBus(log.Nop()))
+	dev := testSender{id: "phone"}
+
+	// Raw body: MPRISRequest's omitempty tag would drop an empty list.
+	answer := newMPRISRawPacket(t, map[string]interface{}{"playerList": []string{}})
+	if err := p.Handle(context.Background(), dev, answer); err != nil {
+		t.Fatal(err)
+	}
+	if !p.hasRemoteData(dev.ID()) {
+		t.Fatal("answered empty player list did not complete discovery")
+	}
+
+	sender := &countingSender{testSender: testSender{id: "phone"}}
+	p.mu.Lock()
+	p.devices[sender.ID()] = sender
+	p.mu.Unlock()
+	// The answered device above is a different sender instance; drive the
+	// retry loop for the same ID with a counting sender.
+	p.requestPlayerListUntilReady(context.Background(), sender)
+	if got := sender.sends.Load(); got != 0 {
+		t.Fatalf("sent %d requests after empty list answered, want 0", got)
+	}
+}
+
+func TestPlayerListPruneClearsStaleTimer(t *testing.T) {
+	old := remoteStateStaleGrace
+	remoteStateStaleGrace = 25 * time.Millisecond
+	t.Cleanup(func() { remoteStateStaleGrace = old })
+
+	bus := events.NewBus(log.Nop())
+	p := newTestMPRIS(t, bus)
+	dev := testSender{id: "phone"}
+	p.mu.Lock()
+	p.remoteStates[dev.ID()] = &NowPlaying{Player: "Spotify", Title: "last track"}
+	p.startStaleTimerLocked(dev.ID())
+	p.mu.Unlock()
+
+	sub := bus.Subscribe(8, events.TypeMprisUpdate)
+	defer sub.Close()
+
+	answer := MPRISRequest{PlayerList: []string{"OtherPlayer"}}
+	if err := p.Handle(context.Background(), dev, newMPRISPacket(t, answer)); err != nil {
+		t.Fatal(err)
+	}
+	pruned := waitMprisEvent(t, sub.C)
+	if pruned.Title != "" || pruned.Stale {
+		t.Fatalf("prune event = %+v, want empty non-stale update", pruned)
+	}
+
+	p.mu.RLock()
+	_, timerLeft := p.staleTimers[dev.ID()]
+	p.mu.RUnlock()
+	if timerLeft {
+		t.Fatal("prune left the stale timer armed")
+	}
+
+	select {
+	case ev := <-sub.C:
+		t.Fatalf("unexpected second event after prune: %+v", ev.Payload)
+	case <-time.After(100 * time.Millisecond):
+	}
+}
+
 func TestOnDisconnectMarksStaleThenExpires(t *testing.T) {
 	old := remoteStateStaleGrace
 	remoteStateStaleGrace = 25 * time.Millisecond

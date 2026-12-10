@@ -5,10 +5,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/bethropolis/kcd/internal/cert"
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/plugin"
 )
 
 const (
@@ -35,6 +37,22 @@ type PairPlugin struct {
 	nextGeneration    uint64
 }
 
+var _ plugin.PairingInfoSupplier = (*PairPlugin)(nil)
+
+// PairingVerificationKey returns the code only while a pairing request is pending.
+func (p *PairPlugin) PairingVerificationKey(deviceID string) string {
+	dev, ok := p.devices.Get(deviceID)
+	if !ok || (dev.State() != device.StatePairRequested && dev.State() != device.StatePairRequestedByPeer) {
+		return ""
+	}
+	timestamp := p.pairingTimestampFor(deviceID)
+	peerCert := dev.PeerCert()
+	if timestamp == 0 || peerCert == nil || p.localCert == nil {
+		return ""
+	}
+	return cert.VerificationKey(p.localCert, peerCert, timestamp)
+}
+
 // SetLifecycleCallbacks sets plugin callbacks for pairing and unpairing transitions.
 func (p *PairPlugin) SetLifecycleCallbacks(onPaired, onUnpaired func(device.Peer)) {
 	p.onPaired = onPaired
@@ -50,7 +68,7 @@ func (p *PairPlugin) pairingTimestampFor(deviceID string) int64 {
 }
 
 // emit publishes an event to the bus if one is configured.
-func (p *PairPlugin) emit(typ events.EventType, dev *device.Device, vKey string) {
+func (p *PairPlugin) emit(typ events.EventType, dev *device.Device, vKey, direction string) {
 	if p.bus == nil {
 		return
 	}
@@ -61,7 +79,14 @@ func (p *PairPlugin) emit(typ events.EventType, dev *device.Device, vKey string)
 	if vKey != "" {
 		payload["verificationKey"] = vKey
 	}
+	if direction != "" {
+		payload["direction"] = direction
+	}
 	p.bus.Publish(typ, dev.ID(), payload)
+}
+
+func (p *PairPlugin) emitPairRequested(dev *device.Device, verificationKey, direction string) {
+	p.emit(events.TypePairRequested, dev, verificationKey, direction)
 }
 
 func (p *PairPlugin) emitRejected(dev *device.Device, reason string) {
