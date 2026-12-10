@@ -11,12 +11,13 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/testutil"
 	"github.com/bethropolis/kcd/pkg/client"
 )
 
 func TestIPCRoundTrip(t *testing.T) {
 	// Setup
-	dir := t.TempDir()
+	dir := testutil.ShortTempDir(t)
 	sockPath := filepath.Join(dir, "test.sock")
 	logger := log.NewTest(t)
 

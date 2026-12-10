@@ -65,6 +65,10 @@ func (s *Server) bind(ctx context.Context) (net.Listener, bool, error) {
 		}
 	}
 
+	if err := validateSocketPath(s.path); err != nil {
+		return nil, false, err
+	}
+
 	dir := filepath.Dir(s.path)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return nil, false, fmt.Errorf("ipc: create socket directory: %w", err)

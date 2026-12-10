@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 	"time"
 
@@ -11,6 +10,7 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/testutil"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -19,7 +19,7 @@ import (
 func startBatteryStub(t *testing.T) *client.Client {
 	t.Helper()
 
-	sock := filepath.Join(t.TempDir(), "battery.sock")
+	sock := testutil.ShortTempDir(t) + "/battery.sock"
 	logger := log.NewTest(t)
 
 	devs := []device.DeviceInfo{
