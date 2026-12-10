@@ -11,9 +11,9 @@ require (
 	github.com/pkg/sftp v1.13.13
 	github.com/urfave/cli/v3 v3.14.0
 	go.uber.org/zap v1.28.0
-	golang.org/x/crypto v0.58.0
+	golang.org/x/crypto v0.59.0
 	golang.org/x/net v0.62.0
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.50.0
 )
 
 require (
