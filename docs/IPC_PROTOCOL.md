@@ -21,9 +21,8 @@ daemon without importing Go packages.
 - **Framing:** Newline-delimited JSON (NDJSON). Every message is a single JSON
   object terminated by `\n`. The daemon reads one line per request from its
   `bufio.Scanner`.
-- **Max request payload:** No explicit limit (scanner reads a single line; Unix
-  socket buffer is the practical bound). Do not send payloads exceeding ~1 MiB
-  over IPC; use the side-channel TLS port for file transfers instead.
+- **Max request payload:** 1 MiB. Larger request lines are rejected. Use the
+  side-channel TLS port for file transfers instead.
 
 Sending `hello` with `{"keepAlive":true}` keeps the socket open. Each request
 may include an `id` (string or number), which is echoed in its response.
@@ -151,7 +150,7 @@ Negotiate protocol capabilities and keepalive on a new or persistent IPC connect
       "SystemVolume": true,
       "Telephony": true
     },
-    "features": ["errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas"]
+    "features": ["errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas", "watchHandles"]
   }
 }
 ```
@@ -192,6 +191,7 @@ Fields:
 | `cert_fp` | string | Not populated in this response (empty) |
 | `last_seen` | string (RFC3339) | Last time the device was seen (announcement or connection) |
 | `connected` | bool | Whether the device currently has an active TCP connection. Note: `connected: true` alone does **not** mean usable — a stranger on the LAN can hold a raw connection while `state` is `UNPAIRED`. Clients must check `state == "PAIRED"` before sending commands or auto-selecting a device. |
+| `connectedSince` | integer (optional) | Unix nanoseconds when the current uninterrupted connection began. Omitted while disconnected; clients can use it to order simultaneous connected devices consistently. |
 | `battery` | object (optional) | `{"charge": 85, "charging": true, "batteryAgeMs": 1234}` — cached battery state; absent when the device never reported |
 | `media` | object (optional) | Cached `NowPlaying` plus `mediaAgeMs` (ms since the phone reported); absent when the device never reported media |
 | `signal` | object (optional) | Cached connectivity report (`{"signalStrengths": {...}}`); absent when never reported |
@@ -791,7 +791,9 @@ List storage volumes available on a device.
 
 #### `sftp_mount`
 
-Mount a device's storage via SFTP (requires `sshfs`).
+Mount a device's storage via SFTP. The configured backend selects native
+WebDAV on macOS or SSHFS by default elsewhere; `sshfs` can also be selected
+explicitly.
 
 **Request payload:**
 
@@ -813,8 +815,9 @@ Mount a device's storage at a local temporary path.
 
 `readOnly` is optional on every command that mounts. It is a **pointer** on the
 wire: omitting it means "use the daemon's `[sftp] read_only` default", which is
-distinct from an explicit `false`. A client that always sent `false` would
-quietly turn a read-only default back into a writable mount.
+distinct from an explicit `false`. The platform default is read-only on macOS
+and keeps the existing writable default on Linux. A client that always sent
+`false` would quietly override macOS's read-only default.
 
 **Response data:** `{"path": "/run/user/1000/kcd/mnt/kcd-sftp-a1b2c3d4"}`
 
@@ -862,7 +865,9 @@ fresh credentials.
 ```
 
 In list mode (`volume` omitted or empty), `path` is empty and `volumes` is
-populated. In mount mode, `path` contains the local sshfs mount point.
+populated. In mount mode, `path` contains the local mount point. On macOS with
+the `auto` backend, this is a native WebDAV volume; elsewhere `auto` uses
+SSHFS. The selected backend is controlled by `[sftp].backend`.
 
 **Error cases:**
 
@@ -1001,12 +1006,20 @@ events as NDJSON. Unlike all other commands, the connection stays open.
 ### Request
 
 ```json
-{"cmd": "watch", "payload": {"events": ["battery.update", "notification"]}}
+{"cmd": "watch", "payload": {"events": ["battery.update"], "handles": ["notifications"]}}
 ```
 
 The `payload.events` array is optional. If omitted, **all** event types are
 streamed. If present, only events whose type string matches one of the entries
 are delivered.
+
+`payload.handles` is an optional list of client capabilities. A client that
+includes `notifications` receives `notification` and `notification.canceled`
+events even if they were omitted from `events`, and the daemon suppresses its
+desktop notification popups while that watch connection remains open. Popups
+resume when the connection closes. This capability is advertised by
+`hello.features` as `watchHandles`, and is refused on the read-only socket:
+suppressing popups is a mutation an untrusted reader must not be able to make.
 
 ### Initial Sequence
 
@@ -1018,17 +1031,24 @@ are delivered.
    and offline) with cached battery/media/signal, so clients boot with full
    state from this single connection:
    ```json
-   {"type":"state.snapshot","timestamp":"2026-05-27T10:00:00Z","payload":{"devices":[{...DeviceSummary...}]}}
+   {"type":"state.snapshot","seq":123,"timestamp":"2026-05-27T10:00:00Z","payload":{"devices":[{...DeviceSummary...}]}}
    ```
-   Media entries carry `mediaAgeMs` (ms since the phone last reported) with
+   The snapshot carries the bus `seq` at subscribe time; resume with
+   `since` set to it so no event published during the initial writes is
+   lost or delivered twice.
+   Pending pairing device summaries include `verificationKey` while the
+   request is awaiting a decision. Media entries carry `mediaAgeMs` (ms since the phone last reported) with
    no freshness gate — clients apply their own staleness rules. This event
    is sent regardless of `events` filters.
 
-3. **State dump:** For each **connected** device, in arbitrary order:
+3. **State dump:** For each **connected** device, in arbitrary order. Like
+   live events, the dump is filtered: `device.connected`, `battery.update`
+   and replayed plugin events are only sent when the client's `events`
+   filter admits them (an empty filter admits all non-opt-in types).
 
    **2a. `device.connected`:**
    ```json
-   {"type":"device.connected","deviceId":"...","timestamp":"2026-05-27T10:00:00Z","payload":{"id":"...","name":"Pixel 9","type":"phone"}}
+   {"type":"device.connected","deviceId":"...","timestamp":"2026-05-27T10:00:00Z","payload":{"id":"...","name":"Pixel 9","type":"phone","connectedSince":1780000000000000000}}
    ```
 
    **2b. `battery.update`** (only if the device already reported battery —
@@ -1132,7 +1152,7 @@ A TCP connection was established with a device.
 **Payload:**
 
 ```json
-{"id": "...", "name": "Pixel 9", "type": "phone"}
+{"id": "...", "name": "Pixel 9", "type": "phone", "connectedSince": 1780000000000000000}
 ```
 
 #### `device.disconnected`
@@ -1161,12 +1181,13 @@ retained track until the empty stale state arrives.
 
 #### `pair.requested`
 
-A remote device is requesting pairing.
+A pairing request is pending. `direction` is `incoming` when the peer
+requested pairing and `outgoing` when this daemon initiated it.
 
 **Payload:**
 
 ```json
-{"name": "Pixel 9", "type": "phone", "verificationKey": "ABCD1234EFGH5678"}
+{"name": "Pixel 9", "type": "phone", "direction": "incoming", "verificationKey": "ABCD1234EFGH5678"}
 ```
 
 The 16-character verification key should be displayed to the user to confirm
@@ -1709,6 +1730,8 @@ cleared when it overflows.
 
 The peer's reported lock state, or the desktop's state after a requested local
 lock action. Payload is `{"isLocked": bool}`; the boolean is always present.
+On macOS, local lock-state queries report `false` because the session state is
+not queried; this does not prove that the screen is unlocked.
 
 ### Digitizer Events
 
