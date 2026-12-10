@@ -44,6 +44,11 @@ SYSTEMD_DIR="${HOME}/.config/systemd/user"
 CONFIG_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/kcd"
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/kcd"
 NAUTILUS_EXT_DIR="${HOME}/.local/share/nautilus-python/extensions"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  exec "${SCRIPT_DIR}/uninstall-macos.sh" "$@"
+fi
 
 # ── Banner ────────────────────────────────────────────────────────────────────
 printf "\n"
