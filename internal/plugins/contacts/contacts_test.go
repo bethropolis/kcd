@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/testutil"
@@ -305,5 +306,47 @@ func TestParseVCardQuotedPrintable(t *testing.T) {
 	name, _, _ = parseVCard(vcard)
 	if name != "a=b" {
 		t.Errorf("plain name = %q, want %q", name, "a=b")
+	}
+}
+
+func TestCleanDisplayValueTruncatesAtUTF8Boundary(t *testing.T) {
+	got := cleanDisplayValue(strings.Repeat("😀", 100))
+	if len(got) > maxDisplayLen {
+		t.Fatalf("display value length %d exceeds cap %d", len(got), maxDisplayLen)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("display value truncated mid-rune: %q", got)
+	}
+}
+
+func TestTruncateDisplayUTF8KeepsRuneBoundary(t *testing.T) {
+	if got := truncateDisplayUTF8("a🙂b", 4); got != "a" {
+		t.Fatalf("truncateDisplayUTF8 = %q, want a", got)
+	}
+	if got := truncateDisplayUTF8("a🙂b", 5); got != "a🙂" {
+		t.Fatalf("truncateDisplayUTF8 = %q, want a🙂", got)
+	}
+}
+
+func TestSaveIndexRoundTripLeavesNoTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	idx := map[string]indexEntry{
+		"uid-1": {Name: "Ada", Phones: []string{"123"}, Fetched: true},
+	}
+	if err := saveIndex(dir, idx); err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadIndex(dir)
+	if got := loaded["uid-1"].Name; got != "Ada" {
+		t.Fatalf("loaded name = %q, want Ada", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".index-") {
+			t.Fatalf("temporary index file left behind: %s", entry.Name())
+		}
 	}
 }

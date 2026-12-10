@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -17,6 +18,18 @@ import (
 // probeBackend picks the clipboard backend, preferring the Wayland socket:
 // DISPLAY alone would silently copy to the X clipboard apps never see.
 func probeBackend() (clipboardBackend, string) {
+	return probeBackendFor(runtime.GOOS)
+}
+
+func probeBackendFor(goos string) (clipboardBackend, string) {
+	if goos == "darwin" {
+		if _, err := exec.LookPath("pbcopy"); err == nil {
+			if _, err := exec.LookPath("pbpaste"); err == nil {
+				return backendDarwin, ""
+			}
+		}
+		return backendUnknown, ""
+	}
 	rtDir := os.Getenv("XDG_RUNTIME_DIR")
 
 	// Wayland: trust WAYLAND_DISPLAY only if its socket actually exists,
@@ -77,6 +90,12 @@ func (p *ClipboardPlugin) clipboardCmd(name string, args ...string) *exec.Cmd {
 	cmd.WaitDelay = time.Second
 	if _, disp := p.getBackend(); disp != "" {
 		cmd.Env = append(os.Environ(), "WAYLAND_DISPLAY="+disp)
+	}
+	if backend, _ := p.getBackend(); backend == backendDarwin {
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
+		}
+		cmd.Env = append(cmd.Env, "LC_CTYPE=UTF-8")
 	}
 	return cmd
 }

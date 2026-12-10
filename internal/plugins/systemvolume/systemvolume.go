@@ -24,7 +24,7 @@ func NewSystemVolumePlugin(bus *events.Bus, logger log.Logger, backends ...*audi
 		p.audio = audio.New(nil)
 	}
 	if !p.audio.Available() {
-		p.logger.Warn("systemvolume: no audio backend found (wpctl or pactl required)")
+		p.logger.Warn("systemvolume: no audio backend found (wpctl, pactl, or osascript required)")
 	}
 	return p
 }

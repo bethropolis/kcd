@@ -68,7 +68,9 @@ func TestAutoOpenBlocked(t *testing.T) {
 		"evil.desktop", "run.sh", "payload.bin", "setup.run", "app.jar",
 		"x.py", "X.PY", "s.pl", "r.rb", "p.php", "a.exe", "b.msi",
 		"c.bat", "d.cmd", "e.com", "f.scr", "g.ps1", "h.vbs", "i.lnk",
-		"EVIL.Desktop",
+		"EVIL.Desktop", "payload.app", "payload.command", "payload.tool",
+		"installer.pkg", "image.dmg", "script.scpt", "job.workflow",
+		"shell.terminal", "link.webloc", "link.inetloc", "link.fileloc",
 	}
 	for _, n := range blocked {
 		if !autoOpenBlocked(n) {

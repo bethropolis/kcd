@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/bethropolis/kcd/internal/desktop/notify"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
@@ -81,12 +82,15 @@ func (p *BatteryPlugin) handleThreshold(dev device.Peer, body BatteryBody) {
 
 	if message != "" {
 		// Desktop notification.
-		p.exec.RunAsync(p.logger, "notify-send",
-			"-a", p.notifications.AppName(),
-			"-u", urgency,
-			"-i", "battery",
-			dev.Name(), message,
-		)
+		notify.RunAsync(p.logger, p.exec, notify.Message{
+			AppName:    p.notifications.AppName(),
+			Urgency:    urgency,
+			Icon:       "battery",
+			UseUrgency: true,
+			UseIcon:    true,
+			Title:      dev.Name(),
+			Body:       message,
+		})
 	}
 
 	if p.bus != nil {
