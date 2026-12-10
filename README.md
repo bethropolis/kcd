@@ -46,6 +46,11 @@ which is how the [projects in Community](#community) are built.
 
 Discovery is dual-mode: **UDP broadcast** (port 1716) and **mDNS/Zeroconf** (`_kdeconnect._udp`), so `kcd` works on both simple home networks and restricted environments (corporate Wi-Fi, Docker, university networks) where broadcast packets are dropped.
 
+## macOS support
+
+On macOS, `kcd` connects to KDE Connect over the local network using UDP/mDNS
+discovery and the TCP transport. Bluetooth transport is currently supported on Linux only, through BlueZ.
+
 macOS supports pairing, ping, file sharing, text clipboard sync, notifications,
 system volume, battery status, and ringing the Mac. SFTP mounts natively through
 the built-in WebDAV client and requires no macFUSE or SSHFS installation. The
@@ -98,12 +103,11 @@ and load the LaunchAgent automatically.
 
 ### KCDBar menu bar app
 
-KCDBar is maintained separately at the private
+KCDBar is maintained separately in the public
 [`faw7an/kcdbar`](https://github.com/faw7an/kcdbar) repository. It is an
-optional native client for the daemon installed from this project; it uses
-Unix-socket IPC and does not include or install `kcd`. Access to the app source
-and rolling releases must be granted in GitHub. Its README contains the
-authenticated install instructions.
+optional native macOS client for the daemon installed from this project; it
+uses Unix-socket IPC and does not include or install `kcd`. Download the latest
+[KCDBar macOS release](https://github.com/faw7an/kcdbar/releases/latest).
 
 ### Binary releases
 
@@ -470,6 +474,7 @@ authors, not by kcd.
 | [omaconnect](https://github.com/ekollof/omaconnect) | Omarchy bar widget: pairing, SMS, file share, phone storage mounting | @ekollof |
 | [omarchy-kcd-plugin](https://github.com/bethropolis/omarchy-kcd-plugin) | Omarchy bar widget: battery, media controls, quick actions | @bethropolis |
 | [kcd-indicator](https://github.com/Rishabh672003/kcd-indicator) | Tray indicator and GTK window: battery, file browsing, SMS, notifications with replies | @Rishabh672003 |
+| [KCDBar](https://github.com/faw7an/kcdbar) | Native macOS menu bar client for pairing and KDE Connect features; [download the latest DMG](https://github.com/faw7an/kcdbar/releases/latest) | @faw7an |
 
 
 **Built something?** Open a PR adding a row. It should work with a current
