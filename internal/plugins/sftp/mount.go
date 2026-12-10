@@ -2,17 +2,19 @@ package sftp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 )
@@ -30,18 +32,13 @@ var sshHostPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])
 // value begins with '-', which is what keeps option parsing from reading
 // remote input as flags on sshfs versions without "--" support.
 func buildSSHFSArgs(body SftpBody, remotePath, mountPoint string, uid, gid int, keepaliveInterval, keepaliveCount int, extraOpts []string, readOnly bool) ([]string, error) {
-	if !sshUserPattern.MatchString(body.User) || len(body.User) > 64 {
-		return nil, fmt.Errorf("sftp: refusing suspicious ssh user %q", body.User)
-	}
-	if body.IP == "" || strings.HasPrefix(body.IP, "-") {
-		return nil, fmt.Errorf("sftp: refusing suspicious ssh host %q", body.IP)
-	}
-	if net.ParseIP(body.IP) == nil && (!sshHostPattern.MatchString(body.IP) || len(body.IP) > 253) {
-		return nil, fmt.Errorf("sftp: refusing invalid ssh host %q", body.IP)
-	}
-	port, err := strconv.Atoi(strings.TrimSpace(body.Port.String()))
-	if err != nil || port < 1 || port > 65535 {
-		return nil, fmt.Errorf("sftp: refusing invalid ssh port %q", body.Port.String())
+	return buildSSHFSArgsForOS(runtime.GOOS, body, remotePath, mountPoint, uid, gid, keepaliveInterval, keepaliveCount, extraOpts, readOnly)
+}
+
+func buildSSHFSArgsForOS(goos string, body SftpBody, remotePath, mountPoint string, uid, gid int, keepaliveInterval, keepaliveCount int, extraOpts []string, readOnly bool) ([]string, error) {
+	port, err := validateSFTPCredentials(SftpBody{IP: body.IP, Port: body.Port, User: body.User})
+	if err != nil {
+		return nil, err
 	}
 	if remotePath == "" || strings.HasPrefix(remotePath, "-") {
 		return nil, fmt.Errorf("sftp: refusing suspicious remote path %q", remotePath)
@@ -62,9 +59,11 @@ func buildSSHFSArgs(body SftpBody, remotePath, mountPoint string, uid, gid int, 
 		"-o", "ServerAliveInterval=" + strconv.Itoa(keepaliveInterval),
 		"-o", "ServerAliveCountMax=" + strconv.Itoa(keepaliveCount),
 		"-o", "auto_cache",
-		"-o", "kernel_cache",
 		"-o", "uid=" + strconv.Itoa(uid),
 		"-o", "gid=" + strconv.Itoa(gid),
+	}
+	if goos != "darwin" {
+		args = append(args, "-o", "kernel_cache")
 	}
 
 	// Read-only is set before ExtraSshfsOpts so an explicit operator override
@@ -84,6 +83,20 @@ func buildSSHFSArgs(body SftpBody, remotePath, mountPoint string, uid, gid int, 
 // sshfsHint maps a failure message to an actionable hint, matching specific
 // causes: a duplicate mount names fusermount3 without it being a config issue.
 func sshfsHint(msg string) string {
+	return sshfsHintForOS(runtime.GOOS, msg)
+}
+
+func sshfsHintForOS(goos, msg string) string {
+	if goos == "darwin" {
+		switch {
+		case strings.Contains(msg, "Operation not permitted"), strings.Contains(msg, "macFUSE"), strings.Contains(msg, "macfuse"):
+			return "Hint: macFUSE could not mount the filesystem. Check its approval in System Settings > Privacy & Security and confirm the installed SSHFS version supports your macFUSE version."
+		case strings.Contains(msg, "sshfs: not found"), strings.Contains(msg, "executable file not found"):
+			return "Hint: install a macFUSE-compatible SSHFS package and macFUSE."
+		default:
+			return ""
+		}
+	}
 	switch {
 	case strings.Contains(msg, "Operation not permitted"),
 		strings.Contains(msg, "user_allow_other"),
@@ -97,9 +110,59 @@ func sshfsHint(msg string) string {
 	}
 }
 
-// mountWithBody performs the sshfs mount, defaulting to the first volume;
-// returns the local browse path.
-func (p *SftpPlugin) mountWithBody(ctx context.Context, deviceID string, body SftpBody, volumePath string, readOnly bool) (string, error) {
+func (p *SftpPlugin) mountWithBodyNamed(ctx context.Context, dev device.Peer, body SftpBody, volumePath string, readOnly bool) (string, error) {
+	if dev == nil {
+		return "", errors.New("sftp: missing device")
+	}
+	if dev.State() != device.StatePaired {
+		return "", errors.New("sftp: refusing to mount for an unpaired device")
+	}
+	// A fast disconnect/reconnect can overlap the previous mount's release.
+	// Mount only after it settles, or report clearly instead of mounting into
+	// a path the old unmount is about to remove.
+	waitCtx, waitCancel := context.WithTimeout(ctx, disconnectCleanupBudget)
+	err := p.waitForUnmount(waitCtx, dev.ID())
+	waitCancel()
+	if err != nil {
+		return "", err
+	}
+	backend, err := sftpBackendForOS(p.cfg.Backend, runtime.GOOS)
+	if err != nil {
+		return "", err
+	}
+	// Coalesce overlapping mounts for this device. Without it, two mount
+	// requests each create a session/server and the second registration
+	// orphans the first.
+	deviceID := dev.ID()
+	return p.mountOnce(ctx, deviceID, func() (string, error) {
+		if backend == "native" {
+			return p.mountNativeDarwin(ctx, dev, body, volumePath, readOnly)
+		}
+		return p.mountWithSSHFS(ctx, deviceID, body, volumePath, readOnly)
+	})
+}
+
+func sftpBackendForOS(configured, goos string) (string, error) {
+	if configured == "" || configured == "auto" {
+		if goos == "darwin" {
+			return "native", nil
+		}
+		return "sshfs", nil
+	}
+	switch configured {
+	case "native":
+		if goos != "darwin" {
+			return "", fmt.Errorf("sftp: native backend is only available on macOS")
+		}
+	case "sshfs":
+	case "auto":
+	default:
+		return "", fmt.Errorf("sftp: invalid backend %q", configured)
+	}
+	return configured, nil
+}
+
+func (p *SftpPlugin) mountWithSSHFS(ctx context.Context, deviceID string, body SftpBody, volumePath string, readOnly bool) (string, error) {
 	mountPoint := p.mountPointFor(deviceID)
 	if mountPoint == "" {
 		return "", fmt.Errorf("sftp: device ID produces an unsafe mount path")
@@ -132,13 +195,14 @@ func (p *SftpPlugin) mountWithBody(ctx context.Context, deviceID string, body Sf
 		return "", fmt.Errorf("create mount point %s: %w", mountPoint, err)
 	}
 
-	// Never mount "/" itself: the real filesystem's permission-denied entries
-	// fail listing; mount a storage volume, guaranteed browsable, instead.
+	// Prefer a reported storage volume. Older peers may expose only the
+	// filesystem root, in which case it is the sole usable source despite its
+	// permission-denied entries.
 	remotePath := volumePath
 	if remotePath == "" {
 		if len(body.MultiPaths) > 0 {
 			remotePath = body.MultiPaths[0]
-		} else if body.Path != "" && body.Path != "/" {
+		} else {
 			remotePath = body.Path
 		}
 	}
@@ -216,13 +280,24 @@ func (p *SftpPlugin) autoOpen(browsePath string) {
 	}
 	cmd := p.cfg.OpenCommand
 	if cmd == "" {
-		cmd = "xdg-open"
+		cmd = defaultOpenCommand()
 	}
 	go func() {
 		if err := exec.CommandContext(context.Background(), cmd, browsePath).Start(); err != nil {
 			p.logger.Debug("auto-open failed", log.String("command", cmd), log.Error(err))
 		}
 	}()
+}
+
+func defaultOpenCommand() string {
+	return defaultOpenCommandFor(runtime.GOOS)
+}
+
+func defaultOpenCommandFor(goos string) string {
+	if goos == "darwin" {
+		return "open"
+	}
+	return "xdg-open"
 }
 
 func (p *SftpPlugin) mountIsReadOnly(deviceID string) bool {

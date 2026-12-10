@@ -5,8 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"strconv"
+	"runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -16,7 +15,125 @@ import (
 	"github.com/bethropolis/kcd/internal/sysexec"
 )
 
+// unmountCall is one in-flight release shared by every caller for a device.
+type unmountCall struct {
+	done chan struct{}
+	err  error
+}
+
+// mountCall is one in-flight mount shared by every caller for a device.
+type mountCall struct {
+	done chan struct{}
+	path string
+	err  error
+}
+
+// mountOnce runs start at most once per device at a time; concurrent callers
+// share its result. The mount keeps running if a caller's context expires,
+// mirroring unmount releases, so a mount is never abandoned mid-flight.
+func (p *SftpPlugin) mountOnce(ctx context.Context, deviceID string, start func() (string, error)) (string, error) {
+	call := p.beginMount(deviceID, start)
+	select {
+	case <-call.done:
+		return call.path, call.err
+	case <-ctx.Done():
+		return "", fmt.Errorf("sftp: mount for device %s is still running: %w", deviceID, ctx.Err())
+	}
+}
+
+// beginMount starts one mount per device, or returns the one already in
+// flight. Concurrent mount requests must not each create a session and
+// server whose registrations overwrite one another.
+func (p *SftpPlugin) beginMount(deviceID string, start func() (string, error)) *mountCall {
+	p.mu.Lock()
+	if p.mounts == nil {
+		p.mounts = make(map[string]*mountCall)
+	}
+	call := p.mounts[deviceID]
+	if call == nil {
+		call = &mountCall{done: make(chan struct{})}
+		p.mounts[deviceID] = call
+		go func() {
+			call.path, call.err = start()
+			close(call.done)
+			p.mu.Lock()
+			if p.mounts[deviceID] == call {
+				delete(p.mounts, deviceID)
+			}
+			p.mu.Unlock()
+		}()
+	}
+	p.mu.Unlock()
+	return call
+}
+
+// Unmount releases a device mount and waits for completion.
 func (p *SftpPlugin) Unmount(deviceID string) error {
+	return p.UnmountContext(context.Background(), deviceID)
+}
+
+// UnmountContext releases a device mount, or returns when ctx expires while a
+// wedged filesystem still holds the release. The release itself keeps running
+// so a successful umount is never abandoned mid-flight.
+func (p *SftpPlugin) UnmountContext(ctx context.Context, deviceID string) error {
+	call := p.beginUnmount(deviceID)
+	select {
+	case <-call.done:
+		return call.err
+	case <-ctx.Done():
+		return fmt.Errorf("sftp: unmount for device %s is still running: %w", deviceID, ctx.Err())
+	}
+}
+
+// beginUnmount starts one release per device, or returns the one already in
+// flight. Concurrent disconnect cleanup and a user retry must not race two
+// umount processes against the same mount.
+func (p *SftpPlugin) beginUnmount(deviceID string) *unmountCall {
+	p.mu.Lock()
+	if call := p.unmounts[deviceID]; call != nil {
+		p.mu.Unlock()
+		return call
+	}
+	call := &unmountCall{done: make(chan struct{})}
+	p.unmounts[deviceID] = call
+	p.mu.Unlock()
+
+	go func() {
+		call.err = p.unmountNow(deviceID)
+		close(call.done)
+		p.mu.Lock()
+		if p.unmounts[deviceID] == call {
+			delete(p.unmounts, deviceID)
+		}
+		p.mu.Unlock()
+	}()
+	return call
+}
+
+// waitForUnmount keeps a reconnect from mounting into a path that an earlier
+// release still owns.
+func (p *SftpPlugin) waitForUnmount(ctx context.Context, deviceID string) error {
+	p.mu.RLock()
+	call := p.unmounts[deviceID]
+	p.mu.RUnlock()
+	if call == nil {
+		return nil
+	}
+	select {
+	case <-call.done:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("sftp: previous mount release for device %s is still in progress: %w", deviceID, ctx.Err())
+	}
+}
+
+func (p *SftpPlugin) unmountNow(deviceID string) error {
+	// The native WebDAV mount is served by this process. Stop that session
+	// before resolving the path so MountedPath cannot report a live-looking
+	// kernel entry whose server is about to disappear.
+	if runtime.GOOS == "darwin" {
+		p.stopNativeMount(deviceID)
+	}
 	p.mu.RLock()
 	_, hadCached := p.mountPoints[deviceID]
 	p.mu.RUnlock()
@@ -25,18 +142,32 @@ func (p *SftpPlugin) Unmount(deviceID string) error {
 	// cache but live, and "not mounted" would strand its sshfs process.
 	mountPoint := p.MountedPath(deviceID)
 	if mountPoint == "" {
+		// A native mount can survive a daemon restart while its WebDAV
+		// session cannot. Release it by path when the device name is known.
+		if candidate := p.nativeMountCandidate(deviceID); candidate != "" {
+			p.logger.Info("releasing stale native SFTP mount without a live session",
+				log.String("device_id", deviceID),
+				log.String("mount_point", candidate),
+			)
+			return p.unmountDarwin(deviceID, candidate)
+		}
 		if hadCached {
 			// A stale cached mount was detected and cleared by MountedPath.
 			return nil
 		}
 		// Nothing mounted, but a released mount may leave its directory: clear
 		// it and report the asked-for state, not an error.
-		if leftover := p.mountPointFor(deviceID); p.removeLeftoverDir(deviceID, leftover) {
+		leftover := p.mountPointFor(deviceID)
+		if p.removeLeftoverDir(deviceID, leftover) {
 			p.logger.Info("removed leftover SFTP mount directory",
 				log.String("device_id", deviceID),
 				log.String("mount_point", leftover),
 			)
 		}
+		// A client can still hold a mounted flag from before a reconnect. The
+		// asked-for end state is already true, so publish it even though the
+		// CLI still gets the distinguishing error below.
+		p.publishUnmounted(deviceID, leftover)
 		return fmt.Errorf("not mounted: no SFTP mount for device %s", deviceID)
 	}
 
@@ -51,6 +182,9 @@ func (p *SftpPlugin) Unmount(deviceID string) error {
 		return nil
 	}
 
+	if runtime.GOOS == "darwin" {
+		return p.unmountDarwin(deviceID, mountPoint)
+	}
 	p.mu.RLock()
 	pid := p.mountPIDs[deviceID]
 	p.mu.RUnlock()
@@ -145,9 +279,36 @@ func (p *SftpPlugin) Unmount(deviceID string) error {
 		mountPoint, tool, err, detail)
 }
 
+// UnmountIfMounted releases a device mount while treating an absent mount as success.
+func (p *SftpPlugin) UnmountIfMounted(deviceID string) error {
+	if p.MountedPath(deviceID) == "" && p.nativeMountCandidate(deviceID) == "" {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), disconnectCleanupBudget)
+	defer cancel()
+	return p.UnmountContext(ctx, deviceID)
+}
+
+// ForgetDevice drops local metadata associated with an unpaired phone. It
+// also forgets the SSH host-key pin: an explicit unpair is the documented
+// trust-reset path, and a failed mount must never reset it. A reset failure is
+// returned so the unpair can report that trust was not actually revoked.
+func (p *SftpPlugin) ForgetDevice(deviceID string) error {
+	p.mu.Lock()
+	delete(p.deviceNames, deviceID)
+	delete(p.lastBody, deviceID)
+	p.mu.Unlock()
+
+	if err := p.hostKeyPins().reset(deviceID); err != nil {
+		return fmt.Errorf("sftp: reset SSH host-key pin: %w", err)
+	}
+	return nil
+}
+
 // finishUnmount clears tracked state and removes the mount directory. Called
 // once the mount is confirmed released.
 func (p *SftpPlugin) finishUnmount(deviceID, mountPoint string) {
+	p.stopNativeMount(deviceID)
 	p.mu.Lock()
 	delete(p.mountPoints, deviceID)
 	delete(p.mountPIDs, deviceID)
@@ -173,33 +334,6 @@ func (p *SftpPlugin) removeLeftoverDir(deviceID, mountPoint string) bool {
 	// Best effort: a non-empty or busy directory just stays, and the error
 	// above still tells the caller nothing is mounted.
 	return os.Remove(mountPoint) == nil
-}
-
-// findSSHFSPID scans /proc to find the sshfs daemon PID for a given mount point.
-// Uses /proc directly to avoid external dependencies (pgrep, etc.).
-func findSSHFSPID(mountPoint string) (int, error) {
-	entries, err := os.ReadDir("/proc")
-	if err != nil {
-		return 0, fmt.Errorf("read /proc: %w", err)
-	}
-	for _, e := range entries {
-		if !e.IsDir() {
-			continue
-		}
-		pid, err := strconv.Atoi(e.Name())
-		if err != nil {
-			continue
-		}
-		cmdline, err := os.ReadFile(filepath.Join("/proc", e.Name(), "cmdline"))
-		if err != nil {
-			continue
-		}
-		// cmdline uses null bytes as separators; convert to string for matching.
-		if strings.Contains(string(cmdline), mountPoint) && strings.Contains(string(cmdline), "sshfs") {
-			return pid, nil
-		}
-	}
-	return 0, fmt.Errorf("no sshfs process found for mount point %s", mountPoint)
 }
 
 // UnmountAll releases every tracked mount, returning on completion or ctx
