@@ -53,7 +53,6 @@ func TestPairFlowIntegration(t *testing.T) {
 	cfg.KeyFile = dir + "/key.pem"
 	cfg.DeviceID = "test-daemon-pair"
 	cfg.LogLevel = "debug"
-	// Minimal plugins
 	cfg.Plugins.Battery = false
 	cfg.Plugins.Notification = false
 	cfg.Plugins.Clipboard = false
@@ -76,7 +75,6 @@ func TestPairFlowIntegration(t *testing.T) {
 
 	_, cl := daemonstart.StartTestDaemon(t, cfg)
 
-	// Subscribe to pair.accepted events
 	evCh := make(chan events.Event, 4)
 	go func() {
 		_ = cl.Watch(context.Background(), []string{"pair.accepted"}, evCh)
@@ -84,7 +82,6 @@ func TestPairFlowIntegration(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 
-	// Dial with mock peer
 	peerCertFile := dir + "/peer-cert.pem"
 	peerKeyFile := dir + "/peer-key.pem"
 	peerCertPair, err := cert.LoadOrGenerate(peerCertFile, peerKeyFile, testutil.DefaultMockPeerID)
@@ -97,10 +94,8 @@ func TestPairFlowIntegration(t *testing.T) {
 	conn := peer.Dial(daemonstart.TCPAddr(cfg))
 	defer conn.Close()
 
-	// Read daemon identity
 	_, _ = peer.ReadPacket(conn)
 
-	// Send our identity back inside TLS
 	identPkt, _ := protocol.NewPacket(protocol.TypeIdentity, protocol.IdentityBody{
 		DeviceID:        testutil.DefaultMockPeerID,
 		DeviceName:      "Mock Peer",
@@ -109,7 +104,6 @@ func TestPairFlowIntegration(t *testing.T) {
 	})
 	_ = peer.SendPacket(conn, identPkt)
 
-	// Send pair request
 	pairPkt, err := protocol.NewPairPacket(protocol.PairAccept, time.Now().Unix())
 	if err != nil {
 		t.Fatalf("build pair pkt: %v", err)
@@ -118,10 +112,8 @@ func TestPairFlowIntegration(t *testing.T) {
 		t.Fatalf("send pair: %v", err)
 	}
 
-	// Give the daemon a moment to process the pair request
 	time.Sleep(100 * time.Millisecond)
 
-	// Accept the pending pair request via IPC (auto_accept removed in v1.10).
 	// The peer initiated, so it owns the verification code and ours is empty.
 	verificationKey, err := cl.Pair(testutil.DefaultMockPeerID)
 	if err != nil {
@@ -136,7 +128,6 @@ func TestPairFlowIntegration(t *testing.T) {
 		t.Errorf("expected pair.accepted, got %s", ev.Type)
 	}
 
-	// Verify devices list shows mock-peer as Paired
 	devs, err := cl.Devices()
 	if err != nil {
 		t.Fatalf("list devices: %v", err)

@@ -73,7 +73,6 @@ var jsonFlag = &cli.BoolFlag{
 	Usage: "Output as JSON",
 }
 
-// printJSON prints the given value as indented JSON.
 func printJSON(w io.Writer, v any) error {
 	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {

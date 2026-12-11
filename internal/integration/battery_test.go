@@ -31,7 +31,6 @@ func TestBatteryUpdateFlowIntegration(t *testing.T) {
 	cfg.KeyFile = dir + "/key.pem"
 	cfg.DeviceID = "test-daemon-battery"
 	cfg.LogLevel = "debug"
-	// Minimal plugins
 	cfg.Plugins.Battery = true
 	cfg.Plugins.Notification = false
 	cfg.Plugins.Clipboard = false
@@ -48,23 +47,19 @@ func TestBatteryUpdateFlowIntegration(t *testing.T) {
 	cfg.Plugins.SystemVolume = false
 	cfg.Plugins.SMS = false
 
-	// Pre-generate cert so daemon doesn't need to write to disk
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		t.Fatal(err)
 	}
 
 	_, cl := daemonstart.StartTestDaemon(t, cfg)
 
-	// Subscribe to battery events
 	evCh := make(chan events.Event, 4)
 	go func() {
 		_ = cl.Watch(context.Background(), []string{"battery.update"}, evCh)
 	}()
 
-	// Give watch a moment to connect
 	time.Sleep(100 * time.Millisecond)
 
-	// Dial daemon TCP port with a mock peer
 	peerCertFile := dir + "/peer-cert.pem"
 	peerKeyFile := dir + "/peer-key.pem"
 	peerCertPair, err := cert.LoadOrGenerate(peerCertFile, peerKeyFile, testutil.DefaultMockPeerID)
@@ -77,10 +72,8 @@ func TestBatteryUpdateFlowIntegration(t *testing.T) {
 	conn := peer.Dial(daemonstart.TCPAddr(cfg))
 	defer conn.Close()
 
-	// Read the daemon's identity reply
 	_, _ = peer.ReadPacket(conn)
 
-	// Send our identity back inside TLS
 	identPkt, _ := protocol.NewPacket(protocol.TypeIdentity, protocol.IdentityBody{
 		DeviceID:        testutil.DefaultMockPeerID,
 		DeviceName:      "Mock Peer",
@@ -89,20 +82,16 @@ func TestBatteryUpdateFlowIntegration(t *testing.T) {
 	})
 	_ = peer.SendPacket(conn, identPkt)
 
-	// Send pair request to get into Paired state
 	pairPkt, _ := protocol.NewPairPacket(protocol.PairAccept, time.Now().Unix())
 	_ = peer.SendPacket(conn, pairPkt)
 
-	// Give daemon time to process the pair request
 	time.Sleep(100 * time.Millisecond)
 
-	// Accept the pending pair request via IPC (auto_accept removed in v1.10)
 	if _, err := cl.Pair(testutil.DefaultMockPeerID); err != nil {
 		t.Fatalf("accept pair: %v", err)
 	}
 	time.Sleep(100 * time.Millisecond)
 
-	// Send battery packet
 	battPkt, err := protocol.NewPacket("kdeconnect.battery", map[string]interface{}{
 		"currentCharge":  77,
 		"isCharging":     true,

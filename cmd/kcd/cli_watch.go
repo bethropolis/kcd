@@ -52,7 +52,6 @@ var watchCmd = &cli.Command{
 
 		ch := make(chan events.Event, 64)
 
-		// Consumer goroutine
 		go func() {
 			for ev := range ch {
 				if isJSON {
@@ -75,7 +74,6 @@ var watchCmd = &cli.Command{
 			start := time.Now()
 			err := cl.Watch(watchCtx, cmd.StringSlice("events"), ch)
 
-			// If err != nil, the connection failed or disconnected
 			if err != nil {
 				if err == context.Canceled {
 					return nil
@@ -89,7 +87,6 @@ var watchCmd = &cli.Command{
 
 			select {
 			case <-time.After(backoff):
-				// Exponential backoff
 				backoff *= 2
 				if backoff > maxBackoff {
 					backoff = maxBackoff

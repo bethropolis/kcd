@@ -72,7 +72,6 @@ func (c *Client) WatchSince(ctx context.Context, filter []string, since uint64, 
 
 	defer conn.Close()
 
-	// Create a goroutine to close the connection if context is canceled
 	go func() {
 		<-ctx.Done()
 		conn.Close()

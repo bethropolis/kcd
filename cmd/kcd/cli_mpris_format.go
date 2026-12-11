@@ -135,7 +135,6 @@ func parseDuration(s string) (int64, error) {
 	if err == nil {
 		return int64(d.Milliseconds()), nil
 	}
-	// Try bare seconds
 	if secs, err := strconv.ParseFloat(s, 64); err == nil {
 		return int64(secs * 1000), nil
 	}

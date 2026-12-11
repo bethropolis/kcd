@@ -88,7 +88,6 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 			return pairDevice(cl, cmd.Args().First())
 		}
 
-		// Listen mode — wait for any incoming pair request
 		fmt.Println("Listening for pair requests… (Ctrl+C to cancel)")
 
 		if cmd.Bool("yes") && cmd.String("expected-fingerprint") == "" && !cmd.Bool("known-only") {
@@ -107,7 +106,6 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 			return fmt.Errorf("failed to start broadcast: %w", err)
 		}
 
-		// Stop broadcast on Ctrl+C or normal exit
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		defer func() {
@@ -150,7 +148,6 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 					fmt.Printf("  Verification code: %s\n", r.result.VerificationKey)
 				}
 
-				// Headless / auto-accept flag
 				if cmd.Bool("yes") {
 					if err := checkPairCandidate(cmd.String("expected-fingerprint"), cmd.Bool("known-only"), r.result, known); err != nil {
 						fmt.Printf("Refusing candidate: %s\n", err)
@@ -165,7 +162,6 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 					return nil
 				}
 
-				// Interactive prompt (default: reject)
 				fmt.Print("\nAccept pairing? [y/N]: ")
 				var response string
 				fmt.Scanln(&response)
@@ -184,7 +180,6 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 					return nil
 				}
 
-				// User declined
 				fmt.Println("Rejected pairing request")
 				_ = cl.Unpair(r.result.DeviceID)
 				return nil
@@ -193,8 +188,6 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 	},
 }
 
-// checkAdvertiseOnly rejects flag combinations that contradict the mode's
-// one guarantee: it never accepts, so --yes and device IDs are refused.
 // pairDevice sends a pair request to an already-known device and reports the
 // verification code when the peer supplies one.
 func pairDevice(cl *client.Client, targetID string) error {
@@ -210,6 +203,8 @@ func pairDevice(cl *client.Client, targetID string) error {
 	return nil
 }
 
+// checkAdvertiseOnly rejects flag combinations that contradict the mode's
+// one guarantee: it never accepts, so --yes and device IDs are refused.
 func checkAdvertiseOnly(cmd *cli.Command) error {
 	if cmd.NArg() >= 1 {
 		return fmt.Errorf("pair: --advertise-only takes no device ID")
