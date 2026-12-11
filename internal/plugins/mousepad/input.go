@@ -108,6 +108,7 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		}
 	}
 	if body.SingleHold {
+		p.leftHeld.Store(true)
 		if p.useUinput {
 			p.mouse.LeftPress()
 		} else if p.useYdotool {
@@ -117,6 +118,7 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		}
 	}
 	if body.SingleRel {
+		p.leftHeld.Store(false)
 		if p.useUinput {
 			p.mouse.LeftRelease()
 		} else if p.useYdotool {
@@ -188,6 +190,33 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		if body.Ctrl {
 			p.keyboard.KeyUp(uinput.KeyLeftctrl)
 		}
+	}
+}
+
+// releaseHeldButtons releases a left button left held by a peer that
+// disconnected (or a daemon shutting down) without SingleRel, on whichever
+// backend pressed it. Without this the host button stays down indefinitely
+// and later local clicks become drags.
+func (p *MousepadPlugin) releaseHeldButtons() {
+	if p.useNative {
+		if p.nativeLeftHeld.Load() {
+			if p.logNativeInputError(macinput.SetButton(macinput.ButtonLeft, false, 0)) {
+				p.nativeLeftHeld.Store(false)
+			}
+		}
+		return
+	}
+	if !p.leftHeld.Swap(false) {
+		return
+	}
+	if p.useUinput {
+		if p.mouse != nil {
+			p.mouse.LeftRelease()
+		}
+	} else if p.useYdotool {
+		p.execYdotool("click", "0x80")
+	} else {
+		p.execXdotool("mouseup", "1")
 	}
 }
 
@@ -300,6 +329,8 @@ const (
 	synReport = 0
 )
 
+const ydotoolWriteTimeout = 500 * time.Millisecond
+
 type linuxInputEvent struct {
 	Time  syscall.Timeval
 	Type  uint16
@@ -345,6 +376,9 @@ func (p *MousepadPlugin) sendYdotoolSocketMove(dx, dy int32) error {
 		{Type: evSyn, Code: synReport, Value: 0},
 	}
 
+	// Bound the write like the dial: a wedged ydotool daemon must not pin
+	// the worker (and with it Close) forever.
+	_ = p.ydotoolConn.SetWriteDeadline(time.Now().Add(ydotoolWriteTimeout))
 	if err := binary.Write(p.ydotoolConn, binary.LittleEndian, events); err != nil {
 		_ = p.ydotoolConn.Close()
 		p.ydotoolConn = nil

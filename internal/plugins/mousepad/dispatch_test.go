@@ -28,6 +28,39 @@ func (*recordRunner) RunInput(context.Context, string, string, ...string) ([]byt
 }
 func (*recordRunner) LookPath(string) (string, error) { return "", nil }
 
+func TestHandleRejectsInvalidDeltaAndControlKeyOnLinuxBackends(t *testing.T) {
+	runner := &recordRunner{calls: make(chan string, 10)}
+	p := NewMousepadPlugin(config.MousepadConfig{Backend: "xdotool"}, log.Nop(), sysexec.New(runner))
+	t.Cleanup(func() { _ = p.Close() })
+
+	cases := []MousepadBody{
+		{Dx: 1e308},
+		{Key: "a\nmousemove 1 1 click 1"},
+		{Key: "a\rb"},
+		{Key: "a\x00b"},
+	}
+	for _, tc := range cases {
+		payload, err := json.Marshal(tc)
+		if err != nil {
+			continue
+		}
+		if err := p.Handle(context.Background(), nil, &protocol.Packet{Body: payload}); err == nil {
+			t.Errorf("Handle(%+v) = nil, want rejection", tc)
+		}
+	}
+	// NaN delta via raw JSON cannot arrive (decoder rejects), but Inf-sized
+	// exponents decode to out-of-range values and must reject too.
+	raw := []byte(`{"dx":1e999}`)
+	if err := p.Handle(context.Background(), nil, &protocol.Packet{Body: raw}); err == nil {
+		t.Error("Handle(1e999 dx) = nil, want rejection")
+	}
+	select {
+	case call := <-runner.calls:
+		t.Fatalf("rejected input reached a backend: %q", call)
+	default:
+	}
+}
+
 func TestShortcutsSendModifierAndKeyCombined(t *testing.T) {
 	runner := &recordRunner{calls: make(chan string, 10)}
 	p := NewMousepadPlugin(config.MousepadConfig{Backend: "xdotool"}, log.Nop(), sysexec.New(runner))

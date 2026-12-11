@@ -83,4 +83,6 @@ func (p *MousepadPlugin) OnConnect(dev device.Peer) {
 	_ = dev.Send(pkt)
 }
 
-func (p *MousepadPlugin) OnDisconnect(_ device.Peer) {}
+func (p *MousepadPlugin) OnDisconnect(_ device.Peer) {
+	p.releaseHeldButtons()
+}

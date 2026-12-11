@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
-	"github.com/bethropolis/kcd/internal/macinput"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
@@ -18,13 +17,15 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	if err := json.Unmarshal(pkt.Body, &body); err != nil {
 		return fmt.Errorf("mousepad: decode body: %w", err)
 	}
-	if p.useNative {
-		if len(body.Key) > maxMacInputTextBytes || strings.IndexByte(body.Key, 0) >= 0 {
-			return fmt.Errorf("mousepad: reject invalid macOS text input")
-		}
-		if !validMacInputDelta(body.Dx) || !validMacInputDelta(body.Dy) {
-			return fmt.Errorf("mousepad: reject invalid macOS pointer delta")
-		}
+	// Every backend needs these bounds: text reaches a line-based xdotool
+	// stream on X11 (a newline would inject extra commands), and deltas
+	// feed the shared int32 coalescer (an out-of-range value poisons the
+	// accumulator permanently).
+	if len(body.Key) > maxMacInputTextBytes || strings.ContainsAny(body.Key, "\x00\r\n") {
+		return fmt.Errorf("mousepad: reject invalid text input")
+	}
+	if !validPointerDelta(body.Dx) || !validPointerDelta(body.Dy) {
+		return fmt.Errorf("mousepad: reject invalid pointer delta")
 	}
 
 	isPointerMove := (body.Dx != 0 || body.Dy != 0) && !body.Scroll && !body.SingleClick && !body.DoubleClick &&
@@ -57,7 +58,7 @@ const maxMacInputTextBytes = 4096
 
 const maxQueuedMousepadEvents = 512
 
-func validMacInputDelta(value float64) bool {
+func validPointerDelta(value float64) bool {
 	// Oversized pointer deltas can wrap when the shared motion coalescer converts
 	// them to int32 and could move the cursor unpredictably.
 	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= -1_000_000 && value <= 1_000_000
@@ -116,6 +117,7 @@ func (p *MousepadPlugin) worker() {
 			return
 
 		case <-moveTimerCh:
+			moveTimer = nil
 			moveTimerCh = nil
 			flushMove()
 
@@ -140,6 +142,7 @@ func (p *MousepadPlugin) worker() {
 				if hasEvent {
 					if moveTimer != nil {
 						moveTimer.Stop()
+						moveTimer = nil
 						moveTimerCh = nil
 					}
 					if hasPendingMove {
@@ -163,6 +166,7 @@ func (p *MousepadPlugin) worker() {
 				if sinceLast >= interval {
 					if moveTimer != nil {
 						moveTimer.Stop()
+						moveTimer = nil
 						moveTimerCh = nil
 					}
 					flushMove()
@@ -180,29 +184,28 @@ func (p *MousepadPlugin) worker() {
 
 // Close stops the background worker goroutine and releases resources.
 func (p *MousepadPlugin) Close() error {
-	if p.useNative && p.nativeLeftHeld.Load() {
-		if p.logNativeInputError(macinput.SetButton(macinput.ButtonLeft, false, 0)) {
-			p.nativeLeftHeld.Store(false)
-		}
-	}
-	if p.cancel != nil {
-		p.cancel()
-	}
-	if p.done != nil {
-		<-p.done
-	}
-	p.xdotoolMu.Lock()
-	if p.xdotoolIn != nil {
-		_ = p.xdotoolIn.Close()
-		p.xdotoolIn = nil
-	}
-	p.xdotoolMu.Unlock()
+	// Release a held button while tool processes can still run, then close
+	// the transports BEFORE waiting for the worker: a wedged ydotool socket
+	// write must be unblocked by closing its conn, not waited on forever.
+	p.releaseHeldButtons()
 	p.ydotoolMu.Lock()
 	if p.ydotoolConn != nil {
 		_ = p.ydotoolConn.Close()
 		p.ydotoolConn = nil
 	}
 	p.ydotoolMu.Unlock()
+	p.xdotoolMu.Lock()
+	if p.xdotoolIn != nil {
+		_ = p.xdotoolIn.Close()
+		p.xdotoolIn = nil
+	}
+	p.xdotoolMu.Unlock()
+	if p.cancel != nil {
+		p.cancel()
+	}
+	if p.done != nil {
+		<-p.done
+	}
 	if p.mouse != nil {
 		_ = p.mouse.Close()
 		p.mouse = nil

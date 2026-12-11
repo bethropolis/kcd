@@ -24,6 +24,7 @@ type MousepadPlugin struct {
 	isWayland  bool
 
 	nativeLeftHeld atomic.Bool
+	leftHeld       atomic.Bool // non-native backends: a SingleHold is outstanding
 	nativeFailLog  sync.Once
 
 	xdotoolMu sync.Mutex
