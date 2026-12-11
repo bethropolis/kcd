@@ -212,7 +212,7 @@ Without flags, prints the CLI version, git commit hash, and build date.
 |---|---|
 | `--json` | Output machine-readable JSON discovery payload |
 
-With `--json`, outputs an `ipc.HelloResponse` payload including the IPC API version (`2.0`), daemon version, supported commands, event types, opt-in events, plugin enable states, and supported feature flags (`errorCodes`, `keepAlive`, `watchResume`, `prompts`, `config`, `schemas`).
+With `--json`, outputs an `ipc.HelloResponse` payload including the IPC API version (`2.0`), daemon version, supported commands, event types, opt-in events, plugin enable states, and supported feature flags (`errorCodes`, `keepAlive`, `watchResume`, `config`, `schemas`, `watchHandles`).
 
 ---
 

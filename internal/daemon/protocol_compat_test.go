@@ -38,4 +38,43 @@ func TestProtocolCompatMatrixCoversAllCapabilities(t *testing.T) {
 			t.Errorf("capability %q missing from PROTOCOL_COMPAT.md", pktType)
 		}
 	}
+
+	// Reverse direction: every matrix row claiming a direction must match
+	// the advertised capabilities, so the doc cannot invent packet types
+	// or directions no plugin implements. Identity is core transport,
+	// not a plugin capability, so it is exempt.
+	inSet := make(map[string]bool, len(incoming))
+	for _, t := range incoming {
+		inSet[t] = true
+	}
+	outSet := make(map[string]bool, len(outgoing))
+	for _, t := range outgoing {
+		outSet[t] = true
+	}
+	for _, line := range strings.Split(content, "\n") {
+		if !strings.HasPrefix(line, "| `kdeconnect.") {
+			continue
+		}
+		fields := strings.Split(line, "|")
+		if len(fields) < 5 {
+			continue
+		}
+		pktType := strings.Trim(fields[1], " `")
+		if pktType == "kdeconnect.identity" {
+			continue
+		}
+		if strings.Contains(fields[2], "✓") && !inSet[pktType] {
+			t.Errorf("matrix claims inbound %q but no plugin advertises it incoming", pktType)
+		}
+		if strings.Contains(fields[3], "✓") && !outSet[pktType] {
+			t.Errorf("matrix claims outbound %q but no plugin advertises it outgoing", pktType)
+		}
+		// And the converse: advertised directions must be claimed.
+		if inSet[pktType] && !strings.Contains(fields[2], "✓") {
+			t.Errorf("plugin advertises inbound %q but matrix does not claim it", pktType)
+		}
+		if outSet[pktType] && !strings.Contains(fields[3], "✓") {
+			t.Errorf("plugin advertises outbound %q but matrix does not claim it", pktType)
+		}
+	}
 }

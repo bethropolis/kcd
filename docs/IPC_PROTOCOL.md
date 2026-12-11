@@ -66,9 +66,8 @@ change between releases. Do not parse it programmatically beyond logging.
 ```
 
 Stable codes include `invalid_payload`, `unknown_command`,
-`device_not_found`, `device_not_connected`, `device_not_paired`,
-`plugin_disabled`, `plugin_disabled_for_device`, `timeout`, `busy`,
-`not_supported`, `permission_denied`, and `internal`.
+`device_not_found`, `plugin_disabled`, `plugin_disabled_for_device`,
+`timeout`, `not_supported`, `permission_denied`, and `internal`.
 
 ---
 
@@ -81,17 +80,16 @@ retained events after that sequence before continuing live delivery. If the
 sequence is older than the replay window, it emits `stream.gap`; clients must
 request a fresh snapshot. Events include a monotonic `seq` field.
 
-The additive `config_get`, `config_schema`, and `reload` commands expose
-effective settings, supported setting metadata, and reload status to local
-clients.
+The additive `config_get` and `config_schema` commands expose effective
+settings and supported setting metadata to local clients. Configuration is
+edited in `kcd.toml`; SIGHUP reloads commands, notification filters and log
+level.
 
 Machine-readable definitions are checked in at
 `docs/schema/ipc.schema.json` and `docs/schema/events.schema.json`.
 
-`prompt` events are opt-in. Clients resolve them with `prompt_respond` using
-the `promptId` and one of the advertised choices. A read-only IPC socket, when
-configured by an embedding daemon, permits only inspection commands and
-non-opt-in watch events.
+A read-only IPC socket, when configured by an embedding daemon, permits
+only inspection commands and non-opt-in watch events.
 
 ### 3.1 Built-in Commands (handler.go)
 
@@ -125,9 +123,9 @@ Negotiate protocol capabilities and keepalive on a new or persistent IPC connect
   "data": {
     "apiVersion": 2,
     "daemonVersion": "2.0.0",
-    "commands": ["battery", "config_get", "config_schema", "config_set", "devices", "hello", "pair", "reload", "status", "watch"],
+    "commands": ["battery", "config_get", "config_schema", "devices", "hello", "pair", "status", "watch"],
     "events": ["battery.threshold", "battery.update", "device.connected", "notification"],
-    "optInEvents": ["sms.incoming", "sms.attachment", "prompt", "notification", "telephony.ringing", "telephony.missed", "telephony.talking", "telephony.canceled", "runcommand.output", "share.text", "share.url", "pair.requested"],
+    "optInEvents": ["sms.incoming", "sms.attachment", "notification", "telephony.ringing", "telephony.missed", "telephony.talking", "telephony.canceled", "runcommand.output", "share.text", "share.url", "pair.requested"],
     "plugins": {
       "Battery": true,
       "Clipboard": true,
@@ -150,7 +148,7 @@ Negotiate protocol capabilities and keepalive on a new or persistent IPC connect
       "SystemVolume": true,
       "Telephony": true
     },
-    "features": ["errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas", "watchHandles"]
+    "features": ["errorCodes", "keepAlive", "watchResume", "config", "schemas", "watchHandles"]
   }
 }
 ```
@@ -352,26 +350,6 @@ Return daemon status info.
 }
 ```
 
-#### `prompt_respond`
-
-Respond to an interactive prompt event emitted by the daemon (e.g. pairing authorization or file transfer confirmation).
-
-**Request payload:** `PromptRespondPayload`
-
-```json
-{
-  "promptId": "prompt-1234",
-  "choice": "accept"
-}
-```
-
-| Field | Type | Description |
-|---|---|---|
-| `promptId` | string | Unique prompt identifier from the `prompt` event |
-| `choice` | string | Selected choice matching one of the prompt's advertised options |
-
-**Response data:** none (`{"ok": true}`)
-
 #### `config_get`
 
 Query effective configuration settings.
@@ -380,7 +358,7 @@ Query effective configuration settings.
 
 ```json
 {
-  "keys": ["network.dial_timeout", "battery.notify_low"]
+  "keys": ["log_level", "share.accept"]
 }
 ```
 
@@ -390,50 +368,13 @@ If `keys` is empty or omitted, returns all API-visible configuration settings.
 
 #### `config_schema`
 
-Return JSON schemas describing writable and inspectable configuration settings.
+Return metadata describing the inspectable configuration settings returned
+by `config_get` (key, type, whether it applies live on reload, enum values
+where restricted).
 
 **Request payload:** none
 
-**Response data:** Object containing schema definitions and type constraints for API-configurable settings.
-
-#### `config_set`
-
-Persist runtime configuration overrides to the daemon's API drop-in directory (`kcd.toml.d/90-ipc.toml`).
-
-**Request payload:** `ConfigSetPayload`
-
-```json
-{
-  "values": {
-    "battery.notify_low": false,
-    "notifications.app_name": "Custom Name"
-  }
-}
-```
-
-Only allowlisted configuration keys are accepted. Writable values are validated before writing.
-
-**Response data:** none (`{"ok": true}`)
-
-#### `reload`
-
-Trigger a daemon configuration reload.
-
-**Request payload:** none
-
-**Response data:** `ReloadResponse`
-
-```json
-{
-  "ok": true,
-  "data": {
-    "applied": [],
-    "restartRequired": ["config reload requires daemon SIGHUP"]
-  }
-}
-```
-
-Reports settings that were applied immediately and settings that require a process reload or restart.
+**Response data:** Array of per-key metadata objects as shown.
 
 #### `battery`
 

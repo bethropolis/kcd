@@ -44,7 +44,9 @@ func (p *ConnectivityPlugin) IncomingTypes() []string {
 	return []string{"kdeconnect.connectivity_report"}
 }
 func (p *ConnectivityPlugin) OutgoingTypes() []string {
-	return []string{"kdeconnect.connectivity_report.request"}
+	// Android drops connectivity_report.request packets; advertising a
+	// type we never send would misstate capabilities. Reports are pushed.
+	return nil
 }
 
 const (
