@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/desktop/notify"
@@ -57,6 +58,7 @@ func (p *PingPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.
 			msg = "Ping!"
 		}
 	}
+	msg = truncatePingMessage(msg)
 
 	if p.bus != nil {
 		p.bus.Publish(events.TypePingReceived, dev.ID(), map[string]string{
@@ -74,6 +76,21 @@ func (p *PingPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.
 	})
 
 	return nil
+}
+
+// maxPingMessageBytes bounds peer ping text before it enters the replay
+// ring and a desktop notification argv.
+const maxPingMessageBytes = 1024
+
+func truncatePingMessage(s string) string {
+	if len(s) <= maxPingMessageBytes {
+		return s
+	}
+	boundary := maxPingMessageBytes
+	for boundary > 0 && !utf8.RuneStart(s[boundary]) {
+		boundary--
+	}
+	return s[:boundary]
 }
 
 func (p *PingPlugin) OnConnect(dev device.Peer)    {}

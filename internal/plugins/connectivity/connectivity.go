@@ -3,6 +3,7 @@ package connectivity
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 
@@ -46,10 +47,23 @@ func (p *ConnectivityPlugin) OutgoingTypes() []string {
 	return []string{"kdeconnect.connectivity_report.request"}
 }
 
+const (
+	maxConnectivitySignals  = 16
+	maxConnectivityFieldLen = 64
+)
+
 func (p *ConnectivityPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.Packet) error {
 	var body ConnectivityBody
 	if err := json.Unmarshal(pkt.Body, &body); err != nil {
 		return err
+	}
+	if len(body.SignalStrengths) > maxConnectivitySignals {
+		return fmt.Errorf("connectivity: %d signal strengths exceeds cap %d", len(body.SignalStrengths), maxConnectivitySignals)
+	}
+	for key, strength := range body.SignalStrengths {
+		if len(key) > maxConnectivityFieldLen || len(strength.NetworkType) > maxConnectivityFieldLen || len(strength.NetworkDetailedType) > maxConnectivityFieldLen {
+			return fmt.Errorf("connectivity: oversized signal strength field")
+		}
 	}
 
 	if p.shouldPublish(dev.ID(), body) && p.bus != nil {
