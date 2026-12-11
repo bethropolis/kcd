@@ -85,14 +85,6 @@ func (p *MockPeer) TryDial(serverAddr string) (net.Conn, error) {
 	return tlsConn, nil
 }
 
-// DialPipe returns a peer conn ready to use after exchanging identity on
-// serverConn, which the caller must handle in a goroutine.
-func (p *MockPeer) DialPipe() (peerConn net.Conn, serverConn net.Conn) {
-	p.t.Helper()
-	peerConn, serverConn = net.Pipe()
-	return peerConn, serverConn
-}
-
 // SendPacket writes a packet as newline-delimited JSON on conn.
 func (p *MockPeer) SendPacket(conn net.Conn, pkt *protocol.Packet) error {
 	data, err := json.Marshal(pkt)

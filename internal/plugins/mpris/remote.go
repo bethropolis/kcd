@@ -185,23 +185,6 @@ func (p *MPRISPlugin) resolveArtURL(raw string) string {
 	return raw
 }
 
-// ActivePlayers returns the list of player names from all remote device states.
-func (p *MPRISPlugin) ActivePlayers() []string {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	seen := make(map[string]struct{})
-	for _, state := range p.remoteStates {
-		if state != nil && state.Player != "" {
-			seen[state.Player] = struct{}{}
-		}
-	}
-	players := make([]string, 0, len(seen))
-	for name := range seen {
-		players = append(players, name)
-	}
-	return players
-}
-
 func (p *MPRISPlugin) requestPlayerListOnce(dev device.Peer) {
 	if !dev.IsConnected() {
 		return

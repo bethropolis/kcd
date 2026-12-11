@@ -3,7 +3,6 @@ package notification
 import (
 	"context"
 	"fmt"
-	"net"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -71,36 +70,6 @@ func (p *NotificationPlugin) cachedIcon(appName, notifID string, payloadHash ...
 		return path
 	}
 	return ""
-}
-
-func (p *NotificationPlugin) fetchIcon(ctx context.Context, deviceID, appName, notifID string, remoteIP net.IP, port int, size int64, hasIcon bool, expectedFP string, payloadHash ...string) string {
-	path := p.iconPath(appName, notifID, payloadHash...)
-	key := p.notifKey(deviceID, notifID)
-	if path == "" {
-		return ""
-	}
-	if !hasIcon {
-		if fileUsable(path) {
-			p.rememberIcon(key, path)
-			return path
-		}
-		p.mu.RLock()
-		previous := p.iconPaths[key]
-		p.mu.RUnlock()
-		if fileUsable(previous) {
-			return previous
-		}
-		return ""
-	}
-	if p.tlsConfig == nil || remoteIP == nil || size <= 0 || size > 1024*1024 {
-		return ""
-	}
-	if _, err := transport.ReceiveToFile(ctx, remoteIP, port, size, path, p.tlsConfig, expectedFP, p.logger, transport.ReceiveOptions{MaxSize: 1024 * 1024, Sidechannel: p.sidechannel}); err != nil {
-		p.logger.Debug("notification: icon download failed", log.String("device_id", deviceID), log.Error(err))
-		return ""
-	}
-	p.rememberIcon(key, path)
-	return path
 }
 
 func (p *NotificationPlugin) fetchIconFor(ctx context.Context, dev device.Peer, appName, notifID string, info protocol.TransferInfo, size int64, hasIcon bool, payloadHash ...string) string {

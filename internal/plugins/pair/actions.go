@@ -91,27 +91,7 @@ func (p *PairPlugin) RequestPairing(dev *device.Device) (string, error) {
 	return verificationKey, nil
 }
 
-// RejectPairing rejects an incoming pair request.
-func (p *PairPlugin) RejectPairing(dev *device.Device) error {
-	pkt, err := protocol.NewPairPacket(protocol.PairReject, 0)
-	if err != nil {
-		return err
-	}
-
-	dev.Send(pkt) // best effort
-	p.changeState(dev, device.StateUnpaired)
-	dev.ClearEphemeral()
-	dev.ClearPairDial()
-
-	p.mu.Lock()
-	delete(p.pairingTimestamp, dev.ID())
-	p.mu.Unlock()
-
-	p.logger.Info("pair request rejected", log.String("device_id", dev.ID()))
-	return nil
-}
-
-// Unpair removes pairing with a device.
+// Unpair removes pairing with a device, sending a reject first.
 func (p *PairPlugin) Unpair(dev *device.Device) error {
 	pkt, err := protocol.NewPairPacket(protocol.PairReject, 0)
 	if err != nil {

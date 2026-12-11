@@ -506,13 +506,15 @@ func TestFetchIconReusesRememberedPathWhenUpdateOmitsHash(t *testing.T) {
 	}
 	p.iconPaths[p.notifKey("dev1", "n1")] = path
 
-	got := p.fetchIcon(context.Background(), "dev1", "App", "n1", nil, 0, 0, false, "")
+	dev1 := device.NewDevice("dev1", "Test", "phone", log.NewTest(t))
+	got := p.fetchIconFor(context.Background(), dev1, "App", "n1", protocol.TransferInfo{}, 0, false)
 	if got != path {
 		t.Fatalf("payload-less update icon = %q, want remembered %q", got, path)
 	}
 
 	// The association is per device; another phone must not reuse this icon.
-	if got := p.fetchIcon(context.Background(), "dev2", "App", "n1", nil, 0, 0, false, ""); got != "" {
+	dev2 := device.NewDevice("dev2", "Test", "phone", log.NewTest(t))
+	if got := p.fetchIconFor(context.Background(), dev2, "App", "n1", protocol.TransferInfo{}, 0, false); got != "" {
 		t.Fatalf("other device reused icon path %q", got)
 	}
 }

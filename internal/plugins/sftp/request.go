@@ -60,12 +60,6 @@ func (p *SftpPlugin) RequestAndMountVolume(ctx context.Context, dev device.Peer,
 	return path, volumes, nil
 }
 
-// MountLocally mounts using previously cached credentials.
-// Prefer RequestAndMount for a one-step experience.
-func (p *SftpPlugin) MountLocally(ctx context.Context, deviceID string, readOnly bool) (string, error) {
-	return "", fmt.Errorf("sftp: cached credentials are not reused for mounts; request fresh credentials instead")
-}
-
 func (p *SftpPlugin) requestCredentials(ctx context.Context, dev device.Peer) (SftpBody, error) {
 	id := dev.ID()
 	ch := make(chan sftpResult, 1)
