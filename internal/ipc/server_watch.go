@@ -36,10 +36,23 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 			break
 		}
 	}
+	if handlesNotifications && len(filters) == 0 {
+		// An empty filter means every non-opt-in type; notification is
+		// opt-in, so spell out all non-opt-in types plus notification
+		// explicitly. Adding types to an empty list alone would turn it
+		// into a two-type allowlist and silently drop device/battery/etc.
+		optIn := make(map[events.EventType]bool, len(events.OptInOnly()))
+		for _, t := range events.OptInOnly() {
+			optIn[t] = true
+		}
+		for _, t := range events.All() {
+			if !optIn[t] {
+				filters = append(filters, t)
+			}
+		}
+		filters = append(filters, events.TypeNotification)
+	}
 	if handlesNotifications && len(filters) > 0 {
-		// An empty filter is a bare subscriber and already includes every
-		// non-opt-in event. Adding notification types to an empty list would
-		// turn it into an allowlist and silently drop device/battery/etc.
 		for _, wanted := range []events.EventType{events.TypeNotification, events.TypeNotificationCanceled} {
 			found := false
 			for _, filter := range filters {
@@ -73,11 +86,20 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 
 	// Full-state snapshot first so clients boot complete from this connection
 	// alone — no bootstrap calls, no hydration races. Sent despite filters.
+	snap := BuildSnapshot(s.handler.devices, s.handler.plugins)
+	if s.readOnly {
+		// The snapshot is unconditional, so opt-in filtering cannot protect
+		// it: a pending pairing's verificationKey is a secret a read-only
+		// reader must never receive.
+		for i := range snap.Devices {
+			snap.Devices[i].VerificationKey = ""
+		}
+	}
 	snapEv := map[string]interface{}{
 		"type":      events.TypeStateSnapshot,
 		"seq":       snapshotSeq,
 		"timestamp": time.Now().UTC(),
-		"payload":   BuildSnapshot(s.handler.devices, s.handler.plugins),
+		"payload":   snap,
 	}
 	data, _ := json.Marshal(snapEv)
 	data = append(data, '\n')

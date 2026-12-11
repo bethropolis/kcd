@@ -74,17 +74,25 @@ func TestNamingOptInTypeMatchesIt(t *testing.T) {
 	}
 }
 
-// OptInOnly keeps SMS and prompts explicit so unfiltered subscribers cannot
-// accidentally arm the phone or receive interactive decisions.
+// OptInOnly keeps consent and content-bearing events explicit so
+// unfiltered subscribers cannot accidentally arm the phone, receive
+// interactive decisions, or read private bodies/codes.
 func TestOptInOnlyIncludesConsentEvents(t *testing.T) {
-	if len(OptInOnly()) == 0 {
-		t.Fatal("OptInOnly() is empty; SMS would reach unfiltered subscribers")
+	want := []EventType{
+		TypeSMSIncoming, TypeSMSAttachment, TypePrompt,
+		TypeNotification,
+		TypeTelephonyRinging, TypeTelephonyMissed, TypeTelephonyTalking, TypeTelephonyCanceled,
+		TypeRunCommandOutput,
+		TypeShareText, TypeShareURL,
+		TypePairRequested,
 	}
-	for _, typ := range OptInOnly() {
-		switch typ {
-		case TypeSMSIncoming, TypeSMSAttachment, TypePrompt:
-		default:
-			t.Errorf("OptInOnly() contains %q, which is not an SMS event", typ)
+	got := OptInOnly()
+	if len(got) != len(want) {
+		t.Fatalf("OptInOnly() = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("OptInOnly()[%d] = %q, want %q", i, got[i], want[i])
 		}
 	}
 }

@@ -1412,13 +1412,13 @@ kcd watch
 
 ```
 [a1b2...] battery: 62% (charging: false)
-[a1b2...] notification: WhatsApp - Alice: "Hey, are you free?"
-[a1b2...] incoming call: Bob (+15550001234)
 [a1b2...] connectivity: SIM 0: LTE      ●●●○
 [a1b2...] volume: Speaker 42%
-[a1b2...] sms from +15550001234: Running about 10 minutes late
 [a1b2...] contacts: 2 added, 1 updated, 5 pending
 ```
+
+Content-bearing events are opt-in (see `hello`'s `optInEvents`): name them
+with `-e` to include them, e.g. `--events=notification,telephony.ringing`.
 
 **Filter to battery and calls only**
 

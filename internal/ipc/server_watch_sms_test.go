@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -168,6 +169,71 @@ func TestReadOnlyWatchRejectsNotificationHandles(t *testing.T) {
 	case <-owner.acquired:
 		t.Fatal("read-only watch acquired notification ownership")
 	default:
+	}
+}
+
+type pairingKeyStub struct{ key string }
+
+func (pairingKeyStub) Name() string            { return "pairing-key-test" }
+func (pairingKeyStub) IncomingTypes() []string { return nil }
+func (pairingKeyStub) OutgoingTypes() []string { return nil }
+func (pairingKeyStub) Timeout() time.Duration  { return 0 }
+func (pairingKeyStub) Handle(context.Context, device.Peer, *protocol.Packet) error {
+	return nil
+}
+func (pairingKeyStub) OnConnect(device.Peer)    {}
+func (pairingKeyStub) OnDisconnect(device.Peer) {}
+func (s pairingKeyStub) PairingVerificationKey(string) string {
+	return s.key
+}
+
+func TestReadOnlyWatchStripsVerificationKeyFromSnapshot(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	logger := log.NewTest(t)
+	devices := device.NewRegistry(nil)
+	dev := device.NewDevice("pending", "Pending Phone", "phone", logger)
+	dev.SetState(device.StatePairRequestedByPeer)
+	devices.Add(dev)
+	plugs := plugin.NewRegistry(logger)
+	plugs.Register(pairingKeyStub{key: "123456"})
+	sock := filepath.Join(testutil.ShortTempDir(t), "watch-readonly-snap.sock")
+	srv := NewReadOnlyServer(sock, NewHandler(devices, plugs, bus), logger)
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() { _ = srv.Listen(ctx) }()
+	t.Cleanup(cancel)
+
+	conn := dialWatchPayload(t, sock, WatchPayload{})
+	defer conn.Close()
+	rd := bufio.NewReader(conn)
+	if _, err := rd.ReadBytes('\n'); err != nil { // ack
+		t.Fatal(err)
+	}
+	line, err := rd.ReadBytes('\n') // state.snapshot
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(line), "123456") {
+		t.Fatalf("read-only snapshot leaked verificationKey: %s", line)
+	}
+	var snap struct {
+		Payload struct {
+			Devices []struct {
+				VerificationKey string `json:"verificationKey"`
+			} `json:"devices"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(line, &snap); err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Payload.Devices) != 1 || snap.Payload.Devices[0].VerificationKey != "" {
+		t.Fatalf("read-only snapshot devices = %+v, want verificationKey stripped", snap.Payload.Devices)
+	}
+
+	// Content events stay out of the read-only stream even unfiltered.
+	bus.Publish(events.TypeNotification, "pending", map[string]any{"title": "secret"})
+	got := drainEvents(conn, rd, 400*time.Millisecond)
+	if _, ok := got[events.TypeNotification]; ok {
+		t.Error("read-only watch received notification content")
 	}
 }
 

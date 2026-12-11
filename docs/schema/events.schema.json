@@ -11,5 +11,5 @@
     "payload": {}
   },
   "additionalProperties": false,
-  "x-optInTypes": ["sms.incoming", "sms.attachment", "prompt"]
+  "x-optInTypes": ["sms.incoming", "sms.attachment", "prompt", "notification", "telephony.ringing", "telephony.missed", "telephony.talking", "telephony.canceled", "runcommand.output", "share.text", "share.url", "pair.requested"]
 }

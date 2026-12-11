@@ -127,7 +127,7 @@ Negotiate protocol capabilities and keepalive on a new or persistent IPC connect
     "daemonVersion": "2.0.0",
     "commands": ["battery", "config_get", "config_schema", "config_set", "devices", "hello", "pair", "reload", "status", "watch"],
     "events": ["battery.threshold", "battery.update", "device.connected", "notification"],
-    "optInEvents": ["sms.incoming", "sms.attachment"],
+    "optInEvents": ["sms.incoming", "sms.attachment", "prompt", "notification", "telephony.ringing", "telephony.missed", "telephony.talking", "telephony.canceled", "runcommand.output", "share.text", "share.url", "pair.requested"],
     "plugins": {
       "Battery": true,
       "Clipboard": true,
@@ -1099,10 +1099,14 @@ The `events` filter is applied on the server side. Only events whose type
 string exactly matches one of the filters are delivered. Invalid/unknown
 filter strings are silently ignored — they simply match nothing.
 
-Omitting `events` does **not** mean everything: the SMS types are excluded,
-because a subscriber that matches them also arms the phone and receives message
-bodies. Naming `sms.incoming` is the entire opt-in — it arms the phone and
-receives the pushes, with no separate configuration.
+Omitting `events` does **not** mean everything: content-bearing types are
+excluded until named explicitly (the `optInEvents` list in the `hello`
+response — SMS bodies, notification text, telephony numbers/thumbnails,
+command output, shared text/URLs, and pairing verification codes). Naming
+`sms.incoming` is additionally the entire opt-in for SMS — it arms the phone
+and receives the pushes, with no separate configuration. The read-only
+socket receives only non-opt-in types, and pending-pairing
+`verificationKey` values are stripped from its snapshots.
 
 ### Reconnection
 

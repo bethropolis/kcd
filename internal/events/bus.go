@@ -96,9 +96,19 @@ const (
 )
 
 // OptInOnly lists types a subscriber must name: unfiltered Subscribe skips
-// them, which keeps bare watch from receiving bodies and arming the phone.
+// them. These carry private content (message and notification bodies,
+// telephony numbers/thumbnails, command output, shared text/URLs, pairing
+// verification codes), so bare watch — and the read-only socket, which
+// admits every non-opt-in type — never receives them implicitly.
 func OptInOnly() []EventType {
-	return []EventType{TypeSMSIncoming, TypeSMSAttachment, TypePrompt}
+	return []EventType{
+		TypeSMSIncoming, TypeSMSAttachment, TypePrompt,
+		TypeNotification,
+		TypeTelephonyRinging, TypeTelephonyMissed, TypeTelephonyTalking, TypeTelephonyCanceled,
+		TypeRunCommandOutput,
+		TypeShareText, TypeShareURL,
+		TypePairRequested,
+	}
 }
 
 // Event represents a single occurrence of something interesting in the daemon.
@@ -139,13 +149,16 @@ func (s *Subscriber) matches(typ EventType) bool {
 	return false
 }
 
-func isOptInOnly(typ EventType) bool {
-	switch typ {
-	case TypeSMSIncoming, TypeSMSAttachment, TypePrompt:
-		return true
-	default:
-		return false
+var optInOnlySet = func() map[EventType]bool {
+	set := make(map[EventType]bool, len(OptInOnly()))
+	for _, typ := range OptInOnly() {
+		set[typ] = true
 	}
+	return set
+}()
+
+func isOptInOnly(typ EventType) bool {
+	return optInOnlySet[typ]
 }
 
 // Bus distributes events to multiple subscribers.

@@ -185,7 +185,7 @@ grep -rn "^func New[A-Za-z]*Plugin(" internal/plugins/
 - `events.Bus` is a non-blocking fan-out with a 256-event replay ring (`EventsSince`). Plugins publish; IPC watchers and internal subscribers receive.
 - `bus.Subscribe(capacity, filters...)`: capacity comes **first** (`0` means the default of 64; `events.WatchSubscriberCap` (256) is for watch streams). Always `defer sub.Close()`.
 - A full subscriber channel **drops** events (with a warning). Publishing never blocks.
-- An empty filter means every event *except* the opt-in types (`events.OptInOnly()`: `sms.incoming`, `sms.attachment`, `prompt`). Those must be named explicitly: SMS subscriptions make the phone push every message, and prompts are a consent decision.
+- An empty filter means every event *except* the opt-in types (`events.OptInOnly()`). Those must be named explicitly: SMS subscriptions make the phone push every message, prompts are a consent decision, and the content types (`notification`, `telephony.*`, `runcommand.output`, `share.text`/`share.url`, `pair.requested`) carry private bodies/codes that must not reach unfiltered — including read-only — watchers.
 - `bus.HasSubscribers(type)`, `bus.HasExplicitSubscribers(type)` and `OnSubscriberChange` let plugins run work only while someone is actually listening. Use them to keep idle cost at zero.
 - **Never publish secrets** (SFTP passwords, clipboard text, message bodies) on the bus: payloads stay in the replay ring, and non-opt-in events reach `ipc.readonly_socket` clients.
 
