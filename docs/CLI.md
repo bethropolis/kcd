@@ -38,9 +38,9 @@ listed here. Other settings require a restart.
 | Everything else — network timing, storage paths, plugin toggles, branding | `systemctl --user restart kcd` | Restart the daemon |
 
 A reload re-reads the file and applies only those three; the rest of the
-configuration is captured at startup. On macOS, reload the LaunchAgent with
-`launchctl kill SIGHUP gui/$(id -u)/io.github.bethropolis.kcd`; for a manually
-started daemon use `kill -HUP <pid>`. Notification branding
+configuration is captured at startup. For a manually started daemon use
+`kill -HUP <pid>`; on macOS, reload the LaunchAgent with
+`launchctl kill SIGHUP gui/$(id -u)/io.github.bethropolis.kcd`. Notification branding
 (`[notifications].app_name`) is not reloaded; only per-app filters are.
 
 | Section | Settings and defaults |
@@ -151,11 +151,11 @@ is not running (the daemon-running check will show as failed).
     kcd doctor
 
 Checks include daemon reachability, discovery ports, config and certificate
-files, plus platform desktop tools. On macOS, `osascript`, `pbcopy`, `pbpaste`,
-and `afplay` are required. `sshfs` is checked only for an explicit SSHFS SFTP
-backend; the default native backend needs no extra mount tool. Linux checks include
-`notify-send`, clipboard tools, `sshfs`, and
-mouse input tools.
+files, plus platform desktop tools. Linux checks include `notify-send`,
+clipboard tools, `sshfs`, and mouse input tools. On macOS they include
+`osascript`, `pbcopy`, `pbpaste`, and `afplay`. `sshfs` is checked only for an
+explicit SSHFS SFTP backend; the default native backend needs no extra mount
+tool.
 
 ---
 
@@ -1006,8 +1006,9 @@ is already mounted, the existing mount point is returned without mounting
 again, so repeating the command is a cheap way to re-open the file manager.
 
 `--ro` mounts read-only, so writes and deletions fail locally instead of
-reaching the phone. `[sftp] read_only` defaults to `true` on macOS until
-real-device writes are verified; Linux keeps its previous writable default.
+reaching the phone. Linux keeps the previous writable default for
+`[sftp] read_only`; on macOS it defaults to `true` until real-device writes
+are verified.
 `--no-ro` or `read_only = false` enables writes on macOS. Uploads stream to a
 temporary sibling and replace the destination only after a successful transfer. Replacing
 an existing file requires atomic rename support from the phone's SFTP server;
@@ -1015,8 +1016,8 @@ otherwise the upload fails and preserves the original. A mode cannot be changed
 on an existing mount, so unmount first to switch. Writable mode has not yet
 completed broad real-device testing.
 
-`[sftp] backend` accepts `auto`, `native`, or `sshfs`. `auto` selects native
-WebDAV mounting on macOS and SSHFS on Linux. `native` is macOS-only; `sshfs`
+`[sftp] backend` accepts `auto`, `native`, or `sshfs`. `auto` selects SSHFS
+on Linux and native WebDAV mounting on macOS. `native` is macOS-only; `sshfs`
 selects the legacy SSHFS mount path explicitly.
 
 The native backend pins the phone's SSH host key per paired device in
