@@ -223,7 +223,7 @@ persisted to `devices.json` (`ID`, `Name`, `Type`, `State`, `CertFP`,
 
 ## Comment Policy
 
-**Explain why, never what.** A comment whose deletion loses no information should be deleted.
+**Explain why, never what.** Comments belong on the function or declaration they describe, and only when they are useful: a comment whose deletion loses no information is a defect and should be deleted. Inline comments are only for a Required reason that lives at that exact spot; free-floating commentary blocks, section banners and narrated walkthroughs are not wanted.
 
 **Required:**
 - Security rationale: what an attacker gains without a validation, and why an input is rejected.
