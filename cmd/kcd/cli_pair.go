@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -134,7 +135,7 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 				return nil
 			case r := <-resultCh:
 				if r.err != nil {
-					if strings.Contains(r.err.Error(), "timed out") {
+					if errors.Is(r.err, client.ErrTimeout) {
 						fmt.Println("No pair requests yet, still listening… (Ctrl+C to cancel)")
 						continue
 					}

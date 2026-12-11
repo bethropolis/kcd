@@ -15,6 +15,11 @@ import (
 type WatchOptions struct {
 	Filters []string
 	Since   uint64
+	// Handles claims client capabilities (currently only "notifications":
+	// the daemon suppresses its desktop popups while this watch is open
+	// and delivers notification events to it). Refused on the read-only
+	// socket.
+	Handles []string
 }
 
 // Watch subscribes to daemon events and streams them to the given channel.
@@ -24,18 +29,22 @@ func (c *Client) Watch(ctx context.Context, filter []string, ch chan<- events.Ev
 
 // WatchWithOptions subscribes to events using the provided options.
 func (c *Client) WatchWithOptions(ctx context.Context, opts WatchOptions, ch chan<- events.Event) error {
-	return c.WatchSince(ctx, opts.Filters, opts.Since, ch)
+	return c.watch(ctx, opts.Filters, opts.Handles, opts.Since, ch)
 }
 
 // WatchSince resumes a watch after the supplied event sequence when retained.
 func (c *Client) WatchSince(ctx context.Context, filter []string, since uint64, ch chan<- events.Event) error {
+	return c.watch(ctx, filter, nil, since, ch)
+}
+
+func (c *Client) watch(ctx context.Context, filter []string, handles []string, since uint64, ch chan<- events.Event) error {
 	dialer := net.Dialer{}
 	conn, err := dialer.DialContext(ctx, "unix", c.SocketPath)
 	if err != nil {
 		return fmt.Errorf("kcd daemon not running or socket error: %w", err)
 	}
 
-	payload, _ := json.Marshal(ipc.WatchPayload{Events: filter, Since: since})
+	payload, _ := json.Marshal(ipc.WatchPayload{Events: filter, Handles: handles, Since: since})
 	req := ipc.Request{
 		Command: ipc.CmdWatch,
 		Payload: payload,

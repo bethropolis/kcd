@@ -5,12 +5,9 @@ import "errors"
 var (
 	ErrInvalidPayload          = errors.New("invalid payload")
 	ErrDeviceNotFound          = errors.New("device not found")
-	ErrDeviceNotConnected      = errors.New("device not connected")
-	ErrDeviceNotPaired         = errors.New("device not paired")
 	ErrPluginDisabled          = errors.New("plugin disabled")
 	ErrPluginDisabledForDevice = errors.New("plugin disabled for device")
 	ErrTimeout                 = errors.New("timeout")
-	ErrBusy                    = errors.New("busy")
 	ErrNotSupported            = errors.New("not supported")
 	ErrPermissionDenied        = errors.New("permission denied")
 	ErrInternal                = errors.New("internal error")
@@ -26,32 +23,23 @@ type Error struct {
 func (e *Error) Error() string { return e.Message }
 
 func (e *Error) Is(target error) bool {
-	known := map[string]error{
-		"invalid_payload":            eInvalidPayload,
-		"device_not_found":           eDeviceNotFound,
-		"device_not_connected":       eDeviceNotConnected,
-		"device_not_paired":          eDeviceNotPaired,
-		"plugin_disabled":            ePluginDisabled,
-		"plugin_disabled_for_device": ePluginDisabledForDevice,
-		"timeout":                    eTimeout,
-		"busy":                       eBusy,
-		"not_supported":              eNotSupported,
-		"permission_denied":          ePermissionDenied,
-		"internal":                   eInternal,
+	switch e.Code {
+	case "invalid_payload":
+		return target == ErrInvalidPayload
+	case "device_not_found":
+		return target == ErrDeviceNotFound
+	case "plugin_disabled":
+		return target == ErrPluginDisabled
+	case "plugin_disabled_for_device":
+		return target == ErrPluginDisabledForDevice
+	case "timeout":
+		return target == ErrTimeout
+	case "not_supported":
+		return target == ErrNotSupported
+	case "permission_denied":
+		return target == ErrPermissionDenied
+	case "internal":
+		return target == ErrInternal
 	}
-	return known[e.Code] == target
+	return false
 }
-
-var (
-	eInvalidPayload          = ErrInvalidPayload
-	eDeviceNotFound          = ErrDeviceNotFound
-	eDeviceNotConnected      = ErrDeviceNotConnected
-	eDeviceNotPaired         = ErrDeviceNotPaired
-	ePluginDisabled          = ErrPluginDisabled
-	ePluginDisabledForDevice = ErrPluginDisabledForDevice
-	eTimeout                 = ErrTimeout
-	eBusy                    = ErrBusy
-	eNotSupported            = ErrNotSupported
-	ePermissionDenied        = ErrPermissionDenied
-	eInternal                = ErrInternal
-)

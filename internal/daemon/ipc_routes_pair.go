@@ -206,7 +206,7 @@ func (h *pairHandler) handlePairListen() ipc.Response {
 		}
 		return h.pairListenResult(dev, vKey)
 	case <-time.After(timeout):
-		return ipc.Response{OK: false, Error: fmt.Sprintf("timed out waiting for pair request (%s)", timeout)}
+		return ipc.Err(ipc.CodeTimeout, fmt.Sprintf("timed out waiting for pair request (%s)", timeout), nil)
 	}
 }
 

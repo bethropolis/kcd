@@ -78,6 +78,14 @@ func TestDeviceRoutePreamble(t *testing.T) {
 		t.Errorf("unknown device error = %q, want device not found", resp.Error)
 	}
 
+	// Per-device policy denial emits the stable plugin_disabled_for_device code.
+	plugins.SetDevicePluginPolicy(func(_, _ string) bool { return false })
+	resp := deviceRoute(ipc.Request{Payload: payload}, &ipc.DevicePayload{}, devices, plugins, "SMS", okAction)
+	if resp.OK || resp.Code != ipc.CodePluginDisabledDevice {
+		t.Errorf("policy-denied route = %+v, want code %q", resp, ipc.CodePluginDisabledDevice)
+	}
+	plugins.SetDevicePluginPolicy(nil)
+
 	// Empty plugin name skips the lookup for device-only routes.
 	seenNil := false
 	if resp := deviceRoute(ipc.Request{Payload: payload}, &ipc.DevicePayload{}, devices, plugins, "", func(_ *device.Device, pl plugin.Plugin) ipc.Response {

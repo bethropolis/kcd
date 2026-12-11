@@ -139,6 +139,15 @@ func (r *Registry) SetDevicePluginPolicy(policy func(string, string) bool) {
 	r.mu.Unlock()
 }
 
+// DevicePluginEnabled reports whether a plugin is enabled for a device
+// under the installed policy (nil policy allows everything).
+func (r *Registry) DevicePluginEnabled(deviceID, pluginName string) bool {
+	r.mu.RLock()
+	policy := r.devicePluginEnabled
+	r.mu.RUnlock()
+	return policy == nil || policy(deviceID, pluginName)
+}
+
 // NewRegistry creates a new plugin registry.
 func NewRegistry(logger log.Logger) *Registry {
 	return &Registry{

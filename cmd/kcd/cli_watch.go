@@ -3,9 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -23,6 +25,10 @@ var watchCmd = &cli.Command{
 			Name:    "events",
 			Aliases: []string{"e"},
 			Usage:   "Filter events by type (e.g. device.connected, battery.update)",
+		},
+		&cli.StringSliceFlag{
+			Name:  "handles",
+			Usage: "Claim a client capability (e.g. notifications: this watch receives notification events and the daemon suppresses its own popups)",
 		},
 		&cli.BoolFlag{
 			Name:  "json",
@@ -52,8 +58,17 @@ var watchCmd = &cli.Command{
 
 		ch := make(chan events.Event, 64)
 
+		// Resume cursor: reconnects ask the daemon to replay after the
+		// last sequence we actually received, instead of starting over.
+		var lastSeq atomic.Uint64
 		go func() {
 			for ev := range ch {
+				switch {
+				case ev.Type == events.TypeStreamGap:
+					lastSeq.Store(0)
+				case ev.Seq > 0:
+					lastSeq.Store(ev.Seq)
+				}
 				if isJSON {
 					b, _ := json.Marshal(ev)
 					fmt.Println(string(b))
@@ -72,10 +87,14 @@ var watchCmd = &cli.Command{
 			}
 
 			start := time.Now()
-			err := cl.Watch(watchCtx, cmd.StringSlice("events"), ch)
+			err := cl.WatchWithOptions(watchCtx, client.WatchOptions{
+				Filters: cmd.StringSlice("events"),
+				Handles: cmd.StringSlice("handles"),
+				Since:   lastSeq.Load(),
+			}, ch)
 
 			if err != nil {
-				if err == context.Canceled {
+				if errors.Is(err, context.Canceled) {
 					return nil
 				}
 				fmt.Fprintf(os.Stderr, "Daemon disconnected or not running: %v. Reconnecting in %v...\n", err, backoff)

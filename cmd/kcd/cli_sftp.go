@@ -8,6 +8,16 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
+// credentialsWaitMessage reports the daemon's configured credentials wait
+// instead of hardcoding the 20s default.
+func credentialsWaitMessage(cmd *cli.Command) string {
+	secs := 20
+	if cfg, err := loadConfig(cmd); err == nil && cfg.SFTP.CredentialsTimeoutSecs > 0 {
+		secs = cfg.SFTP.CredentialsTimeoutSecs
+	}
+	return fmt.Sprintf("Requesting SFTP credentials from phone (waiting up to %ds)…", secs)
+}
+
 // readOnlyOverride maps --ro/--no-ro onto the client pointer; both absent
 // stays nil (daemon default), never a quiet flip back to writable.
 func readOnlyOverride(cmd *cli.Command) *bool {
@@ -175,7 +185,7 @@ file manager. The default backend is native WebDAV on macOS and sshfs elsewhere.
 				if err != nil {
 					return err
 				}
-				fmt.Println("Requesting SFTP credentials from phone (waiting up to 20s)…")
+				fmt.Println(credentialsWaitMessage(cmd))
 				path, err := cl.SftpMountLocal(cmd.Args().First(), readOnlyOverride(cmd))
 				if err != nil {
 					return err
@@ -237,7 +247,7 @@ Examples:
 					volume = cmd.Args().Get(1)
 				}
 
-				fmt.Println("Requesting SFTP credentials from phone (waiting up to 20s)…")
+				fmt.Println(credentialsWaitMessage(cmd))
 				path, volumes, err := cl.SftpBrowse(cmd.Args().First(), volume, readOnlyOverride(cmd))
 				if err != nil {
 					return err

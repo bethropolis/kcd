@@ -152,14 +152,25 @@ func main() {
 					if err != nil {
 						return err
 					}
+					// Prefer the running daemon's hello: it is the only
+					// source that knows the real IPC command list and
+					// registered plugins. The local-config fallback is
+					// labelled on stderr and reports no commands rather
+					// than inventing them from CLI command names.
+					cl := client.New(cfg.SocketPath)
+					cl.Timeout = 2 * time.Second
+					if hello, herr := cl.Hello(); herr == nil {
+						data, merr := json.MarshalIndent(hello, "", "  ")
+						if merr != nil {
+							return merr
+						}
+						fmt.Println(string(data))
+						return nil
+					}
+					fmt.Fprintln(os.Stderr, "warning: daemon unreachable, showing local configuration capabilities")
 					pluginState := map[string]bool{}
 					for _, name := range []string{"Pair", "Battery", "Clipboard", "Notification", "Share", "RunCommand", "MPRIS", "Ping", "Telephony", "Connectivity", "Mousepad", "SFTP", "FindMyPhone", "LockDevice", "SystemVolume", "SMS", "Contacts", "Presenter", "FindThisDevice", "RemoteSystemVolume", "Digitizer"} {
 						pluginState[name] = cfg.PluginEnabledForDevice("", name)
-					}
-					rootCmd := cmd.Root()
-					commands := make([]string, 0, len(rootCmd.Commands))
-					for _, command := range rootCmd.Commands {
-						commands = append(commands, command.Name)
 					}
 					optInEvents := make([]string, 0, len(events.OptInOnly()))
 					for _, ev := range events.OptInOnly() {
@@ -168,11 +179,11 @@ func main() {
 					data, err := json.MarshalIndent(ipc.HelloResponse{
 						APIVersion:    ipc.APIVersion,
 						DaemonVersion: version,
-						Commands:      commands,
+						Commands:      []string{},
 						Events:        events.AllTypes(),
 						OptInEvents:   optInEvents,
 						Plugins:       pluginState,
-						Features:      []string{"errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas"},
+						Features:      []string{"errorCodes", "keepAlive", "watchResume", "config", "schemas", "watchHandles"},
 					}, "", "  ")
 					if err != nil {
 						return err
