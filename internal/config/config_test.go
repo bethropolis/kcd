@@ -82,11 +82,21 @@ func TestSFTPReadOnlyDefaultPreservesPlatformBehavior(t *testing.T) {
 	}
 }
 
-func TestValidateMacOSBackends(t *testing.T) {
-	cfg := Defaults()
-	cfg.Backends.Notify = "osascript"
-	if err := cfg.Validate(); err != nil {
-		t.Fatalf("Validate rejected macOS backends: %v", err)
+func TestValidateNotifyBackendIsOSAware(t *testing.T) {
+	if err := validateNotifyBackend("darwin", "osascript"); err != nil {
+		t.Fatalf("darwin osascript rejected: %v", err)
+	}
+	if err := validateNotifyBackend("linux", "notify-send"); err != nil {
+		t.Fatalf("linux notify-send rejected: %v", err)
+	}
+	if err := validateNotifyBackend("linux", "osascript"); err == nil {
+		t.Fatal("osascript accepted on linux")
+	}
+	if err := validateNotifyBackend("darwin", "notify-send"); err == nil {
+		t.Fatal("notify-send accepted on darwin")
+	}
+	if err := validateNotifyBackend("linux", "bogus"); err == nil {
+		t.Fatal("bogus backend accepted")
 	}
 }
 

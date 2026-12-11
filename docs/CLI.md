@@ -151,11 +151,15 @@ is not running (the daemon-running check will show as failed).
     kcd doctor
 
 Checks include daemon reachability, discovery ports, config and certificate
-files, plus platform desktop tools. Linux checks include `notify-send`,
-clipboard tools, `sshfs`, and mouse input tools. On macOS they include
-`osascript`, `pbcopy`, `pbpaste`, and `afplay`. `sshfs` is checked only for an
-explicit SSHFS SFTP backend; the default native backend needs no extra mount
-tool.
+files, plus the exact desktop tools the enabled plugins invoke. Linux checks
+include `notify-send`, `wl-copy`/`wl-paste` or `xclip`, `sshfs` when the SFTP
+backend needs it, mouse input tools, audio tools, and `loginctl`. On macOS
+they include `osascript`, `pbcopy`, `pbpaste`, and `afplay`, plus a probe
+that the download directory is writable (TCC can deny a LaunchAgent access
+to `~/Downloads` — grant Full Disk Access or set `download_dir` elsewhere).
+Synthetic input on macOS additionally requires Accessibility permission for
+the context the daemon runs in. `sshfs` is checked only for an explicit
+SSHFS SFTP backend; the default native backend needs no extra mount tool.
 
 ---
 

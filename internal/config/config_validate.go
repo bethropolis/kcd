@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"runtime"
 	"strings"
 	"time"
 
@@ -27,8 +28,8 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: hook %q durations cannot be negative", event)
 		}
 	}
-	if c.Backends.Notify != "auto" && c.Backends.Notify != "notify-send" && c.Backends.Notify != "dbus" && c.Backends.Notify != "osascript" && c.Backends.Notify != "none" {
-		return fmt.Errorf("config: invalid notify backend %q", c.Backends.Notify)
+	if err := validateNotifyBackend(runtime.GOOS, c.Backends.Notify); err != nil {
+		return err
 	}
 	// Interactive prompts were removed rather than left silently behaving
 	// as auto-accept; reject the old value with guidance instead.
@@ -92,4 +93,25 @@ func (c *Config) Validate() error {
 	}
 
 	return nil
+}
+
+// validateNotifyBackend checks the notify backend against the platform:
+// a Linux tool name in a macOS config (or osascript on Linux) would pass
+// a platform-blind validation and then silently no-op at runtime.
+func validateNotifyBackend(goos, backend string) error {
+	switch backend {
+	case "auto", "none":
+		return nil
+	}
+	if goos == "darwin" {
+		if backend == "osascript" {
+			return nil
+		}
+		return fmt.Errorf("config: invalid notify backend %q for macOS (expected auto, osascript, none)", backend)
+	}
+	switch backend {
+	case "notify-send", "dbus":
+		return nil
+	}
+	return fmt.Errorf("config: invalid notify backend %q", backend)
 }

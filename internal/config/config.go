@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -221,7 +222,9 @@ func (c *Config) normalizeDurationAliases() {
 
 func configFiles(path string) []string {
 	var files []string
-	if path == DefaultConfigPath() {
+	// System-wide drop-ins are a Linux packaging concept; on macOS /etc is
+	// private/etc and must not be read unconditionally.
+	if path == DefaultConfigPath() && runtime.GOOS == "linux" {
 		files = append(files, "/etc/kcd/kcd.toml")
 		files = append(files, tomlFiles("/etc/kcd/kcd.toml.d")...)
 	}

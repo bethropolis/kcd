@@ -25,25 +25,29 @@ func TestPortChecksUseConfiguredPort(t *testing.T) {
 func TestDarwinDesktopDependencies(t *testing.T) {
 	available := map[string]bool{"osascript": true, "pbcopy": true, "pbpaste": true, "afplay": true}
 	cfg := config.Defaults()
+	cfg.DownloadDir = t.TempDir()
 	checks := desktopDependencyChecks("darwin", false, cfg, func(name string) (string, error) {
 		if available[name] {
 			return "/usr/bin/" + name, nil
 		}
 		return "", errors.New("missing")
 	})
-	if len(checks) != 4 {
-		t.Fatalf("got %d dependency checks, want 4 without an SSHFS backend: %+v", len(checks), checks)
+	if len(checks) != 5 {
+		t.Fatalf("got %d dependency checks, want 5 without an SSHFS backend: %+v", len(checks), checks)
 	}
 	for _, check := range checks[:4] {
 		if !check.Pass || check.Optional {
 			t.Errorf("required macOS dependency check = %+v", check)
 		}
 	}
+	if !checks[4].Pass || checks[4].Name != "download dir writable" {
+		t.Errorf("download dir check = %+v, want passing writable probe", checks[4])
+	}
 	cfg.SFTP.Backend = "sshfs"
 	sshfs := desktopDependencyChecks("darwin", false, cfg, func(name string) (string, error) {
 		return "", errors.New("missing")
 	})
-	if len(sshfs) != 5 || sshfs[4].Pass || !sshfs[4].Optional || !strings.Contains(sshfs[4].Detail, "macFUSE") {
+	if len(sshfs) != 6 || sshfs[4].Pass || !sshfs[4].Optional || !strings.Contains(sshfs[4].Detail, "macFUSE") {
 		t.Errorf("explicit SSHFS dependency check = %+v", sshfs)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/pem"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/bluetooth"
@@ -81,6 +82,10 @@ func certificatePEM(der []byte) string {
 // not prevent the LAN transport from starting, so callers log and continue.
 func startBluetooth(ctx context.Context, env *transportEnv, certificate string) error {
 	if !env.cfg.Bluetooth.Enabled {
+		return nil
+	}
+	if runtime.GOOS == "darwin" {
+		env.logger.Warn("bluetooth: BlueZ transport is Linux-only; bluetooth.enabled is ignored on macOS")
 		return nil
 	}
 	mgr, err := bluetooth.NewManager(

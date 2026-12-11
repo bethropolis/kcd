@@ -52,6 +52,23 @@ func Run(configPath string) []Check {
 	return checks
 }
 
+// checkDownloadDirWritable probes the download dir with a temp file:
+// macOS TCC can deny a LaunchAgent access to ~/Downloads even though the
+// directory exists, which would fail every share receive.
+func checkDownloadDirWritable(dir string) Check {
+	name := "download dir writable"
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return Check{Name: name, Optional: true, Detail: "cannot create " + dir + " (macOS TCC may block Downloads; grant Full Disk Access or set download_dir elsewhere)"}
+	}
+	tmp, err := os.CreateTemp(dir, ".kcd-doctor-*")
+	if err != nil {
+		return Check{Name: name, Optional: true, Detail: dir + " is not writable by this process (macOS TCC may block Downloads; grant Full Disk Access or set download_dir elsewhere)"}
+	}
+	_ = tmp.Close()
+	_ = os.Remove(tmp.Name())
+	return Check{Name: name, Pass: true}
+}
+
 func sftpBackendOf(cfg *config.Config) string {
 	if cfg.SFTP.Backend == "" {
 		return "auto"
@@ -98,6 +115,9 @@ func desktopDependencyChecks(goos string, wayland bool, cfg *config.Config, look
 		}
 		if plugins.SFTP && sftpBackendOf(cfg) == "sshfs" {
 			checks = append(checks, check("sshfs (SFTP)", "sshfs", "install a macFUSE-compatible sshfs and macFUSE", true))
+		}
+		if plugins.Share {
+			checks = append(checks, checkDownloadDirWritable(cfg.DownloadDir))
 		}
 		return checks
 	}
