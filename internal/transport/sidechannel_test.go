@@ -132,6 +132,26 @@ func TestDialSidechannelPinMismatch(t *testing.T) {
 	t.Logf("rejected as expected: %v", err)
 }
 
+// TestDialSidechannelEmptyPinFailsClosed verifies an empty expected
+// fingerprint is rejected before any dial unless AllowUnpinned is explicit.
+func TestDialSidechannelEmptyPinFailsClosed(t *testing.T) {
+	tlsCert, err := cert.GenerateSelfSigned("sidechannel_unpinned_device")
+	if err != nil {
+		t.Fatalf("generate cert: %v", err)
+	}
+	tlsConfig := cert.TLSConfig(tlsCert)
+
+	start := time.Now()
+	_, err = DialSidechannel(context.Background(), net.ParseIP("127.0.0.1"), 1, tlsConfig, "", log.Nop(), SidechannelOptions{Timeout: 5 * time.Second})
+	if err == nil {
+		t.Fatal("expected empty-pin rejection, got nil error")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("empty-pin rejection was not pre-dial: took %v (err %v)", elapsed, err)
+	}
+	t.Logf("rejected pre-dial as expected: %v", err)
+}
+
 // TestDialSidechannelSetupTimeout verifies the timeout bounds connection
 // establishment: a peer that accepts TCP but never completes the TLS
 // handshake must surface an error within roughly the configured budget.
@@ -170,7 +190,7 @@ func TestDialSidechannelSetupTimeout(t *testing.T) {
 	port, _ := strconv.Atoi(portStr)
 
 	start := time.Now()
-	_, err = DialSidechannel(context.Background(), net.ParseIP(host), port, tlsConfig, "", log.Nop(), SidechannelOptions{Timeout: 500 * time.Millisecond})
+	_, err = DialSidechannel(context.Background(), net.ParseIP(host), port, tlsConfig, "", log.Nop(), SidechannelOptions{Timeout: 500 * time.Millisecond, AllowUnpinned: true})
 	elapsed := time.Since(start)
 
 	if err == nil {

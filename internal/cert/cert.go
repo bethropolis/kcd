@@ -160,8 +160,8 @@ func Fingerprint(cert *x509.Certificate) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// PinnedFingerprint returns the pinned peer cert's hex fingerprint, or ""
-// when unavailable (unpaired/legacy): callers log and proceed unverified.
+// PinnedFingerprint returns the peer cert's hex fingerprint, or "" when
+// unavailable: side-channel dials then fail closed (see VerifySideChannelPeer).
 func PinnedFingerprint(peer *x509.Certificate) string {
 	if peer == nil {
 		return ""
@@ -180,13 +180,15 @@ func MatchesDeviceID(peer *x509.Certificate, deviceID string) bool {
 }
 
 // VerifySideChannelPeer checks the side-channel cert against the pinned
-// fingerprint; empty expected skips verification so unpaired devices work.
+// fingerprint. An empty expected fingerprint fails closed: the CN alone is
+// mintable by anyone with a self-signed cert, so skipping the pin check
+// would authenticate nothing.
 func VerifySideChannelPeer(state tls.ConnectionState, expectedFP string) error {
 	if len(state.PeerCertificates) == 0 {
 		return fmt.Errorf("cert: side-channel peer presented no certificate")
 	}
 	if expectedFP == "" {
-		return nil
+		return fmt.Errorf("cert: side-channel peer fingerprint is required")
 	}
 	if actual := Fingerprint(state.PeerCertificates[0]); !strings.EqualFold(actual, expectedFP) {
 		return fmt.Errorf("cert: side-channel peer fingerprint mismatch")

@@ -28,6 +28,9 @@ func ListenSidechannel(ctx context.Context, portMin, portMax int) (net.Listener,
 // AcceptAndSend authenticates a peer and streams a file over a side-channel.
 func AcceptAndSend(ln net.Listener, path string, tlsConfig *tls.Config, expectedID, expectedFP string, timeout time.Duration, onProgress func(int64, int64), logger log.Logger, portMin, portMax int, options ...SidechannelOptions) error {
 	defer ln.Close()
+	if expectedFP == "" && !allowUnpinned(options) {
+		return fmt.Errorf("transport: no pinned peer fingerprint, refusing unverified side-channel")
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	go func() { <-ctx.Done(); _ = ln.Close() }()

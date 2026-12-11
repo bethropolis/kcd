@@ -186,8 +186,8 @@ func TestVerifySideChannelPeer(t *testing.T) {
 	if err := VerifySideChannelPeer(state, Fingerprint(otherCert)); err == nil {
 		t.Error("mismatched fingerprint accepted")
 	}
-	if err := VerifySideChannelPeer(state, ""); err != nil {
-		t.Errorf("empty expected fingerprint should skip verification: %v", err)
+	if err := VerifySideChannelPeer(state, ""); err == nil {
+		t.Error("empty expected fingerprint accepted, want fail-closed error")
 	}
 	if err := VerifySideChannelPeer(tls.ConnectionState{}, fp); err == nil {
 		t.Error("missing peer certificate accepted")
