@@ -92,6 +92,22 @@ func TestValidateMacOSBackends(t *testing.T) {
 	}
 }
 
+func TestValidateRejectsHookPlaceholderExecutable(t *testing.T) {
+	cfg := Defaults()
+	cfg.Hooks = map[string]HookConfig{
+		"battery.threshold": {Command: []string{"{payload.cmd}", "arg"}},
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected placeholder executable to be rejected")
+	}
+	cfg.Hooks = map[string]HookConfig{
+		"battery.threshold": {Command: []string{"notify-send", "{payload.title}"}},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate rejected placeholder in argument: %v", err)
+	}
+}
+
 func TestValidateRejectsNameThatSanitizesEmpty(t *testing.T) {
 	cfg := Defaults()
 	cfg.DeviceName = "!!!"

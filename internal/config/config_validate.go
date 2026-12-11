@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/protocol"
@@ -18,6 +19,9 @@ func (c *Config) Validate() error {
 	for event, hook := range c.Hooks {
 		if event == "" || len(hook.Command) == 0 || hook.Command[0] == "" {
 			return fmt.Errorf("config: hook %q must have a command", event)
+		}
+		if strings.Contains(hook.Command[0], "{") {
+			return fmt.Errorf("config: hook %q executable must be a literal path or name, not a placeholder", event)
 		}
 		if hook.Timeout < 0 || hook.Debounce < 0 {
 			return fmt.Errorf("config: hook %q durations cannot be negative", event)
