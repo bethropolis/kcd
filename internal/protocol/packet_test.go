@@ -197,6 +197,28 @@ func TestReadPacket_LargeContactsSync(t *testing.T) {
 	}
 }
 
+func TestReadPacketMalformedIsSentinel(t *testing.T) {
+	for _, input := range []string{"not json\n", "\n", `{"id":}` + "\n"} {
+		r := bufio.NewReader(strings.NewReader(input))
+		if _, err := ReadPacket(r); !errors.Is(err, ErrMalformedPacket) {
+			t.Errorf("input %q: err = %v, want ErrMalformedPacket", input, err)
+		}
+	}
+	// The malformed line is consumed: the next packet still reads cleanly.
+	r := bufio.NewReader(strings.NewReader("garbage\n" + `{"id":7,"type":"test","body":{}}` + "\n"))
+	if _, err := ReadPacket(r); !errors.Is(err, ErrMalformedPacket) {
+		t.Fatalf("first read err = %v, want ErrMalformedPacket", err)
+	}
+	pkt, err := ReadPacket(r)
+	if err != nil {
+		t.Fatalf("second read failed: %v", err)
+	}
+	defer ReleasePacket(pkt)
+	if pkt.ID != 7 || pkt.Type != "test" {
+		t.Errorf("second packet = %+v, want id 7 type test", pkt)
+	}
+}
+
 func TestPacketPool(t *testing.T) {
 	pkt := AcquirePacket()
 	pkt.ID = 999

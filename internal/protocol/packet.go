@@ -26,6 +26,10 @@ const MaxIdentityPacketSize = 512 * 1024
 // The reader has discarded the rest of that line and can continue safely.
 var ErrPacketTooLarge = errors.New("protocol: packet too large")
 
+// ErrMalformedPacket indicates a complete line that is not valid packet JSON.
+// The line is consumed, so the reader can drop it and continue safely.
+var ErrMalformedPacket = errors.New("protocol: malformed packet")
+
 // Packet represents a single KDE Connect packet on the wire.
 // Body is kept as json.RawMessage so the router never unmarshals plugin payloads.
 type Packet struct {
@@ -123,13 +127,13 @@ func ReadPacketBounded(r *bufio.Reader, max int) (*Packet, error) {
 	}
 
 	if len(line) == 0 {
-		return nil, fmt.Errorf("protocol: empty packet")
+		return nil, fmt.Errorf("%w: empty packet", ErrMalformedPacket)
 	}
 
 	pkt := AcquirePacket()
 	if err := json.Unmarshal(line, pkt); err != nil {
 		ReleasePacket(pkt)
-		return nil, fmt.Errorf("protocol: unmarshal: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrMalformedPacket, err)
 	}
 
 	return pkt, nil

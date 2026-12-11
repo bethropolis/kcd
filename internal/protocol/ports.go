@@ -5,7 +5,6 @@ package protocol
 const (
 	DefaultTCPPort       = 1716
 	DefaultDiscoveryPort = 1716
-	DiscoveryPort        = DefaultDiscoveryPort
 
 	TCPPortMin = 1716
 	TCPPortMax = 1764

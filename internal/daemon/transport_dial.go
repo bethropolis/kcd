@@ -4,8 +4,8 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"fmt"
 	"net"
+	"strconv"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
@@ -20,6 +20,12 @@ import (
 // out-of-range come from malformed or hostile packets (":0" must never dial).
 func validDialPort(port int) bool {
 	return port > 0 && port <= 65535
+}
+
+// dialTargetAddr formats the dial address; JoinHostPort brackets IPv6
+// literals, which a plain "%s:%d" would produce as "::1:1716".
+func dialTargetAddr(ip net.IP, port int) string {
+	return net.JoinHostPort(ip.String(), strconv.Itoa(port))
 }
 
 // DialDevice connects to a device at IP:port, skipping dials inside the
@@ -53,7 +59,7 @@ func (env *transportEnv) Dial(ctx context.Context, targetIP net.IP, targetPort i
 			return
 		}
 	}
-	addr := fmt.Sprintf("%s:%d", targetIP, targetPort)
+	addr := dialTargetAddr(targetIP, targetPort)
 	env.logger.Debug("dialing discovered device", log.String("device_id", targetID), log.String("addr", addr))
 
 	dialer := &net.Dialer{

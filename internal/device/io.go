@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"net"
-	"strings"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/log"
@@ -74,7 +73,7 @@ func (d *Device) readLoop(ctx context.Context, conn *transport.Conn) {
 				d.logger.Warn("dropping oversized packet, keeping connection", log.Error(err))
 				continue
 			}
-			if strings.Contains(err.Error(), "protocol: unmarshal:") {
+			if errors.Is(err, protocol.ErrMalformedPacket) {
 				d.logger.Warn("dropping malformed packet, keeping connection", log.Error(err))
 				continue
 			}
