@@ -99,6 +99,19 @@ jobs:
         run: |
           go build -trimpath -ldflags="-s -w" -o /dev/null ./cmd/kcd
 
+      # The armv7 build above compiles only ./cmd/kcd; vet cross-compiles
+      # every package including tests so arm-only compile breaks in test
+      # files (e.g. the input_event layout guard) cannot slip through.
+      - name: Vet all packages (armv7)
+        if: matrix.goarch == 'arm'
+        env:
+          GOOS: linux
+          GOARCH: arm
+          GOARM: "7"
+          CGO_ENABLED: "0"
+        run: |
+          go vet ./...
+
   goreleaser-check:
     name: GoReleaser config check
     runs-on: ubuntu-latest

@@ -11,8 +11,12 @@ permissions:
 
 jobs:
   macos-test:
-    name: macOS release verification
-    runs-on: macos-15
+    name: macOS release verification (${{ matrix.runner }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
     steps:
       - name: Checkout
         uses: actions/checkout@v4
