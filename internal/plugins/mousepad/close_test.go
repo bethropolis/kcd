@@ -2,29 +2,29 @@ package mousepad
 
 import (
 	"testing"
-
-	"github.com/bendahl/uinput"
 )
 
 type fakeMouse struct {
-	uinput.Mouse
 	closed bool
 }
 
-func (m *fakeMouse) Close() error {
-	m.closed = true
-	return nil
-}
+func (m *fakeMouse) Move(_, _ int32) error       { return nil }
+func (m *fakeMouse) LeftClick() error            { return nil }
+func (m *fakeMouse) RightClick() error           { return nil }
+func (m *fakeMouse) MiddleClick() error          { return nil }
+func (m *fakeMouse) LeftPress() error            { return nil }
+func (m *fakeMouse) LeftRelease() error          { return nil }
+func (m *fakeMouse) Wheel(_ bool, _ int32) error { return nil }
+func (m *fakeMouse) Close() error                { m.closed = true; return nil }
 
 type fakeKeyboard struct {
-	uinput.Keyboard
 	closed bool
 }
 
-func (k *fakeKeyboard) Close() error {
-	k.closed = true
-	return nil
-}
+func (k *fakeKeyboard) KeyPress(int) error { return nil }
+func (k *fakeKeyboard) KeyDown(int) error  { return nil }
+func (k *fakeKeyboard) KeyUp(int) error    { return nil }
+func (k *fakeKeyboard) Close() error       { k.closed = true; return nil }
 
 func TestCloseReleasesUinputDevices(t *testing.T) {
 	p := &MousepadPlugin{}

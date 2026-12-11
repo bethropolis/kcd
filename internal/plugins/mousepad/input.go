@@ -2,20 +2,12 @@ package mousepad
 
 import (
 	"context"
-	"encoding/binary"
-	"errors"
-	"fmt"
-	"io"
-	"net"
-	"os"
-	"strconv"
-	"strings"
-	"syscall"
-	"time"
-
-	"github.com/bendahl/uinput"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/macinput"
+	"io"
+	"strconv"
+	"strings"
+	"time"
 )
 
 func (p *MousepadPlugin) handleMove(body MousepadBody) {
@@ -130,16 +122,16 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 
 	if p.useUinput {
 		if body.Ctrl {
-			p.keyboard.KeyDown(uinput.KeyLeftctrl)
+			p.keyboard.KeyDown(keyLeftctrl)
 		}
 		if body.Alt {
-			p.keyboard.KeyDown(uinput.KeyLeftalt)
+			p.keyboard.KeyDown(keyLeftalt)
 		}
 		if body.Shift {
-			p.keyboard.KeyDown(uinput.KeyLeftshift)
+			p.keyboard.KeyDown(keyLeftshift)
 		}
 		if body.Super {
-			p.keyboard.KeyDown(uinput.KeyLeftmeta)
+			p.keyboard.KeyDown(keyLeftmeta)
 		}
 	}
 
@@ -179,16 +171,16 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 
 	if p.useUinput {
 		if body.Super {
-			p.keyboard.KeyUp(uinput.KeyLeftmeta)
+			p.keyboard.KeyUp(keyLeftmeta)
 		}
 		if body.Shift {
-			p.keyboard.KeyUp(uinput.KeyLeftshift)
+			p.keyboard.KeyUp(keyLeftshift)
 		}
 		if body.Alt {
-			p.keyboard.KeyUp(uinput.KeyLeftalt)
+			p.keyboard.KeyUp(keyLeftalt)
 		}
 		if body.Ctrl {
-			p.keyboard.KeyUp(uinput.KeyLeftctrl)
+			p.keyboard.KeyUp(keyLeftctrl)
 		}
 	}
 }
@@ -319,72 +311,6 @@ func (p *MousepadPlugin) handleYdotoolMove(dx, dy float64) {
 	dxStr := strconv.FormatFloat(dx, 'f', 0, 64)
 	dyStr := strconv.FormatFloat(dy, 'f', 0, 64)
 	p.runCmd("ydotool", "mousemove", "-x", dxStr, "-y", dyStr)
-}
-
-const (
-	evSyn     = 0x00
-	evRel     = 0x02
-	relX      = 0x00
-	relY      = 0x01
-	synReport = 0
-)
-
-const ydotoolWriteTimeout = 500 * time.Millisecond
-
-type linuxInputEvent struct {
-	Time  syscall.Timeval
-	Type  uint16
-	Code  uint16
-	Value int32
-}
-
-func findYdotoolSocket() string {
-	if s := os.Getenv("YDOTOOL_SOCKET"); s != "" {
-		return s
-	}
-	uid := os.Getuid()
-	userSock := fmt.Sprintf("/run/user/%d/.ydotool_socket", uid)
-	if _, err := os.Stat(userSock); err == nil {
-		return userSock
-	}
-	if _, err := os.Stat("/tmp/.ydotool_socket"); err == nil {
-		return "/tmp/.ydotool_socket"
-	}
-	return ""
-}
-
-func (p *MousepadPlugin) sendYdotoolSocketMove(dx, dy int32) error {
-	p.ydotoolMu.Lock()
-	defer p.ydotoolMu.Unlock()
-
-	if p.ydotoolConn == nil {
-		sock := findYdotoolSocket()
-		if sock == "" {
-			return errors.New("ydotool socket not found")
-		}
-		d := net.Dialer{Timeout: 500 * time.Millisecond}
-		conn, err := d.DialContext(p.ctx, "unix", sock)
-		if err != nil {
-			return err
-		}
-		p.ydotoolConn = conn
-	}
-
-	events := [3]linuxInputEvent{
-		{Type: evRel, Code: relX, Value: dx},
-		{Type: evRel, Code: relY, Value: dy},
-		{Type: evSyn, Code: synReport, Value: 0},
-	}
-
-	// Bound the write like the dial: a wedged ydotool daemon must not pin
-	// the worker (and with it Close) forever.
-	_ = p.ydotoolConn.SetWriteDeadline(time.Now().Add(ydotoolWriteTimeout))
-	if err := binary.Write(p.ydotoolConn, binary.LittleEndian, events); err != nil {
-		_ = p.ydotoolConn.Close()
-		p.ydotoolConn = nil
-		return err
-	}
-	return nil
 }
 
 func (p *MousepadPlugin) runCmd(name string, arg ...string) {

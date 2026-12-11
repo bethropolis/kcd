@@ -2,13 +2,11 @@ package mousepad
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net"
 	"sync"
 	"sync/atomic"
 
-	"github.com/bendahl/uinput"
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/sysexec"
@@ -33,8 +31,8 @@ type MousepadPlugin struct {
 	ydotoolMu   sync.Mutex
 	ydotoolConn net.Conn
 
-	mouse    uinput.Mouse
-	keyboard uinput.Keyboard
+	mouse    mouseDevice
+	keyboard keyboardDevice
 
 	queueMu   sync.Mutex
 	queue     []MousepadBody
@@ -49,21 +47,25 @@ type MousepadPlugin struct {
 
 var _ io.Closer = (*MousepadPlugin)(nil)
 
-func (p *MousepadPlugin) initUinput() error {
-	m, err := uinput.CreateMouse("/dev/uinput", []byte("kcd-mouse"))
-	if err != nil {
-		return fmt.Errorf("create mouse: %w", err)
-	}
-	p.mouse = m
+// mouseDevice and keyboardDevice are the uinput device surfaces the
+// plugin uses. The Linux implementations come from bendahl/uinput behind
+// build tags (uinput_linux.go); off Linux the fields stay nil.
+type mouseDevice interface {
+	Move(x, y int32) error
+	LeftClick() error
+	RightClick() error
+	MiddleClick() error
+	LeftPress() error
+	LeftRelease() error
+	Wheel(horizontal bool, delta int32) error
+	Close() error
+}
 
-	k, err := uinput.CreateKeyboard("/dev/uinput", []byte("kcd-keyboard"))
-	if err != nil {
-		m.Close()
-		return fmt.Errorf("create keyboard: %w", err)
-	}
-	p.keyboard = k
-
-	return nil
+type keyboardDevice interface {
+	KeyPress(key int) error
+	KeyDown(key int) error
+	KeyUp(key int) error
+	Close() error
 }
 
 // MousepadBody represents the exact spec Android sends.

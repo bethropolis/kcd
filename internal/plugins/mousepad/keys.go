@@ -1,73 +1,69 @@
 package mousepad
 
-import (
-	"github.com/bendahl/uinput"
-)
-
 func mapUinputKey(k int) int {
 	switch k {
 	case 1:
-		return uinput.KeyBackspace
+		return keyBackspace
 	case 2:
-		return uinput.KeyTab
+		return keyTab
 	case 3, 12:
-		return uinput.KeyEnter
+		return keyEnter
 	case 4:
-		return uinput.KeyLeft
+		return keyLeft
 	case 5:
-		return uinput.KeyUp
+		return keyUp
 	case 6:
-		return uinput.KeyRight
+		return keyRight
 	case 7:
-		return uinput.KeyDown
+		return keyDown
 	case 8:
-		return uinput.KeyPageup
+		return keyPageup
 	case 9:
-		return uinput.KeyPagedown
+		return keyPagedown
 	case 10:
-		return uinput.KeyHome
+		return keyHome
 	case 11:
-		return uinput.KeyEnd
+		return keyEnd
 	case 13:
-		return uinput.KeyDelete
+		return keyDelete
 	case 14:
-		return uinput.KeyEsc
+		return keyEsc
 	case 15:
-		return uinput.KeySysrq
+		return keySysrq
 	case 16:
-		return uinput.KeyScrolllock
+		return keyScrolllock
 	case 17:
-		return uinput.KeyLeftctrl
+		return keyLeftctrl
 	case 18:
-		return uinput.KeyLeftalt
+		return keyLeftalt
 	case 19:
-		return uinput.KeyLeftshift
+		return keyLeftshift
 	case 20:
-		return uinput.KeyLeftmeta
+		return keyLeftmeta
 	case 21:
-		return uinput.KeyF1
+		return keyF1
 	case 22:
-		return uinput.KeyF2
+		return keyF2
 	case 23:
-		return uinput.KeyF3
+		return keyF3
 	case 24:
-		return uinput.KeyF4
+		return keyF4
 	case 25:
-		return uinput.KeyF5
+		return keyF5
 	case 26:
-		return uinput.KeyF6
+		return keyF6
 	case 27:
-		return uinput.KeyF7
+		return keyF7
 	case 28:
-		return uinput.KeyF8
+		return keyF8
 	case 29:
-		return uinput.KeyF9
+		return keyF9
 	case 30:
-		return uinput.KeyF10
+		return keyF10
 	case 31:
-		return uinput.KeyF11
+		return keyF11
 	case 32:
-		return uinput.KeyF12
+		return keyF12
 	default:
 		return -1
 	}
