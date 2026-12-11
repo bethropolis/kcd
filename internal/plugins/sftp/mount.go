@@ -17,6 +17,7 @@ import (
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/sysexec"
 )
 
 // sshUserPattern allows generated Android SFTP usernames while rejecting
@@ -310,7 +311,10 @@ func (p *SftpPlugin) autoOpen(browsePath string) {
 		cmd = defaultOpenCommand()
 	}
 	go func() {
-		if err := exec.CommandContext(context.Background(), cmd, browsePath).Start(); err != nil {
+		// StartDetached escapes the daemon's service cgroup on systemd
+		// hosts: a file manager is far heavier than the daemon's
+		// TasksMax/MemoryMax budget allows for.
+		if err := sysexec.StartDetached(context.Background(), cmd, browsePath); err != nil {
 			p.logger.Debug("auto-open failed", log.String("command", cmd), log.Error(err))
 		}
 	}()
