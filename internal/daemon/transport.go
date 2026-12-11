@@ -267,7 +267,6 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 	}
 	go udpListener.Run(ctx)
 
-	// Accept loop
 	go func() {
 		var acceptBackoff netutil.ErrorBackoff
 		for {

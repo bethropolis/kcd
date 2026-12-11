@@ -85,13 +85,11 @@ func LoadOrGenerate(certFile, keyFile, deviceID string) (*tls.Certificate, error
 		return nil, fmt.Errorf("cert: load existing %s: %w", certFile, err)
 	}
 
-	// Generate new
 	newCert, err := GenerateSelfSigned(deviceID)
 	if err != nil {
 		return nil, err
 	}
 
-	// Need to write the raw bytes to disk
 	certBlock := &pem.Block{Type: "CERTIFICATE", Bytes: newCert.Certificate[0]}
 	keyBytes, err := x509.MarshalPKCS8PrivateKey(newCert.PrivateKey)
 	if err != nil {

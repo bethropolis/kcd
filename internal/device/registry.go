@@ -54,7 +54,7 @@ func (r *Registry) List() []*Device {
 	var list []*Device
 	r.devices.Range(func(_, value any) bool {
 		list = append(list, value.(*Device))
-		return true // continue
+		return true
 	})
 	return list
 }
@@ -84,7 +84,7 @@ func (r *Registry) AllPairedDevicesConnected() bool {
 			hasPaired = true
 			if !dev.IsConnected() {
 				allConnected = false
-				return false // break early
+				return false
 			}
 		}
 		return true

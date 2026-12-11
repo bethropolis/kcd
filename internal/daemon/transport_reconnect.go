@@ -47,19 +47,16 @@ func (env *transportEnv) ReconnectWithBackoff(ctx context.Context, dev *device.D
 	)
 
 	for {
-		// Stop if the daemon is shutting down.
 		if ctx.Err() != nil {
 			return
 		}
 
-		// Stop if the device was unpaired while we were waiting.
 		if dev.State() != device.StatePaired {
 			logger.Debug("auto-reconnect: device no longer paired, stopping",
 				log.String("device_id", dev.ID()))
 			return
 		}
 
-		// Stop if the device already reconnected (inbound connection from phone).
 		if dev.IsConnected() {
 			logger.Debug("auto-reconnect: device already connected, stopping",
 				log.String("device_id", dev.ID()))

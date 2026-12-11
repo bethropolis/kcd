@@ -20,8 +20,6 @@ func registerMprisRoutes(handler *ipc.Handler, devices *device.Registry, plugins
 
 			targetDeviceID := p.DeviceID
 			if targetDeviceID == "" {
-				// Pick the first connected device that has cached MPRIS state,
-				// falling back to any connected device.
 				devs := devices.List()
 				for _, d := range devs {
 					if d.IsConnected() && mprisPl.RemoteState(d.ID()) != nil {
@@ -47,7 +45,6 @@ func registerMprisRoutes(handler *ipc.Handler, devices *device.Registry, plugins
 				return ipc.Response{OK: false, Error: fmt.Sprintf("device %s not found", targetDeviceID)}
 			}
 
-			// Auto-detect player from cached remote state if not specified
 			player := p.Player
 			if player == "" {
 				if state := mprisPl.RemoteState(targetDeviceID); state != nil {

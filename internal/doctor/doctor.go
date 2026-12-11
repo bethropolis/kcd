@@ -27,26 +27,18 @@ type Check struct {
 func Run() []Check {
 	checks := []Check{}
 
-	// daemon running
 	daemonCheck := checkDaemon()
 	checks = append(checks, daemonCheck)
 
 	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", configuredSFTPBackend(), exec.LookPath)...)
 
-	// port 1716/udp open (discovery port is always 1716)
 	checks = append(checks, checkUDPPort(daemonCheck.Pass, protocol.DefaultDiscoveryPort))
 
-	// port <tcp_port>/tcp open
 	tcpPort := configuredTCPPort()
 	checks = append(checks, checkTCPPort(daemonCheck.Pass, tcpPort))
 
-	// config file readable
 	checks = append(checks, checkConfigFile())
-
-	// cert file exists
 	checks = append(checks, checkCertFile())
-
-	// optional Bluetooth transport
 	checks = append(checks, checkBluetooth())
 
 	return checks

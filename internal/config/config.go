@@ -30,10 +30,8 @@ type Config struct {
 	IPC           IPCConfig `toml:"ipc" json:"-"`
 	DownloadDir   string    `toml:"download_dir"`
 	TCPPort       int       `toml:"tcp_port"`
-	// EnableBroadcast was removed — broadcast starts automatically with `kcd pair` (listen mode)
-	LogLevel string `toml:"log_level"` // "debug", "info", "warn", "error" (or "quiet")
-	// AutoAcceptPairing was removed in favor of `kcd pair` (listen mode).
-	// Old config values are silently ignored by the TOML parser.
+	// Removed keys are silently ignored by the TOML parser, so old files keep loading.
+	LogLevel            string                       `toml:"log_level"` // "debug", "info", "warn", "error" (or "quiet")
 	Network             NetworkConfig                `toml:"network"`
 	Reconnect           ReconnectConfig              `toml:"reconnect"`
 	Discovery           DiscoveryConfig              `toml:"discovery"`

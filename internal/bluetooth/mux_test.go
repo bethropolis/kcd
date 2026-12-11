@@ -296,8 +296,7 @@ func TestMuxWriteQueueFailureRestoresCredit(t *testing.T) {
 	m.writeCh <- &frameBuffer{b: []byte("occupied")}
 	ch := newChannel(m, ChannelID{})
 	ch.sendCredit = 1
-	// A full queue now blocks until the write deadline instead of failing
-	// immediately; an expired deadline exercises the rollback path.
+	// An expired deadline exercises the rollback path.
 	ch.writeDeadline = time.Now().Add(-time.Second)
 	if _, err := ch.Write([]byte("x")); err == nil {
 		t.Fatal("expected full write queue to fail")

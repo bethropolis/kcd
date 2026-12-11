@@ -107,7 +107,6 @@ func (h *pairHandler) handlePair(payload []byte) ipc.Response {
 		return ipc.Response{OK: true}
 	}
 
-	// No pair plugin registered; send the bare packet.
 	pkt, _ := protocol.NewPairPacket(protocol.PairAccept, 0)
 	if err := dev.Send(pkt); err != nil {
 		return ipc.Response{OK: false, Error: "failed to send pair packet"}
@@ -149,7 +148,6 @@ func (h *pairHandler) handleUnpair(payload []byte) ipc.Response {
 		return ipc.Response{OK: true}
 	}
 
-	// Fallback
 	pkt, _ := protocol.NewPairPacket(protocol.PairReject, 0)
 	_ = dev.Send(pkt)
 	dev.Disconnect()

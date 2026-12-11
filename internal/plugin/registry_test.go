@@ -16,8 +16,6 @@ import (
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
-// --- mocks ---
-
 type mockPlugin struct {
 	name          string
 	incomingTypes []string
@@ -71,8 +69,6 @@ func (c *closingPlugin) Close() error {
 	c.closed = true
 	return nil
 }
-
-// --- tests ---
 
 func TestRegistryCloseCallsPluginClosers(t *testing.T) {
 	r := NewRegistry(log.Nop())
@@ -215,7 +211,7 @@ func TestEnqueueRunsSlowPluginOffReadLoop(t *testing.T) {
 }
 
 // capabilitySender carries the optional transport capabilities that the
-// policy wrapper used to erase. Plugins assert for these at runtime, so the
+// policy wrapper must not erase. Plugins assert for these at runtime, so the
 // wrapper must expose them without widening the base Peer interface.
 type capabilitySender struct {
 	mockSender

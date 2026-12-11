@@ -182,7 +182,6 @@ func (r *Registry) Dispatch(ctx context.Context, dev device.Peer, pkt *protocol.
 	r.mu.RUnlock()
 
 	if !ok {
-		// No plugin registered for this type — safely ignore
 		r.logger.Debug("unhandled packet type", log.String("type", pkt.Type))
 		return true
 	}
@@ -196,7 +195,7 @@ func (r *Registry) Dispatch(ctx context.Context, dev device.Peer, pkt *protocol.
 
 	timeout := p.Timeout()
 	if timeout == 0 {
-		timeout = defaultDispatchTimeout // Fallback default
+		timeout = defaultDispatchTimeout
 	}
 
 	// Handle runs in a goroutine with recovery inside it: panics must land
@@ -215,7 +214,7 @@ func (r *Registry) Dispatch(ctx context.Context, dev device.Peer, pkt *protocol.
 					log.String("packet_type", pkt.Type),
 					log.Any("error", err),
 				)
-				done <- nil // unblock select
+				done <- nil
 			}
 		}()
 		done <- p.Handle(ctx, pluginDev, pkt)
@@ -290,7 +289,6 @@ func (r *Registry) senderFor(p Plugin, dev device.Peer) device.Peer {
 	}
 }
 
-// GetByName returns a registered plugin by its Name().
 // Close releases resources held by plugins that implement io.Closer. It is a
 // shutdown hook, not a deregistration: the registry stays usable for direct
 // lookups but no plugin watcher or timer should fire after it returns.
@@ -308,6 +306,7 @@ func (r *Registry) Close() {
 	}
 }
 
+// GetByName returns a registered plugin by its Name().
 func (r *Registry) GetByName(name string) (Plugin, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

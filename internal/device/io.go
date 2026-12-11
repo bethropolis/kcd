@@ -93,8 +93,6 @@ func (d *Device) readLoop(ctx context.Context, conn *transport.Conn) {
 			// A queued packet is released by its plugin worker; releasing here
 			// would hand the same packet to two consumers.
 		} else {
-			// Don't leak memory; return the packet to pool after dispatch returns.
-			// Handlers shouldn't keep references to the original packet struct.
 			protocol.ReleasePacket(pkt)
 		}
 	}

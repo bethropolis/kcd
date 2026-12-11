@@ -56,7 +56,6 @@ func (p *MockPeer) TryDial(serverAddr string) (net.Conn, error) {
 	if deviceID == "" {
 		deviceID = DefaultMockPeerID
 	}
-	// Send plaintext identity
 	identPkt, err := protocol.NewPacket(protocol.TypeIdentity, protocol.IdentityBody{
 		DeviceID:        deviceID,
 		DeviceName:      "Mock Peer",

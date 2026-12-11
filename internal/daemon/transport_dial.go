@@ -109,7 +109,6 @@ func (env *transportEnv) Dial(ctx context.Context, targetIP net.IP, targetPort i
 	}
 
 	transConn := transport.NewConn(tlsConn)
-	// Ensure the connection is closed if handleNewConnection fails mid-setup
 	peerPreTLS := &protocol.IdentityBody{DeviceID: targetID, ProtocolVersion: targetProto}
 	if err := env.HandleNewConnection(ctx, transConn, peerPreTLS, targetID); err != nil {
 		env.logger.Debug("new connection setup failed", log.Error(err))

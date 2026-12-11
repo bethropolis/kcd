@@ -151,7 +151,6 @@ func TestBuildSnapshotCoversOfflineDevices(t *testing.T) {
 		t.Error("absent plugins must omit media/signal sections")
 	}
 
-	// Identity fields survive the enrichment untouched.
 	raw, _ := json.Marshal(snap)
 	var decoded struct {
 		Devices []map[string]interface{} `json:"devices"`

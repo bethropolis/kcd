@@ -200,7 +200,6 @@ func TestSyncReconnectBroadcast(t *testing.T) {
 		return discovery.NewBroadcasterController(identity, protocol.DefaultDiscoveryPort, time.Hour, logger, nil)
 	}
 
-	// Offline paired device starts the reconnect broadcast.
 	reg := device.NewRegistry(nil)
 	offline := device.NewDevice("off", "Phone", "phone", logger)
 	offline.SetState(device.StatePaired)
@@ -211,7 +210,6 @@ func TestSyncReconnectBroadcast(t *testing.T) {
 		t.Error("offline paired device must start reconnect broadcast")
 	}
 
-	// Unpaired strangers never trigger it.
 	reg2 := device.NewRegistry(nil)
 	stranger := device.NewDevice("str", "Stranger", "phone", logger)
 	reg2.Add(stranger)
@@ -222,7 +220,6 @@ func TestSyncReconnectBroadcast(t *testing.T) {
 		bc2.StopOwned(discovery.OwnerReconnect)
 	}
 
-	// Clearing the registry withdraws the owner again.
 	reg.Remove("off")
 	syncReconnectBroadcast(ctx, reg, bc)
 	if bc.IsRunning() {
@@ -232,7 +229,7 @@ func TestSyncReconnectBroadcast(t *testing.T) {
 
 	// Pairing-owned broadcast survives the sync withdrawing reconnect.
 	bc3 := newBC()
-	bc3.Start(ctx) // pairing owner
+	bc3.Start(ctx)
 	syncReconnectBroadcast(ctx, reg2, bc3)
 	if !bc3.IsRunning() {
 		t.Error("sync must not stop pairing-owned broadcast")

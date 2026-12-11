@@ -41,7 +41,6 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 		oldDone := d.done
 		oldAddr = oldConn.RemoteAddr().String()
 		newAddr = conn.RemoteAddr().String()
-		// The new writerLoop owns the fresh channel.
 		d.closeOnce.Do(func() {
 			if oldDone != nil {
 				close(oldDone)

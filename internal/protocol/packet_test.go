@@ -32,7 +32,6 @@ func TestReadPacket_Valid(t *testing.T) {
 }
 
 func TestReadPacket_Truncated(t *testing.T) {
-	// Missing newline
 	input := `{"id":123,"type":"test","body":{"foo":"bar"}}`
 	r := bufio.NewReader(strings.NewReader(input))
 
@@ -43,7 +42,6 @@ func TestReadPacket_Truncated(t *testing.T) {
 }
 
 func TestReadPacket_Oversized(t *testing.T) {
-	// Create a line just larger than MaxPacketSize
 	input := `{"id":1, "type":"big", "body":"` + strings.Repeat("A", MaxPacketSize) + `"}` + "\n"
 	r := bufio.NewReader(strings.NewReader(input))
 

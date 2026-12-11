@@ -63,7 +63,6 @@ func TestFingerprint(t *testing.T) {
 		t.Errorf("expected SHA256 hex fingerprint to be 64 chars, got %d", len(fp))
 	}
 
-	// Deterministic
 	fp2 := Fingerprint(x509Cert)
 	if fp != fp2 {
 		t.Error("fingerprint is not deterministic")
@@ -76,7 +75,6 @@ func TestLoadOrGenerate(t *testing.T) {
 	keyPath := filepath.Join(dir, "key.pem")
 	deviceID := "load_or_generate_test"
 
-	// First call should generate
 	cert1, err := LoadOrGenerate(certPath, keyPath, deviceID)
 	if err != nil {
 		t.Fatalf("first LoadOrGenerate failed: %v", err)
@@ -86,7 +84,6 @@ func TestLoadOrGenerate(t *testing.T) {
 		t.Error("cert file was not generated")
 	}
 
-	// Second call should load
 	cert2, err := LoadOrGenerate(certPath, keyPath, deviceID)
 	if err != nil {
 		t.Fatalf("second LoadOrGenerate failed: %v", err)

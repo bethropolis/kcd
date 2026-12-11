@@ -322,7 +322,6 @@ func startWatchStream(t *testing.T, bus *events.Bus, filters []string) (net.Conn
 	t.Cleanup(func() { conn.Close() })
 
 	rd := bufio.NewReader(conn)
-	// OK line, then the state snapshot.
 	_, _ = rd.ReadBytes('\n')
 	_, _ = rd.ReadBytes('\n')
 

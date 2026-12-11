@@ -198,7 +198,6 @@ func (b *Bus) Subscribe(capacity int, filters ...EventType) *Subscriber {
 	return sub
 }
 
-// unsubscribe removes a subscriber.
 func (b *Bus) unsubscribe(id uint64) {
 	b.mu.Lock()
 
@@ -283,7 +282,6 @@ func (b *Bus) Publish(typ EventType, deviceID string, payload any) {
 			select {
 			case sub.ch <- ev:
 			default:
-				// Drop event if channel is full
 				b.logger.Warn("subscriber channel full, dropping event",
 					log.Uint64("id", sub.id),
 					log.String("type", string(typ)),

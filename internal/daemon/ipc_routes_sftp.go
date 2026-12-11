@@ -33,26 +33,22 @@ func resolveVolume(arg string, volumes []ipc.StorageVolumeResponse) string {
 		return ""
 	}
 
-	// Try index first.
 	if idx, err := strconv.Atoi(arg); err == nil && idx >= 0 && idx < len(volumes) {
 		return volumes[idx].Path
 	}
 
-	// Try name match (case-insensitive).
 	for _, v := range volumes {
 		if strings.EqualFold(v.Name, arg) {
 			return v.Path
 		}
 	}
 
-	// Try path match (exact).
 	for _, v := range volumes {
 		if v.Path == arg {
 			return v.Path
 		}
 	}
 
-	// Try path match (case-insensitive).
 	for _, v := range volumes {
 		if strings.EqualFold(v.Path, arg) {
 			return v.Path

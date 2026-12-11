@@ -94,14 +94,13 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		logger.Fatal("invalid configuration", log.Error(err))
 	}
 
-	// 1. TLS Certs (CN must match device ID for KDE Connect verification)
+	// CN must match device ID for KDE Connect verification.
 	certPair, err := cert.LoadOrGenerate(cfg.CertFile, cfg.KeyFile, cfg.DeviceID)
 	if err != nil {
 		return err
 	}
 	tlsCfg := cert.TLSConfig(certPair)
 
-	// 2. Event Bus & Device Registry
 	bus := events.NewBus(logger)
 	devices := device.NewRegistry(bus)
 
@@ -110,7 +109,6 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		return err
 	}
 
-	// 3. Plugin Registry
 	plugins := plugin.NewRegistry(logger)
 
 	var localCert *x509.Certificate
@@ -143,7 +141,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 	hooks.New(cfg.Hooks, bus, logger).Start(ctx)
 
-	// 4. Broadcast Controller (starts stopped — activated by `kcd pair`)
+	// Starts stopped; activated by `kcd pair`.
 	incomingCaps, outgoingCaps := plugins.Capabilities()
 
 	tcpListener, err := bindTCPListener(ctx, cfg, logger)
@@ -244,7 +242,6 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		}
 	}()
 
-	// 5. IPC Server
 	pairDialHook := makePairDialHook(ctx, env, pairPlugin)
 	handler := ipc.NewHandler(devices, plugins, bus)
 	registerPairRoutes(handler, cfg, devices, plugins, bus, saveDevices, sm.pruneThreshold, pairDialHook)
@@ -264,7 +261,6 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
-	// 6. Transport Layer
 	go runTransport(ctx, env, bc, tcpListener)
 	// A restart leaves paired Bluetooth devices offline; redial them instead
 	// of waiting for the phone to find us.

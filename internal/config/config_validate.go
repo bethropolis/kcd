@@ -40,7 +40,6 @@ func (c *Config) Validate() error {
 	}
 	switch c.DeviceType {
 	case "desktop", "laptop", "phone", "tablet", "tv":
-		// valid
 	default:
 		return fmt.Errorf("config: invalid device_type %q (expected desktop, laptop, phone, tablet, tv)", c.DeviceType)
 	}
@@ -48,7 +47,6 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: tcp_port must be %d-%d, got %d", protocol.TCPPortMin, protocol.TCPPortMax, c.TCPPort)
 	}
 
-	// Battery urgency validation
 	for _, u := range []string{c.Battery.LowUrgency, c.Battery.FullUrgency} {
 		if u != "" {
 			switch u {
@@ -59,7 +57,6 @@ func (c *Config) Validate() error {
 		}
 	}
 
-	// Share port range validation
 	if c.Share.PortMin < 1 || c.Share.PortMin > 65535 || c.Share.PortMax < 1 || c.Share.PortMax > 65535 {
 		return fmt.Errorf("config: share ports must be 1-65535")
 	}
@@ -70,14 +67,12 @@ func (c *Config) Validate() error {
 		return fmt.Errorf("config: share max_file_size must be between 1 and 1125899906842624 bytes")
 	}
 
-	// Prune threshold validation
 	if c.PruneStaleThreshold != "" {
 		if _, err := time.ParseDuration(c.PruneStaleThreshold); err != nil {
 			return fmt.Errorf("config: invalid prune_stale_threshold %q: %w", c.PruneStaleThreshold, err)
 		}
 	}
 
-	// Mousepad backend validation
 	switch c.Mousepad.Backend {
 	case "auto", "native", "ydotool", "xdotool", "uinput", "cliclick": // Legacy configs remain valid; macOS maps cliclick to native input.
 	default:
