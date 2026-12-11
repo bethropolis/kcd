@@ -86,7 +86,11 @@ func (p *ContactsPlugin) handleUIDsResponse(dev device.Peer, body []byte) {
 			if !known {
 				added++
 				toFetch = append(toFetch, uid)
-			} else if entry.Timestamp != ts {
+			} else if entry.Timestamp != ts || !entry.Fetched {
+				// !Fetched with a matching timestamp means an earlier
+				// fetch was skipped/failed after the stamp was recorded;
+				// retry regardless of stamp equality or the contact is
+				// lost until the phone-side entry changes.
 				updated++
 				toFetch = append(toFetch, uid)
 			}
@@ -136,9 +140,6 @@ func (p *ContactsPlugin) handleUIDsResponse(dev device.Peer, body []byte) {
 // handleVCardsResponse stores one .vcf per UID, refreshes the index, and
 // reports counts (never contact content) on the event bus.
 func (p *ContactsPlugin) handleVCardsResponse(deviceID string, body []byte) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
 	var raw map[string]json.RawMessage
 	if err := json.Unmarshal(body, &raw); err != nil {
 		p.logger.Debug("contacts: malformed vcards response", log.Error(err))
@@ -165,8 +166,11 @@ func (p *ContactsPlugin) handleVCardsResponse(deviceID string, body []byte) {
 		p.logger.Warn("contacts: bad device dir", log.Error(err))
 		return
 	}
-	idx := loadIndex(dir)
 
+	// Phase 1 (no lock): validate and write vCard files. Holding mu across
+	// up to maxSyncBytes of disk writes serialized every device and
+	// blocked List/ForgetDevice for the duration.
+	storedEntries := make(map[string]indexEntry)
 	var stored, skipped int
 	var total int64
 	for _, uid := range uids {
@@ -201,25 +205,32 @@ func (p *ContactsPlugin) handleVCardsResponse(deviceID string, body []byte) {
 			skipped++
 			continue
 		}
-		if err := os.WriteFile(path, []byte(vcard), 0600); err != nil {
+		if err := writeFileAtomic(path, []byte(vcard)); err != nil {
 			p.logger.Warn("contacts: failed to store vcard", log.Error(err))
 			skipped++
 			continue
 		}
 		name, phones, emails := parseVCard(vcard)
-		// The vCards round carries no per-UID stamps — keep the timestamp
-		// established by the uids round and mark the entry fetched.
+		storedEntries[uid] = indexEntry{Name: name, Phones: phones, Emails: emails}
+		stored++
+	}
+
+	// Phase 2 (locked): merge into the index. The vCards round carries no
+	// per-UID stamps — keep the timestamp from the uids round.
+	p.mu.Lock()
+	idx := loadIndex(dir)
+	for uid, fetched := range storedEntries {
 		entry := idx[uid]
 		entry.Fetched = true
-		entry.Name = name
-		entry.Phones = phones
-		entry.Emails = emails
+		entry.Name = fetched.Name
+		entry.Phones = fetched.Phones
+		entry.Emails = fetched.Emails
 		idx[uid] = entry
-		stored++
 	}
 	if err := saveIndex(dir, idx); err != nil {
 		p.logger.Warn("contacts: failed to save index", log.Error(err))
 	}
+	p.mu.Unlock()
 
 	p.emit(deviceID, map[string]any{
 		"phase":   "vcards",

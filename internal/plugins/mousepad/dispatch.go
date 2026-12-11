@@ -35,6 +35,12 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	if isPointerMove {
 		p.moveX += body.Dx
 		p.moveY += body.Dy
+	} else if len(p.queue) >= maxQueuedMousepadEvents {
+		// The worker drains serially at exec speed; an unbounded queue
+		// lets a flooding peer grow memory without limit.
+		p.queueMu.Unlock()
+		p.logger.Debug("mousepad: event queue full, dropping packet")
+		return nil
 	} else {
 		p.queue = append(p.queue, body)
 	}
@@ -48,6 +54,8 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 }
 
 const maxMacInputTextBytes = 4096
+
+const maxQueuedMousepadEvents = 512
 
 func validMacInputDelta(value float64) bool {
 	// Oversized pointer deltas can wrap when the shared motion coalescer converts
@@ -119,6 +127,9 @@ func (p *MousepadPlugin) worker() {
 				if hasEvent {
 					eventBody = p.queue[0]
 					p.queue = p.queue[1:]
+					if len(p.queue) == 0 {
+						p.queue = nil // release the drained backing array
+					}
 				}
 				stepX := int32(p.moveX)
 				stepY := int32(p.moveY)

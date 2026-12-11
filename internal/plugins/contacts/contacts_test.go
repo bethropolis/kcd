@@ -209,6 +209,32 @@ func TestSyncDiff(t *testing.T) {
 	}
 }
 
+// A skipped/failed vCard fetch leaves Fetched=false with the timestamp
+// already recorded; the next sync must retry even though the stamp matches.
+func TestSyncRefetchesUnfetchedAfterSkippedVCard(t *testing.T) {
+	p := testPlugin(t)
+	dev := testutil.NewFakeSender("dev1")
+
+	uidsBody, _ := json.Marshal(map[string]any{"uids": []string{"u1"}, "u1": "100"})
+	p.handleUIDsResponse(dev, uidsBody)
+	if len(dev.Sent()) != 1 {
+		t.Fatalf("first sync must request vcard, sent=%d", len(dev.Sent()))
+	}
+
+	// Phone replies without the vCard body for u1: skipped, never fetched.
+	skippedBody, _ := json.Marshal(map[string]any{"uids": []string{"u1"}})
+	p.handleVCardsResponse("dev1", skippedBody)
+	if list := p.List("dev1"); len(list) != 0 {
+		t.Fatalf("unfetched contact listed: %+v", list)
+	}
+
+	dev.ResetSent()
+	p.handleUIDsResponse(dev, uidsBody)
+	if len(dev.Sent()) != 1 {
+		t.Errorf("unfetched contact must be refetched on next sync, sent=%d", len(dev.Sent()))
+	}
+}
+
 // Stale entries are deleted on non-empty responses, never on empty ones.
 func TestSyncDeleteGuard(t *testing.T) {
 	p := testPlugin(t)

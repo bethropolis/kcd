@@ -28,9 +28,10 @@ func NewContactsPlugin(bus *events.Bus, logger log.Logger, cacheDirs ...string) 
 	_ = os.MkdirAll(baseDir, 0700)
 
 	return &ContactsPlugin{
-		bus:     bus,
-		logger:  logger.With(log.String("plugin", "contacts")),
-		baseDir: baseDir,
+		bus:      bus,
+		logger:   logger.With(log.String("plugin", "contacts")),
+		baseDir:  baseDir,
+		inFlight: make(map[string]bool),
 	}
 }
 

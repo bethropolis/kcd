@@ -107,7 +107,31 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 	payloadPort := transferInfo.Port
 	expectedFP := cert.PinnedFingerprint(dev.PeerCert())
 
+	// Bound concurrent receives; checked before spawning so a flooding
+	// peer cannot stack goroutines and temp files without limit. The
+	// semaphore is lazily created for struct-literal plugins in tests.
+	p.mu.Lock()
+	if p.receiveSem == nil {
+		p.receiveSem = make(chan struct{}, maxConcurrentShareReceives)
+	}
+	sem := p.receiveSem
+	p.mu.Unlock()
+	select {
+	case sem <- struct{}{}:
+	default:
+		if createdPlaceholder {
+			_ = os.Remove(destPath)
+		}
+		return fmt.Errorf("share: too many concurrent receives")
+	}
+
+	recvCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shareReceiveTimeout)
+	recvID := p.trackReceive(dev.ID(), cancel)
+
 	go func() {
+		defer cancel()
+		defer p.untrackReceive(dev.ID(), recvID)
+		defer func() { <-sem }()
 		defer debug.FreeOSMemory()
 
 		var onProgress func(int64, int64)
@@ -118,13 +142,13 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 
 		var err error
 		if hasPayloadLink {
-			_, err = payloadPeer.ReceivePayload(context.Background(), &transferInfo, payloadSize, destPath, transport.ReceiveOptions{
+			_, err = payloadPeer.ReceivePayload(recvCtx, &transferInfo, payloadSize, destPath, transport.ReceiveOptions{
 				MaxSize:     p.cfg.MaxFileSize,
 				OnProgress:  onProgress,
 				Sidechannel: p.sidechannel,
 			})
 		} else {
-			err = ReceiveSideChannel(context.Background(), remoteIP, payloadPort, payloadSize, destPath, p.TLSConfig, expectedFP, onProgress, p.Logger, p.sidechannel)
+			err = ReceiveSideChannel(recvCtx, remoteIP, payloadPort, payloadSize, destPath, p.TLSConfig, expectedFP, onProgress, p.Logger, p.sidechannel)
 		}
 		if err != nil {
 			if createdPlaceholder {

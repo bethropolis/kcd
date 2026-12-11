@@ -246,3 +246,47 @@ func TestHandleShareUpdate(t *testing.T) {
 		t.Fatalf("Handle update failed: %v", err)
 	}
 }
+
+func TestShareReceiveSemaphoreRejectsWhenFull(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.ShareConfig{}
+	cfg.Defaults()
+	p := NewSharePlugin(dir, cfg, nil, nil, log.Nop())
+	for range maxConcurrentShareReceives {
+		p.receiveSem <- struct{}{}
+	}
+	dev := testutil.NewFakeSender("dev1")
+	dev.IP = net.ParseIP("192.168.1.42")
+
+	pkt, err := protocol.NewPacket("kdeconnect.share.request", ShareBody{Filename: "x.bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt.PayloadSize = 10
+	pkt.PayloadTransferInfo = &protocol.TransferInfo{Port: 9999}
+
+	err = p.Handle(context.Background(), dev, pkt)
+	if err == nil || !strings.Contains(err.Error(), "too many concurrent receives") {
+		t.Fatalf("Handle with full semaphore = %v, want concurrency rejection", err)
+	}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("rejected receive left placeholder files: %v", entries)
+	}
+}
+
+func TestShareDisconnectCancelsTrackedReceives(t *testing.T) {
+	p := NewSharePlugin(t.TempDir(), config.ShareConfig{}, nil, nil, log.Nop())
+	ctx, cancel := context.WithCancel(context.Background())
+	_ = p.trackReceive("dev1", cancel)
+	dev := testutil.NewFakeSender("dev1")
+	p.OnDisconnect(dev)
+	select {
+	case <-ctx.Done():
+	default:
+		t.Fatal("receive context not cancelled on disconnect")
+	}
+}

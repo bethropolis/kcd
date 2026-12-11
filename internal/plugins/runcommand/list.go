@@ -1,10 +1,11 @@
 package runcommand
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
-	"sort"
+	"slices"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -95,15 +96,30 @@ func (p *RunCommandPlugin) deliverCommandList(deviceID string, commands []Comman
 	}
 }
 
+const (
+	maxRemoteCommandListBytes = 1 << 20
+	maxRemoteCommands         = 512
+	maxRemoteCommandNameBytes = 256
+	maxRemoteCommandTextBytes = 4096
+)
+
 // parseCommandList decodes the label -> {name, command} reply object,
-// skipping malformed entries rather than failing the whole list.
+// skipping malformed entries rather than failing the whole list. Peer
+// replies are size- and count-capped before materializing structs: a
+// 32 MiB packet of tiny entries must not become ~10^6 retained commands.
 func parseCommandList(raw string) ([]Command, error) {
 	if raw == "" {
 		return nil, nil
 	}
+	if len(raw) > maxRemoteCommandListBytes {
+		return nil, fmt.Errorf("runcommand: command list exceeds %d bytes", maxRemoteCommandListBytes)
+	}
 	var entries map[string]commandEntry
 	if err := json.Unmarshal([]byte(raw), &entries); err != nil {
 		return nil, fmt.Errorf("runcommand: parse command list: %w", err)
+	}
+	if len(entries) > maxRemoteCommands {
+		return nil, fmt.Errorf("runcommand: command list exceeds %d entries", maxRemoteCommands)
 	}
 
 	commands := make([]Command, 0, len(entries))
@@ -112,9 +128,12 @@ func parseCommandList(raw string) ([]Command, error) {
 		if name == "" {
 			name = label
 		}
+		if len(label) > maxRemoteCommandNameBytes || len(name) > maxRemoteCommandNameBytes || len(entry.Command) > maxRemoteCommandTextBytes {
+			continue
+		}
 		commands = append(commands, Command{Name: name, Command: entry.Command})
 	}
-	sort.Slice(commands, func(i, j int) bool { return commands[i].Name < commands[j].Name })
+	slices.SortFunc(commands, func(a, b Command) int { return cmp.Compare(a.Name, b.Name) })
 	return commands, nil
 }
 

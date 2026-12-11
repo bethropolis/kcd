@@ -3,6 +3,8 @@ package runcommand
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -148,5 +150,28 @@ func TestRunCommandPlugin_SetCommands(t *testing.T) {
 	}
 	if list["new_global"]["command"] != "ls" || list["override"]["command"] != "pwd" {
 		t.Errorf("unexpected commandList after SetCommands: %v", list)
+	}
+}
+
+func TestHandleDropsWhenExecSemaphoreFull(t *testing.T) {
+	logger := log.NewTest(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	p := NewRunCommandPlugin(
+		map[string]string{"key1": "touch " + marker},
+		nil,
+		nil,
+		logger,
+	)
+	for range maxConcurrentRunCommands {
+		p.execSem <- struct{}{}
+	}
+	dev := device.NewDevice("dev1", "Test", "phone", logger)
+	pkt, _ := protocol.NewPacket("kdeconnect.runcommand.request", RequestBody{Key: "key1"})
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatalf("Handle failed: %v", err)
+	}
+	p.wg.Wait()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("command ran despite full semaphore (stat err=%v)", err)
 	}
 }

@@ -5,25 +5,62 @@ import (
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
+	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
 // Handle routes response packets; all parsing and disk I/O runs in a
-// worker goroutine so Handle returns immediately (rule 9).
+// worker goroutine so Handle returns immediately (rule 9). One goroutine
+// per device at a time: a busy device's extra responses are dropped (the
+// next sync refetches anything unfetched) instead of piling up on the
+// plugin mutex, each retaining a full packet copy.
 func (p *ContactsPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.Packet) error {
 	switch pkt.Type {
 	case PacketTypeContactsResponseUIDs:
 		body := append([]byte(nil), pkt.Body...)
-		go p.handleUIDsResponse(dev, body)
+		if !p.acquireSync(dev.ID()) {
+			p.logger.Debug("contacts: sync already in flight, dropping uids response", log.String("device_id", dev.ID()))
+			return nil
+		}
+		go func() {
+			defer p.releaseSync(dev.ID())
+			p.handleUIDsResponse(dev, body)
+		}()
 		return nil
 	case PacketTypeContactsResponseVCards:
 		body := append([]byte(nil), pkt.Body...)
 		devID := dev.ID()
-		go p.handleVCardsResponse(devID, body)
+		if !p.acquireSync(devID) {
+			p.logger.Debug("contacts: sync already in flight, dropping vcards response", log.String("device_id", devID))
+			return nil
+		}
+		go func() {
+			defer p.releaseSync(devID)
+			p.handleVCardsResponse(devID, body)
+		}()
 		return nil
 	default:
 		return nil
 	}
+}
+
+func (p *ContactsPlugin) acquireSync(deviceID string) bool {
+	p.inFlightMu.Lock()
+	defer p.inFlightMu.Unlock()
+	if p.inFlight == nil {
+		p.inFlight = make(map[string]bool)
+	}
+	if p.inFlight[deviceID] {
+		return false
+	}
+	p.inFlight[deviceID] = true
+	return true
+}
+
+func (p *ContactsPlugin) releaseSync(deviceID string) {
+	p.inFlightMu.Lock()
+	defer p.inFlightMu.Unlock()
+	delete(p.inFlight, deviceID)
 }
 
 // RequestSync asks the phone for all contact UIDs and timestamps. The body

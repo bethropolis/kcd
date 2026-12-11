@@ -37,7 +37,14 @@ type RunCommandPlugin struct {
 	logger  log.Logger
 	wg      sync.WaitGroup // exported for tests to synchronize with background goroutines
 	timeout time.Duration
+	// execSem bounds concurrent shell executions: Handle spawns a goroutine
+	// per request, and the per-request timeout alone does not bound how
+	// many heavyweight configured commands stack up at once.
+	execSem chan struct{}
 }
+
+// maxConcurrentRunCommands caps simultaneous command executions.
+const maxConcurrentRunCommands = 4
 
 // Options controls runcommand execution defaults.
 type Options struct {
@@ -60,6 +67,7 @@ func NewRunCommandPlugin(commands map[string]string, commandsPerDevice map[strin
 		bus:               bus,
 		logger:            logger.With(log.String("plugin", "runcommand")),
 		timeout:           timeout,
+		execSem:           make(chan struct{}, maxConcurrentRunCommands),
 	}
 }
 
@@ -142,12 +150,24 @@ func (p *RunCommandPlugin) Handle(ctx context.Context, dev device.Peer, pkt *pro
 			return nil
 		}
 
+		if p.execSem == nil {
+			p.execSem = make(chan struct{}, maxConcurrentRunCommands)
+		}
+		select {
+		case p.execSem <- struct{}{}:
+		default:
+			p.logger.Warn("runcommand: too many concurrent executions, dropping request",
+				log.String("device_id", dev.ID()), log.String("key", body.Key))
+			return nil
+		}
+
 		// Handlers must not block: run in a goroutine, streaming to the output
 		// card with a notification fallback for users without it enabled.
 		execID := p.nextExecID()
 		p.wg.Add(1)
 		go func() {
 			defer p.wg.Done()
+			defer func() { <-p.execSem }()
 			execCtx, cancel := context.WithTimeout(context.Background(), p.timeout)
 			defer cancel()
 

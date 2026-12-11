@@ -1,6 +1,7 @@
 package share
 
 import (
+	"context"
 	"crypto/tls"
 	"sync"
 	"time"
@@ -54,6 +55,16 @@ func (t *progressThrottle) Update(current, _ int64) {
 	})
 }
 
+const (
+	// maxConcurrentShareReceives bounds simultaneous inbound transfers:
+	// each holds a goroutine, a temp file, and a side-channel connection.
+	maxConcurrentShareReceives = 2
+	// shareReceiveTimeout is the absolute bound on one receive, complementing
+	// the side-channel idle timeout: a peer trickling bytes forever must
+	// not hold its goroutine and destination file indefinitely.
+	shareReceiveTimeout = 30 * time.Minute
+)
+
 type SharePlugin struct {
 	sidechannel transport.SidechannelOptions
 	DownloadDir string
@@ -61,6 +72,11 @@ type SharePlugin struct {
 	TLSConfig   *tls.Config
 	Logger      log.Logger
 	bus         *events.Bus
+
+	mu             sync.Mutex
+	receiveSem     chan struct{}
+	receiveCancels map[string]map[uint64]context.CancelFunc
+	receiveSeq     uint64
 }
 
 // ShareBody carries the metadata for kdeconnect.share.request packets
