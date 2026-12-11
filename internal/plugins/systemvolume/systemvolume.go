@@ -41,7 +41,11 @@ func (p *SystemVolumePlugin) OnConnect(dev device.Peer) {
 		return
 	}
 	go func() {
-		sinks := p.getSinks()
+		sinks, err := p.getSinks()
+		if err != nil {
+			p.logger.Warn("systemvolume: failed to read sinks", log.Error(err))
+			return
+		}
 		pkt, err := protocol.NewPacket("kdeconnect.systemvolume", sinkListBody{SinkList: sinks})
 		if err != nil {
 			return

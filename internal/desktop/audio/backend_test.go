@@ -107,6 +107,42 @@ func TestDarwinBackendReadSetAndMissingValue(t *testing.T) {
 	}
 }
 
+type fallbackRunner struct{}
+
+func (fallbackRunner) LookPath(name string) (string, error) {
+	return "/usr/bin/" + name, nil
+}
+func (fallbackRunner) Output(_ context.Context, name string, args ...string) ([]byte, error) {
+	switch name {
+	case "wpctl":
+		return nil, errors.New("wpctl daemon gone")
+	case "pactl":
+		if len(args) > 0 && args[0] == "get-sink-volume" {
+			return []byte("Volume: front-left: 32768 / 50% / -19.26 dB"), nil
+		}
+		return []byte("Mute: no"), nil
+	}
+	return nil, errors.New("unexpected")
+}
+func (fallbackRunner) Run(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+func (fallbackRunner) RunInput(context.Context, string, string, ...string) ([]byte, error) {
+	return nil, nil
+}
+
+func TestBackendFallsBackToPactlWhenWpctlFails(t *testing.T) {
+	backend := NewForOS("linux", sysexec.New(fallbackRunner{}))
+	if backend.Name() != "wpctl" {
+		t.Fatalf("initial backend = %q, want wpctl", backend.Name())
+	}
+	volume, muted, err := backend.Read(context.Background())
+	if err != nil || volume != 50 || muted {
+		t.Fatalf("Read after fallback = %d, %t, %v; want 50, false", volume, muted, err)
+	}
+	if backend.Name() != "pactl" {
+		t.Fatalf("backend after fallback = %q, want pactl", backend.Name())
+	}
+}
+
 func TestWPCTLVolumeRoundsRepresentablePercentage(t *testing.T) {
 	runner := &audioRunner{volumeOutput: "Volume: 0.29"}
 	backend := NewForOS("linux", sysexec.New(runner))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,17 +40,25 @@ func shimBin(t *testing.T, names ...string) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// listenWaylandSocket creates a real Unix socket at path: the probe now
+// requires socket file type, not just any file with the name.
+func listenWaylandSocket(t *testing.T, path string) {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+}
+
 func TestProbeBackend_WaylandFromSocket(t *testing.T) {
 	// No WAYLAND_DISPLAY in the env, but a live socket in the runtime dir —
 	// the systemd-user-service boot case. Must resolve to Wayland.
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("DISPLAY", ":0")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	shimBin(t, "wl-paste")
-	sock := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-1")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	shimBin(t, "wl-paste", "wl-copy")
+	listenWaylandSocket(t, filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-1"))
 
 	backend, disp := probeBackendFor("linux")
 	if backend != backendWayland {
@@ -63,11 +72,8 @@ func TestProbeBackend_WaylandFromSocket(t *testing.T) {
 func TestProbeBackend_WaylandFromEnv(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	shimBin(t, "wl-paste")
-	sock := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-0")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	shimBin(t, "wl-paste", "wl-copy")
+	listenWaylandSocket(t, filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-0"))
 
 	backend, disp := probeBackendFor("linux")
 	if backend != backendWayland || disp != "wayland-0" {
@@ -80,11 +86,8 @@ func TestProbeBackend_StaleEnvFallsBackToSocket(t *testing.T) {
 	// live socket is present — the probe must not trust the stale var.
 	t.Setenv("WAYLAND_DISPLAY", "wayland-99")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	shimBin(t, "wl-paste")
-	sock := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-3")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	shimBin(t, "wl-paste", "wl-copy")
+	listenWaylandSocket(t, filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-3"))
 
 	backend, disp := probeBackendFor("linux")
 	if backend != backendWayland || disp != "wayland-3" {

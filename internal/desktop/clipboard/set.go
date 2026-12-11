@@ -30,7 +30,9 @@ func setTextForOS(ctx context.Context, text string, exec *sysexec.Exec, goos str
 	}
 	name := "xclip"
 	args := []string{"-selection", "clipboard", "-i"}
-	if os.Getenv("WAYLAND_DISPLAY") != "" {
+	// WAYLAND_SOCKET (socket-activated sessions) names the socket directly
+	// when WAYLAND_DISPLAY is unset; either means Wayland is in play.
+	if os.Getenv("WAYLAND_DISPLAY") != "" || os.Getenv("WAYLAND_SOCKET") != "" {
 		if _, err := exec.LookPath("wl-copy"); err == nil {
 			name, args = "wl-copy", nil
 		}

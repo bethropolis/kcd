@@ -32,11 +32,20 @@ func probeBackendFor(goos string) (clipboardBackend, string) {
 	}
 	rtDir := os.Getenv("XDG_RUNTIME_DIR")
 
-	// Wayland: trust WAYLAND_DISPLAY only if its socket actually exists,
-	// otherwise scan the runtime dir for any live wayland-* socket.
+	// Wayland needs both tools (reads via wl-paste, writes via wl-copy)
+	// and a real socket: trust WAYLAND_DISPLAY only if its socket exists,
+	// otherwise scan the runtime dir for any live wayland-* socket. A
+	// stale env pointing at another session's display would copy there.
+	waylandTools := func() bool {
+		if _, err := exec.LookPath("wl-paste"); err != nil {
+			return false
+		}
+		_, err := exec.LookPath("wl-copy")
+		return err == nil
+	}
 	if disp := os.Getenv("WAYLAND_DISPLAY"); disp != "" && rtDir != "" {
-		if _, err := os.Stat(filepath.Join(rtDir, disp)); err == nil {
-			if _, err := exec.LookPath("wl-paste"); err == nil {
+		if info, err := os.Stat(filepath.Join(rtDir, disp)); err == nil && info.Mode()&os.ModeSocket != 0 {
+			if waylandTools() {
 				return backendWayland, disp
 			}
 		}
@@ -45,8 +54,8 @@ func probeBackendFor(goos string) (clipboardBackend, string) {
 		if entries, err := os.ReadDir(rtDir); err == nil {
 			for _, e := range entries {
 				name := e.Name()
-				if !e.IsDir() && strings.HasPrefix(name, "wayland-") {
-					if _, err := exec.LookPath("wl-paste"); err == nil {
+				if e.Type()&os.ModeSocket != 0 && strings.HasPrefix(name, "wayland-") {
+					if waylandTools() {
 						return backendWayland, name
 					}
 				}
@@ -76,8 +85,23 @@ func (p *ClipboardPlugin) getBackend() (clipboardBackend, string) {
 		p.wlDisplay = disp
 		p.logger.Debug("clipboard: backend detected",
 			log.Int("backend", int(backend)), log.String("wl_display", disp))
+	} else if !p.warnedUnknown {
+		// Copies are dropped while unknown; say so at Warn once instead of
+		// silently losing phone clipboard changes at Debug level.
+		p.warnedUnknown = true
+		p.logger.Warn("clipboard: no clipboard backend found (need wl-copy+wl-paste, xclip, or pbcopy/pbpaste); clipboard sync unavailable")
 	}
 	return backend, disp
+}
+
+// invalidateBackend drops the cached backend after a tool failure (other
+// than empty-selection), so the next operation re-probes instead of
+// retrying a broken tool forever.
+func (p *ClipboardPlugin) invalidateBackend() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.backend = backendUnknown
+	p.wlDisplay = ""
 }
 
 // clipboardCmd builds the tool command with WAYLAND_DISPLAY injected; it
@@ -118,6 +142,9 @@ func (p *ClipboardPlugin) runClipboard(ctx context.Context, cmd *exec.Cmd) ([]by
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			err = fmt.Errorf("%w: %s", err, msg)
 		}
+		if !isNoSelection(err) {
+			p.invalidateBackend()
+		}
 	}
 	return out, err
 }
@@ -134,7 +161,13 @@ func (p *ClipboardPlugin) runCopy(ctx context.Context, cmd *exec.Cmd, stdin io.R
 	timed.Stdin = stdin
 	timed.Stdout = nil
 	timed.Stderr = nil
-	return timed.Run()
+	if err := timed.Run(); err != nil {
+		if !isNoSelection(err) {
+			p.invalidateBackend()
+		}
+		return err
+	}
+	return nil
 }
 
 // capKillDelay bounds how long Wait may block after killing the child: a

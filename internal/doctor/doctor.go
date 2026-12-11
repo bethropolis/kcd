@@ -39,7 +39,7 @@ func Run(configPath string) []Check {
 	daemonCheck := checkDaemon(cfg.SocketPath)
 	checks = append(checks, daemonCheck)
 
-	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", sftpBackendOf(cfg), exec.LookPath)...)
+	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", cfg, exec.LookPath)...)
 
 	checks = append(checks, checkUDPPort(daemonCheck.Pass, protocol.DefaultDiscoveryPort))
 
@@ -66,7 +66,9 @@ func tcpPortOf(cfg *config.Config) int {
 	return cfg.TCPPort
 }
 
-func desktopDependencyChecks(goos string, wayland bool, sftpBackend string, lookPath func(string) (string, error)) []Check {
+// desktopDependencyChecks verifies the exact tools the enabled plugins
+// will invoke: irrelevant missing tools must not fail a healthy install.
+func desktopDependencyChecks(goos string, wayland bool, cfg *config.Config, lookPath func(string) (string, error)) []Check {
 	check := func(name, bin, hint string, optional bool) Check {
 		_, err := lookPath(bin)
 		return Check{Name: name, Detail: hint, Pass: err == nil, Optional: optional}
@@ -79,26 +81,54 @@ func desktopDependencyChecks(goos string, wayland bool, sftpBackend string, look
 		}
 		return Check{Name: name, Detail: hint, Optional: optional}
 	}
+	plugins := cfg.Plugins
+	notifyPlugins := plugins.Notification || plugins.Battery || plugins.Ping || plugins.Telephony || plugins.SMS
 	if goos == "darwin" {
-		checks := []Check{
-			check("osascript", "osascript", "macOS scripting support is unavailable", false),
-			check("pbcopy", "pbcopy", "clipboard tools are unavailable", false),
-			check("pbpaste", "pbpaste", "clipboard tools are unavailable", false),
-			check("afplay", "afplay", "macOS audio playback is unavailable", false),
+		var checks []Check
+		if notifyPlugins || plugins.SystemVolume {
+			checks = append(checks, check("osascript", "osascript", "macOS scripting support is unavailable", false))
 		}
-		if sftpBackend == "sshfs" {
+		if plugins.Clipboard {
+			checks = append(checks,
+				check("pbcopy", "pbcopy", "clipboard tools are unavailable", false),
+				check("pbpaste", "pbpaste", "clipboard tools are unavailable", false))
+		}
+		if plugins.FindThisDevice {
+			checks = append(checks, check("afplay", "afplay", "macOS audio playback is unavailable", false))
+		}
+		if plugins.SFTP && sftpBackendOf(cfg) == "sshfs" {
 			checks = append(checks, check("sshfs (SFTP)", "sshfs", "install a macFUSE-compatible sshfs and macFUSE", true))
 		}
 		return checks
 	}
-	checks := []Check{
-		check("notify-send", "notify-send", "install libnotify-bin", false),
-		checkAny("wl-copy / xclip", "install wl-clipboard (Wayland) or xclip (X11)", false, "wl-copy", "xclip"),
-		check("sshfs", "sshfs", "install sshfs", false),
-		checkAny("ydotool / xdotool", "install ydotool (Wayland) or xdotool (X11)", false, "ydotool", "xdotool"),
+	var checks []Check
+	if notifyPlugins {
+		checks = append(checks, check("notify-send", "notify-send", "install libnotify-bin", false))
 	}
-	if wayland {
-		checks = append(checks, check("wtype", "wtype", "install wtype for Wayland keyboard input", false))
+	if plugins.Clipboard {
+		if wayland {
+			// Reads use wl-paste, writes wl-copy: both are required.
+			checks = append(checks,
+				check("wl-copy", "wl-copy", "install wl-clipboard for Wayland clipboard writes", false),
+				check("wl-paste", "wl-paste", "install wl-clipboard for Wayland clipboard reads", false))
+		} else {
+			checks = append(checks, check("xclip", "xclip", "install xclip for X11 clipboard", false))
+		}
+	}
+	if plugins.SFTP && sftpBackendOf(cfg) != "native" {
+		checks = append(checks, check("sshfs", "sshfs", "install sshfs", false))
+	}
+	if plugins.Mousepad || plugins.Presenter {
+		checks = append(checks, checkAny("ydotool / xdotool", "install ydotool (Wayland) or xdotool (X11)", false, "ydotool", "xdotool"))
+		if wayland {
+			checks = append(checks, check("wtype", "wtype", "install wtype for Wayland keyboard input", false))
+		}
+	}
+	if plugins.SystemVolume || plugins.FindThisDevice {
+		checks = append(checks, checkAny("wpctl / pactl (audio)", "install wpctl (WirePlumber) or pactl (PulseAudio)", false, "wpctl", "pactl"))
+	}
+	if plugins.LockDevice {
+		checks = append(checks, check("loginctl", "loginctl", "install systemd loginctl for session locking", false))
 	}
 	return checks
 }
@@ -156,7 +186,8 @@ func checkConfigFile(path string) Check {
 	if _, err := os.Stat(path); err == nil {
 		return Check{Name: "config file readable", Pass: true}
 	}
-	return Check{Name: "config file readable", Detail: "not found at " + path + " (using defaults)", Pass: false}
+	// Missing before first run is normal: the daemon works on defaults.
+	return Check{Name: "config file readable", Detail: "not found at " + path + " (using defaults)", Optional: true}
 }
 
 func checkCertFile(cfg *config.Config, cfgErr error) Check {
@@ -166,7 +197,8 @@ func checkCertFile(cfg *config.Config, cfgErr error) Check {
 	if _, err := os.Stat(cfg.CertFile); err == nil {
 		return Check{Name: "cert file exists", Pass: true}
 	}
-	return Check{Name: "cert file exists", Detail: "not found at " + cfg.CertFile + " (will be generated on first daemon start)", Pass: false}
+	// Missing before first run is normal: generated on first daemon start.
+	return Check{Name: "cert file exists", Detail: "not found at " + cfg.CertFile + " (will be generated on first daemon start)", Optional: true}
 }
 
 func checkBluetooth(cfg *config.Config, cfgErr error) Check {

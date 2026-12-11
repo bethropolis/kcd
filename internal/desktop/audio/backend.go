@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/bethropolis/kcd/internal/sysexec"
 )
@@ -15,6 +16,7 @@ import (
 // Backend controls the default desktop audio sink.
 type Backend struct {
 	exec *sysexec.Exec
+	mu   sync.Mutex
 	name string
 }
 
@@ -41,22 +43,91 @@ func NewForOS(goos string, exec *sysexec.Exec) *Backend {
 }
 
 // Available reports whether a supported audio command was found.
-func (b *Backend) Available() bool { return b != nil && b.name != "" }
+func (b *Backend) Available() bool { return b != nil && b.currentName() != "" }
 
 // Name returns the selected command backend.
 func (b *Backend) Name() string {
 	if b == nil {
 		return ""
 	}
+	return b.currentName()
+}
+
+func (b *Backend) currentName() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	return b.name
 }
 
+// fallbackToPactl switches wpctl to pactl when pactl is installed. A
+// present-but-broken wpctl (wrong session, dead WirePlumber) otherwise
+// disables audio control permanently despite a working pactl.
+func (b *Backend) fallbackToPactl() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.name != "wpctl" {
+		return false
+	}
+	if _, err := b.exec.LookPath("pactl"); err != nil {
+		return false
+	}
+	b.name = "pactl"
+	return true
+}
+
 // Read returns the default sink volume and mute state.
+// Read returns the default sink volume and mute state. A failed wpctl
+// call falls back to pactl once (see fallbackToPactl).
 func (b *Backend) Read(ctx context.Context) (int, bool, error) {
-	if b == nil || b.name == "" {
+	volume, muted, err := b.read(ctx)
+	if err != nil && b.fallbackToPactl() {
+		return b.read(ctx)
+	}
+	return volume, muted, err
+}
+
+// Set applies volume and mute state to the default sink.
+func (b *Backend) Set(ctx context.Context, volume int, muted bool) error {
+	if err := b.set(ctx, volume, muted); err != nil {
+		if b.fallbackToPactl() {
+			return b.set(ctx, volume, muted)
+		}
+		return err
+	}
+	return nil
+}
+
+// SetVolume updates only the default sink's volume, preserving its mute state.
+func (b *Backend) SetVolume(ctx context.Context, volume int) error {
+	if err := b.setVolume(ctx, volume); err != nil {
+		if b.fallbackToPactl() {
+			return b.setVolume(ctx, volume)
+		}
+		return err
+	}
+	return nil
+}
+
+// SetMuted updates only the default sink's mute state.
+func (b *Backend) SetMuted(ctx context.Context, muted bool) error {
+	if err := b.setMuted(ctx, muted); err != nil {
+		if b.fallbackToPactl() {
+			return b.setMuted(ctx, muted)
+		}
+		return err
+	}
+	return nil
+}
+
+func (b *Backend) read(ctx context.Context) (int, bool, error) {
+	name := b.currentName()
+	if b == nil || name == "" {
 		return 0, false, fmt.Errorf("audio: no backend available")
 	}
-	if b.name == "wpctl" {
+	if name == "wpctl" {
 		out, err := b.exec.Output(ctx, "wpctl", "get-volume", "@DEFAULT_AUDIO_SINK@")
 		if err != nil {
 			return 0, false, err
@@ -73,7 +144,7 @@ func (b *Backend) Read(ctx context.Context) (int, bool, error) {
 		}
 		return int(math.Round(value * 100)), muted, nil
 	}
-	if b.name == "osascript" {
+	if name == "osascript" {
 		volumeOut, err := b.exec.Output(ctx, "osascript", "-e", "output volume of (get volume settings)")
 		if err != nil {
 			return 0, false, fmt.Errorf("audio: read macOS output volume: %w", err)
@@ -124,14 +195,15 @@ func (b *Backend) Read(ctx context.Context) (int, bool, error) {
 }
 
 // Set applies volume and mute state to the default sink.
-func (b *Backend) Set(ctx context.Context, volume int, muted bool) error {
-	if b == nil || b.name == "" {
+func (b *Backend) set(ctx context.Context, volume int, muted bool) error {
+	name := b.currentName()
+	if b == nil || name == "" {
 		return fmt.Errorf("audio: no backend available")
 	}
 	if volume < 0 || volume > 100 {
 		return fmt.Errorf("audio: volume %d outside 0–100", volume)
 	}
-	if b.name == "wpctl" {
+	if name == "wpctl" {
 		if _, err := b.exec.Run(ctx, "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", strconv.Itoa(volume)+"%"); err != nil {
 			return err
 		}
@@ -142,7 +214,7 @@ func (b *Backend) Set(ctx context.Context, volume int, muted bool) error {
 		_, err := b.exec.Run(ctx, "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", arg)
 		return err
 	}
-	if b.name == "osascript" {
+	if name == "osascript" {
 		if _, err := b.exec.Run(ctx, "osascript", "-e", fmt.Sprintf("set volume output volume %d", volume)); err != nil {
 			return fmt.Errorf("audio: set macOS output volume: %w", err)
 		}
@@ -160,18 +232,19 @@ func (b *Backend) Set(ctx context.Context, volume int, muted bool) error {
 }
 
 // SetVolume updates only the default sink's volume, preserving its mute state.
-func (b *Backend) SetVolume(ctx context.Context, volume int) error {
-	if b == nil || b.name == "" {
+func (b *Backend) setVolume(ctx context.Context, volume int) error {
+	name := b.currentName()
+	if b == nil || name == "" {
 		return fmt.Errorf("audio: no backend available")
 	}
 	if volume < 0 || volume > 100 {
 		return fmt.Errorf("audio: volume %d outside 0–100", volume)
 	}
-	if b.name == "wpctl" {
+	if name == "wpctl" {
 		_, err := b.exec.Run(ctx, "wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", strconv.Itoa(volume)+"%")
 		return err
 	}
-	if b.name == "osascript" {
+	if name == "osascript" {
 		_, err := b.exec.Run(ctx, "osascript", "-e", fmt.Sprintf("set volume output volume %d", volume))
 		return err
 	}
@@ -180,11 +253,12 @@ func (b *Backend) SetVolume(ctx context.Context, volume int) error {
 }
 
 // SetMuted updates only the default sink's mute state.
-func (b *Backend) SetMuted(ctx context.Context, muted bool) error {
-	if b == nil || b.name == "" {
+func (b *Backend) setMuted(ctx context.Context, muted bool) error {
+	name := b.currentName()
+	if b == nil || name == "" {
 		return fmt.Errorf("audio: no backend available")
 	}
-	if b.name == "wpctl" {
+	if name == "wpctl" {
 		arg := "0"
 		if muted {
 			arg = "1"
@@ -192,7 +266,7 @@ func (b *Backend) SetMuted(ctx context.Context, muted bool) error {
 		_, err := b.exec.Run(ctx, "wpctl", "set-mute", "@DEFAULT_AUDIO_SINK@", arg)
 		return err
 	}
-	if b.name == "osascript" {
+	if name == "osascript" {
 		return b.setOSAScriptMuted(ctx, muted)
 	}
 	arg := "false"

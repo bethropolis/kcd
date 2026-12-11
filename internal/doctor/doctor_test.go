@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+
+	"github.com/bethropolis/kcd/internal/config"
 )
 
 // Port checks must report the configured tcp_port, not a hardcoded 1716.
@@ -22,24 +24,54 @@ func TestPortChecksUseConfiguredPort(t *testing.T) {
 
 func TestDarwinDesktopDependencies(t *testing.T) {
 	available := map[string]bool{"osascript": true, "pbcopy": true, "pbpaste": true, "afplay": true}
-	checks := desktopDependencyChecks("darwin", false, "auto", func(name string) (string, error) {
+	cfg := config.Defaults()
+	checks := desktopDependencyChecks("darwin", false, cfg, func(name string) (string, error) {
 		if available[name] {
 			return "/usr/bin/" + name, nil
 		}
 		return "", errors.New("missing")
 	})
 	if len(checks) != 4 {
-		t.Fatalf("got %d dependency checks, want 4 without an SSHFS backend", len(checks))
+		t.Fatalf("got %d dependency checks, want 4 without an SSHFS backend: %+v", len(checks), checks)
 	}
 	for _, check := range checks[:4] {
 		if !check.Pass || check.Optional {
 			t.Errorf("required macOS dependency check = %+v", check)
 		}
 	}
-	sshfs := desktopDependencyChecks("darwin", false, "sshfs", func(name string) (string, error) {
+	cfg.SFTP.Backend = "sshfs"
+	sshfs := desktopDependencyChecks("darwin", false, cfg, func(name string) (string, error) {
 		return "", errors.New("missing")
 	})
 	if len(sshfs) != 5 || sshfs[4].Pass || !sshfs[4].Optional || !strings.Contains(sshfs[4].Detail, "macFUSE") {
 		t.Errorf("explicit SSHFS dependency check = %+v", sshfs)
+	}
+}
+
+func TestLinuxDependencyChecksGateOnPlugins(t *testing.T) {
+	missing := func(string) (string, error) { return "", errors.New("missing") }
+
+	// Everything disabled: nothing is required.
+	cfg := config.Defaults()
+	cfg.Plugins = config.PluginConfig{}
+	if checks := desktopDependencyChecks("linux", true, cfg, missing); len(checks) != 0 {
+		t.Fatalf("disabled plugins produced checks: %+v", checks)
+	}
+
+	// Clipboard + lock + audio on Wayland: exact tools appear.
+	cfg.Plugins.Clipboard = true
+	cfg.Plugins.LockDevice = true
+	cfg.Plugins.SystemVolume = true
+	names := map[string]bool{}
+	for _, check := range desktopDependencyChecks("linux", true, cfg, missing) {
+		names[check.Name] = true
+	}
+	for _, want := range []string{"wl-copy", "wl-paste", "loginctl", "wpctl / pactl (audio)"} {
+		if !names[want] {
+			t.Errorf("missing check %q in %v", want, names)
+		}
+	}
+	if names["sshfs"] {
+		t.Error("sshfs checked while SFTP plugin disabled")
 	}
 }
