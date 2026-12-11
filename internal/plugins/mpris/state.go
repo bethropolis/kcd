@@ -32,10 +32,11 @@ func (p *MPRISPlugin) nativePlayerState(player string) (*NowPlaying, error) {
 }
 
 func (p *MPRISPlugin) playerStateDBus(busName, playerName string) (*NowPlaying, error) {
-	if p.dbus == nil {
+	conn := p.dbusConn()
+	if conn == nil {
 		return nil, fmt.Errorf("mpris: dbus unavailable")
 	}
-	obj := p.dbus.Object(busName, "/org/mpris/MediaPlayer2")
+	obj := conn.Object(busName, "/org/mpris/MediaPlayer2")
 
 	var props map[string]dbus.Variant
 	if err := dbusCall(obj, "org.freedesktop.DBus.Properties.GetAll", "org.mpris.MediaPlayer2.Player").Store(&props); err != nil {
@@ -202,10 +203,11 @@ func fillChangedProps(np *NowPlaying, changed map[string]dbus.Variant) bool {
 }
 
 func (p *MPRISPlugin) queryPositionAndCanSeek(pl *trackedPlayer) (pos int64, canSeek bool) {
-	if p.dbus == nil {
+	conn := p.dbusConn()
+	if conn == nil {
 		return 0, false
 	}
-	obj := p.dbus.Object(pl.busName, "/org/mpris/MediaPlayer2")
+	obj := conn.Object(pl.busName, "/org/mpris/MediaPlayer2")
 
 	var positionVariant dbus.Variant
 	if err := dbusCall(obj, "org.freedesktop.DBus.Properties.Get", "org.mpris.MediaPlayer2.Player", "Position").Store(&positionVariant); err == nil {

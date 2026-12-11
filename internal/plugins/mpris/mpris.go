@@ -140,7 +140,7 @@ func NewMPRISPluginWithOptions(tlsConfig *tls.Config, bus *events.Bus, pauseMusi
 	p.bus.OnSubscriberChange(p.syncRemotePoller)
 	p.syncRemotePoller()
 
-	if p.pauseMusic && (p.dbus != nil || p.nativeMedia != nil) && bus != nil {
+	if p.pauseMusic && (p.dbusConn() != nil || p.nativeMedia != nil) && bus != nil {
 		telephonyCtx, telephonyCancel := context.WithCancel(context.Background())
 		p.telephonyCancel = telephonyCancel
 		go p.watchTelephony(telephonyCtx)
@@ -287,6 +287,15 @@ func (p *MPRISPlugin) clearStaleLocked(id string) {
 
 // Close stops the D-Bus watcher, telephony watcher and pollers so no callback
 // runs after daemon shutdown.
+// dbusConn returns the current D-Bus connection. The watcher swaps it on
+// reconnect, so readers must go through here (under mu) rather than the
+// field directly.
+func (p *MPRISPlugin) dbusConn() *dbus.Conn {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.dbus
+}
+
 func (p *MPRISPlugin) Close() error {
 	if p.watchCancel != nil {
 		p.watchCancel()
@@ -314,8 +323,8 @@ func (p *MPRISPlugin) Close() error {
 		delete(p.discoveryCancel, id)
 	}
 	p.mu.Unlock()
-	if p.dbus != nil {
-		return p.dbus.Close()
+	if conn := p.dbusConn(); conn != nil {
+		return conn.Close()
 	}
 	return nil
 }

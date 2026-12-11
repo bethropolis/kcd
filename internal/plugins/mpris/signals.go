@@ -71,7 +71,7 @@ func (p *MPRISPlugin) handleNameOwnerChanged(sig *dbus.Signal, conn *dbus.Conn, 
 	if newOwner != "" {
 		uniqueToDisplay[newOwner] = name
 
-		entry := resolveIdentity(p.dbus, name)
+		entry := resolveIdentity(p.dbusConn(), name)
 		if entry == nil {
 			return
 		}

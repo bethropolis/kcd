@@ -86,10 +86,11 @@ func (p *MPRISPlugin) resumePausedPlayers() {
 
 func (p *MPRISPlugin) pauseLocalPlayer(name string, player *trackedPlayer) error {
 	if player.busName != "" {
-		if p.dbus == nil {
+		conn := p.dbusConn()
+		if conn == nil {
 			return errors.New("mpris: D-Bus unavailable for local player")
 		}
-		return dbusCall(p.dbus.Object(player.busName, "/org/mpris/MediaPlayer2"),
+		return dbusCall(conn.Object(player.busName, "/org/mpris/MediaPlayer2"),
 			"org.mpris.MediaPlayer2.Player.Pause").Err
 	}
 	if p.nativeMedia == nil {

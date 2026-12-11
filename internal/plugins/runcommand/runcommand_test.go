@@ -3,6 +3,7 @@ package runcommand
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -70,10 +71,11 @@ func TestRunCommandPlugin_Handle_RequestCommandList(t *testing.T) {
 	)
 
 	pkt, _ := protocol.NewPacket("kdeconnect.runcommand.request", RequestBody{RequestCommandList: true})
-	if err := p.Handle(context.Background(), dev, pkt); err != nil {
-		t.Fatalf("Handle failed: %v", err)
+	// Disconnected device: Send now reports ErrNotConnected instead of
+	// silently succeeding, and Handle surfaces it.
+	if err := p.Handle(context.Background(), dev, pkt); !errors.Is(err, device.ErrNotConnected) {
+		t.Fatalf("Handle err = %v, want ErrNotConnected for disconnected device", err)
 	}
-	// No mock assertion: this only checks Handle does not crash.
 }
 
 func TestRunCommandPlugin_OnConnect_PushesCommandList(t *testing.T) {

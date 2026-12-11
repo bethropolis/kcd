@@ -29,10 +29,10 @@ func diffTracked(entries []playerEntry, tracked map[string]string) (add []player
 // removal fires only if the entry still points at the dead bus name, so a
 // live same-named twin is never evicted.
 func (p *MPRISPlugin) reconcilePlayers(conn *dbus.Conn, uniqueToDisplay map[string]string) {
-	if p.dbus == nil || conn == nil {
+	if conn == nil {
 		return
 	}
-	entries, err := listPlayersDBus(p.dbus)
+	entries, err := listPlayersDBus(conn)
 	if err != nil {
 		// Transient failure: never prune on a failed listing.
 		p.logger.Debug("mpris: reconcile listing failed", log.Error(err))
@@ -107,7 +107,7 @@ func (p *MPRISPlugin) reconcilePlayers(conn *dbus.Conn, uniqueToDisplay map[stri
 // refreshTrackedStates re-reads D-Bus state per tracked player, healing what
 // missed signals leave wrongly armed or disarmed with no correction coming.
 func (p *MPRISPlugin) refreshTrackedStates() {
-	if p.dbus == nil {
+	if p.dbusConn() == nil {
 		return
 	}
 	p.mu.RLock()

@@ -31,11 +31,12 @@ func (p *MPRISPlugin) handleAction(player, action string, seek, setPos *int64, v
 		p.handleNativeAction(pl.displayName, action, seek, setPos, volume, shuffle, loopStatus)
 		return
 	}
-	if p.dbus == nil {
+	conn := p.dbusConn()
+	if conn == nil {
 		p.logger.Warn("mpris: dbus unavailable", log.String("player", player))
 		return
 	}
-	obj := p.dbus.Object(pl.busName, "/org/mpris/MediaPlayer2")
+	obj := conn.Object(pl.busName, "/org/mpris/MediaPlayer2")
 
 	switch action {
 	case "Play", "Pause", "PlayPause", "Next", "Previous", "Stop":
