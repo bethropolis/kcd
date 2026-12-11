@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -57,25 +56,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 		data, _ := json.Marshal(configAPISchema())
 		return ipc.Response{OK: true, Data: data}
 	})
-	handler.Register(ipc.CmdConfigSet, func(req ipc.Request) ipc.Response {
-		var payload ipc.ConfigSetPayload
-		if err := json.Unmarshal(req.Payload, &payload); err != nil {
-			return ipc.Err(ipc.CodeInvalidPayload, "invalid payload", nil)
-		}
-		values, err := configAPIWritableValues(payload.Values)
-		if err != nil {
-			return ipc.Err(ipc.CodePermissionDenied, err.Error(), nil)
-		}
-		path := filepath.Join(filepath.Dir(cfg.ConfigPath), "kcd.toml.d", "90-ipc.toml")
-		if err := config.WriteAPIDropIn(path, values); err != nil {
-			return ipc.Err(ipc.CodeInternal, "failed to write configuration", nil)
-		}
-		return ipc.Response{OK: true}
-	})
-	handler.Register(ipc.CmdReload, func(req ipc.Request) ipc.Response {
-		data, _ := json.Marshal(ipc.ReloadResponse{Applied: []string{}, RestartRequired: []string{"config reload requires daemon SIGHUP"}})
-		return ipc.Response{OK: true, Data: data}
-	})
+
 	handler.Register(ipc.CmdHello, func(req ipc.Request) ipc.Response {
 		var payload ipc.HelloPayload
 		if len(req.Payload) > 0 {
@@ -97,7 +78,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 			Events:        events.AllTypes(),
 			OptInEvents:   eventNames(events.OptInOnly()),
 			Plugins:       pluginState,
-			Features:      []string{"errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas", "watchHandles"},
+			Features:      []string{"errorCodes", "keepAlive", "watchResume", "config", "schemas", "watchHandles"},
 		})
 		if err != nil {
 			return ipc.Response{OK: false, Error: "failed to build capability response"}
@@ -277,77 +258,47 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 	})
 }
 
+// configAPIKeys is the single source for config_get values and the
+// config_schema listing, so the two can never drift apart.
+type configAPIKey struct {
+	key   string
+	typ   string
+	enum  []string
+	live  bool
+	value func(*config.Config) any
+}
+
+var configAPIKeys = []configAPIKey{
+	{"log_level", "string", nil, true, func(c *config.Config) any { return c.LogLevel }},
+	{"device_name", "string", nil, false, func(c *config.Config) any { return c.DeviceName }},
+	{"device_type", "string", nil, false, func(c *config.Config) any { return c.DeviceType }},
+	{"share.accept", "string", []string{"always", "never"}, false, func(c *config.Config) any { return c.Share.Accept }},
+	{"share.text_action", "string", nil, false, func(c *config.Config) any { return c.Share.TextAction }},
+	{"share.url_action", "string", nil, false, func(c *config.Config) any { return c.Share.URLAction }},
+	{"clipboard.receive", "bool", nil, false, func(c *config.Config) any { return c.Clipboard.Receive }},
+	{"clipboard.send", "bool", nil, false, func(c *config.Config) any { return c.Clipboard.Send }},
+	{"ipc.readonly_socket", "string", nil, false, func(c *config.Config) any { return c.IPC.ReadOnlySocket }},
+	{"runcommand.default_timeout", "string", nil, false, func(c *config.Config) any {
+		return time.Duration(c.RunCommand.DefaultTimeout).String()
+	}},
+}
+
 func configAPIValues(cfg *config.Config) map[string]any {
-	return map[string]any{
-		"log_level":                  cfg.LogLevel,
-		"device_name":                cfg.DeviceName,
-		"device_type":                cfg.DeviceType,
-		"share.accept":               cfg.Share.Accept,
-		"share.text_action":          cfg.Share.TextAction,
-		"share.url_action":           cfg.Share.URLAction,
-		"clipboard.receive":          cfg.Clipboard.Receive,
-		"clipboard.send":             cfg.Clipboard.Send,
-		"popups.enabled":             cfg.Popups.Enabled,
-		"popups.backend":             cfg.Popups.Backend,
-		"runcommand.default_timeout": time.Duration(cfg.RunCommand.DefaultTimeout).String(),
+	values := make(map[string]any, len(configAPIKeys))
+	for _, entry := range configAPIKeys {
+		values[entry.key] = entry.value(cfg)
 	}
+	return values
 }
 
 func configAPISchema() []map[string]any {
-	return []map[string]any{
-		{"key": "log_level", "type": "string", "live": true},
-		{"key": "device_name", "type": "string", "live": false},
-		{"key": "device_type", "type": "string", "live": false},
-		{"key": "share.accept", "type": "string", "enum": []string{"always", "ask", "never"}, "live": false},
-		{"key": "clipboard.receive", "type": "bool", "live": false},
-		{"key": "clipboard.send", "type": "bool", "live": false},
-		{"key": "popups.enabled", "type": "bool", "live": false},
-		{"key": "popups.backend", "type": "string", "enum": []string{"auto", "notify-send", "dbus", "osascript", "none"}, "live": false},
-		{"key": "ipc.readonly_socket", "type": "string", "live": false},
+	schema := make([]map[string]any, 0, len(configAPIKeys))
+	for _, entry := range configAPIKeys {
+		row := map[string]any{"key": entry.key, "type": entry.typ, "live": entry.live}
+		if entry.enum != nil {
+			row["enum"] = entry.enum
+		}
+		schema = append(schema, row)
 	}
-}
-
-func configAPIWritableValues(raw map[string]json.RawMessage) (map[string]any, error) {
-	allowed := map[string]string{
-		"log_level":                  "string",
-		"share.accept":               "string",
-		"clipboard.receive":          "bool",
-		"clipboard.send":             "bool",
-		"popups.enabled":             "bool",
-		"popups.backend":             "string",
-		"runcommand.default_timeout": "string",
-	}
-	result := make(map[string]any)
-	for key, data := range raw {
-		expected, ok := allowed[key]
-		if !ok {
-			return nil, fmt.Errorf("configuration key %q is not writable through IPC", key)
-		}
-		var value any
-		if err := json.Unmarshal(data, &value); err != nil {
-			return nil, fmt.Errorf("invalid value for %s", key)
-		}
-		switch expected {
-		case "string":
-			if _, ok := value.(string); !ok {
-				return nil, fmt.Errorf("configuration key %q requires a string", key)
-			}
-		case "bool":
-			if _, ok := value.(bool); !ok {
-				return nil, fmt.Errorf("configuration key %q requires a boolean", key)
-			}
-		}
-		parts := strings.SplitN(key, ".", 2)
-		if len(parts) == 1 {
-			result[key] = value
-			continue
-		}
-		section, ok := result[parts[0]].(map[string]any)
-		if !ok {
-			section = make(map[string]any)
-			result[parts[0]] = section
-		}
-		section[parts[1]] = value
-	}
-	return result, nil
+	return schema
 }

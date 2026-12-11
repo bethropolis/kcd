@@ -49,7 +49,7 @@ func newPlugin(t *testing.T) *NotificationPlugin {
 	cfg := config.NotificationPluginConfig{}
 	cfg.Defaults()
 	// tlsConfig is nil — icon fetching is skipped in unit tests.
-	p := NewNotificationPlugin(cfg, bus, nil, logger)
+	p := NewNotificationPlugin(cfg, bus, nil, logger, "auto")
 	p.goos = "linux"
 	p.backend = "notify-send"
 	t.Cleanup(func() { _ = p.Close() })
@@ -233,23 +233,6 @@ func TestNotificationPlugin_TriggerAction(t *testing.T) {
 	}
 }
 
-func TestNotificationPlugin_PopupPolicySuppressesDelivery(t *testing.T) {
-	p, f := newFakePlugin(t, true)
-	p.popups.Enabled = false
-	dev := device.NewDevice("dev1", "Test", "phone", log.NewTest(t))
-	pkt, _ := protocol.NewPacket("kdeconnect.notification", NotificationBody{
-		AppName: "TestApp",
-		Title:   "Hello",
-		Text:    "World",
-	})
-	if err := p.Handle(context.Background(), dev, pkt); err != nil {
-		t.Fatalf("Handle returned error: %v", err)
-	}
-	if got := f.lastCall(); got != nil {
-		t.Fatalf("popup was delivered while globally disabled: %v", got)
-	}
-}
-
 func TestNotificationPlugin_NoneBackendSuppressesDelivery(t *testing.T) {
 	p, f := newFakePlugin(t, true)
 	p.backend = "none"
@@ -310,7 +293,7 @@ func newFakePlugin(t *testing.T, replace bool) (*NotificationPlugin, *fakeNotifi
 	cfg := config.NotificationPluginConfig{}
 	cfg.Defaults()
 	cfg.ReplaceNotifications = replace
-	p := NewNotificationPlugin(cfg, bus, nil, logger)
+	p := NewNotificationPlugin(cfg, bus, nil, logger, "auto")
 	p.goos = "linux"
 	p.backend = "notify-send"
 	t.Cleanup(func() { _ = p.Close() })

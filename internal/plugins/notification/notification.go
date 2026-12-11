@@ -21,19 +21,13 @@ import (
 var _ plugin.Plugin = (*NotificationPlugin)(nil)
 
 // NewNotificationPlugin creates a NotificationPlugin; nil tlsConfig disables
-// icon fetching over the side-channel.
-func NewNotificationPlugin(cfg config.NotificationPluginConfig, bus *events.Bus, tlsConfig *tls.Config, logger log.Logger, options ...transport.SidechannelOptions) *NotificationPlugin {
-	popups := config.PopupsConfig{}
-	popups.Defaults()
-	return newNotificationPlugin(cfg, bus, tlsConfig, logger, popups, "auto", options...)
+// icon fetching over the side-channel. backend selects the desktop notify
+// tool ("auto" picks by platform).
+func NewNotificationPlugin(cfg config.NotificationPluginConfig, bus *events.Bus, tlsConfig *tls.Config, logger log.Logger, backend string, options ...transport.SidechannelOptions) *NotificationPlugin {
+	return newNotificationPlugin(cfg, bus, tlsConfig, logger, backend, options...)
 }
 
-// NewNotificationPluginWithPopup creates a notification plugin with popup policy.
-func NewNotificationPluginWithPopup(cfg config.NotificationPluginConfig, bus *events.Bus, tlsConfig *tls.Config, logger log.Logger, popups config.PopupsConfig, backend string, options ...transport.SidechannelOptions) *NotificationPlugin {
-	return newNotificationPlugin(cfg, bus, tlsConfig, logger, popups, backend, options...)
-}
-
-func newNotificationPlugin(cfg config.NotificationPluginConfig, bus *events.Bus, tlsConfig *tls.Config, logger log.Logger, popups config.PopupsConfig, backend string, options ...transport.SidechannelOptions) *NotificationPlugin {
+func newNotificationPlugin(cfg config.NotificationPluginConfig, bus *events.Bus, tlsConfig *tls.Config, logger log.Logger, backend string, options ...transport.SidechannelOptions) *NotificationPlugin {
 	var sidechannel transport.SidechannelOptions
 	if len(options) > 0 {
 		sidechannel = options[0]
@@ -47,7 +41,6 @@ func newNotificationPlugin(cfg config.NotificationPluginConfig, bus *events.Bus,
 		tlsConfig:   tlsConfig,
 		logger:      logger.With(log.String("plugin", "notification")),
 		newExec:     exec.CommandContext,
-		popups:      popups,
 		backend:     backend,
 		goos:        runtime.GOOS,
 	}

@@ -44,14 +44,6 @@ func ExampleClient_Pair() {
 	}
 }
 
-func ExampleClient_PromptRespond() {
-	c := client.New("/run/user/1000/kcd/kcd.sock")
-	err := c.PromptRespond("prompt-12345", "accept")
-	if err != nil {
-		fmt.Printf("failed to respond to prompt: %v\n", err)
-	}
-}
-
 func ExampleClient_OpenKeepAlive() {
 	c := client.New("/run/user/1000/kcd/kcd.sock")
 	session, err := c.OpenKeepAlive()

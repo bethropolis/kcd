@@ -45,8 +45,6 @@ func TestConfigExpandPaths(t *testing.T) {
 	cfg.KeyFile = "~/key.pem"
 	cfg.SocketPath = "~/kcd.sock"
 	cfg.StateDir = "~/state"
-	cfg.CacheDir = "~/cache"
-	cfg.RuntimeDir = "~/run"
 	cfg.DownloadDir = "~/Downloads/kcd"
 	cfg.IPC.ReadOnlySocket = "~/kcd-ro.sock"
 	cfg.Cache = CacheConfig{
@@ -56,10 +54,6 @@ func TestConfigExpandPaths(t *testing.T) {
 	}
 	cfg.Notification.IconCacheDir = "~/icons"
 	cfg.SFTP.MountDir = "~/mnt"
-	cfg.Backends.SoundFile = "~/ring.oga"
-	cfg.Devices = map[string]DeviceConfig{
-		"abc": {DownloadDir: "~/device-downloads"},
-	}
 
 	cfg.expandPaths()
 
@@ -72,8 +66,6 @@ func TestConfigExpandPaths(t *testing.T) {
 		{"key_file", cfg.KeyFile, filepath.Join(home, "key.pem")},
 		{"socket_path", cfg.SocketPath, filepath.Join(home, "kcd.sock")},
 		{"state_dir", cfg.StateDir, filepath.Join(home, "state")},
-		{"cache_dir", cfg.CacheDir, filepath.Join(home, "cache")},
-		{"runtime_dir", cfg.RuntimeDir, filepath.Join(home, "run")},
 		{"download_dir", cfg.DownloadDir, filepath.Join(home, "Downloads", "kcd")},
 		{"ipc.readonly_socket", cfg.IPC.ReadOnlySocket, filepath.Join(home, "kcd-ro.sock")},
 		{"cache.sms_attachments_dir", cfg.Cache.SMSAttachmentsDir, filepath.Join(home, "sms")},
@@ -81,8 +73,6 @@ func TestConfigExpandPaths(t *testing.T) {
 		{"cache.contacts_dir", cfg.Cache.ContactsDir, filepath.Join(home, "contacts")},
 		{"notification_plugin.icon_cache_dir", cfg.Notification.IconCacheDir, filepath.Join(home, "icons")},
 		{"sftp.mount_dir", cfg.SFTP.MountDir, filepath.Join(home, "mnt")},
-		{"backends.sound_file", cfg.Backends.SoundFile, filepath.Join(home, "ring.oga")},
-		{"devices.abc.download_dir", cfg.Devices["abc"].DownloadDir, filepath.Join(home, "device-downloads")},
 	}
 	for _, check := range checks {
 		if check.got != check.want {
@@ -106,8 +96,6 @@ cert_file = "~/cert.pem"
 key_file = "~/key.pem"
 socket_path = "~/kcd.sock"
 state_dir = "~/state"
-cache_dir = "~/cache"
-runtime_dir = "~/run"
 
 [ipc]
 readonly_socket = "~/kcd-ro.sock"
@@ -124,10 +112,7 @@ contacts_dir = "~/contacts"
 icon_cache_dir = "~/icons"
 
 [backends]
-sound_file = "~/ring.oga"
 
-[devices."abc"]
-download_dir = "~/device-downloads"
 `
 	if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
 		t.Fatal(err)
@@ -149,16 +134,12 @@ download_dir = "~/device-downloads"
 		{"key_file", cfg.KeyFile, filepath.Join(home, "key.pem")},
 		{"socket_path", cfg.SocketPath, filepath.Join(home, "kcd.sock")},
 		{"state_dir", cfg.StateDir, filepath.Join(home, "state")},
-		{"cache_dir", cfg.CacheDir, filepath.Join(home, "cache")},
-		{"runtime_dir", cfg.RuntimeDir, filepath.Join(home, "run")},
 		{"ipc.readonly_socket", cfg.IPC.ReadOnlySocket, filepath.Join(home, "kcd-ro.sock")},
 		{"sftp.mount_dir env override", cfg.SFTP.MountDir, filepath.Join(home, "env-mnt")},
 		{"cache.sms_attachments_dir", cfg.Cache.SMSAttachmentsDir, filepath.Join(home, "sms")},
 		{"cache.album_art_dir", cfg.Cache.AlbumArtDir, filepath.Join(home, "art")},
 		{"cache.contacts_dir", cfg.Cache.ContactsDir, filepath.Join(home, "contacts")},
 		{"notification_plugin.icon_cache_dir", cfg.Notification.IconCacheDir, filepath.Join(home, "icons")},
-		{"backends.sound_file", cfg.Backends.SoundFile, filepath.Join(home, "ring.oga")},
-		{"devices.abc.download_dir", cfg.Devices["abc"].DownloadDir, filepath.Join(home, "device-downloads")},
 	}
 	for _, check := range checks {
 		if check.got != check.want {

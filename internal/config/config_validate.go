@@ -27,14 +27,16 @@ func (c *Config) Validate() error {
 			return fmt.Errorf("config: hook %q durations cannot be negative", event)
 		}
 	}
-	if c.Backends.Volume != "auto" && c.Backends.Volume != "pactl" && c.Backends.Volume != "wpctl" && c.Backends.Volume != "osascript" && c.Backends.Volume != "none" {
-		return fmt.Errorf("config: invalid volume backend %q", c.Backends.Volume)
-	}
 	if c.Backends.Notify != "auto" && c.Backends.Notify != "notify-send" && c.Backends.Notify != "dbus" && c.Backends.Notify != "osascript" && c.Backends.Notify != "none" {
 		return fmt.Errorf("config: invalid notify backend %q", c.Backends.Notify)
 	}
-	if c.Popups.Backend != "auto" && c.Popups.Backend != "notify-send" && c.Popups.Backend != "dbus" && c.Popups.Backend != "osascript" && c.Popups.Backend != "none" {
-		return fmt.Errorf("config: invalid popup backend %q", c.Popups.Backend)
+	// Interactive prompts were removed rather than left silently behaving
+	// as auto-accept; reject the old value with guidance instead.
+	if c.Share.Accept == "ask" {
+		return fmt.Errorf("config: share.accept \"ask\" is no longer supported (prompts removed); use \"always\" or \"never\"")
+	}
+	if c.Pairing.AcceptRequests == "ask" {
+		return fmt.Errorf("config: pairing.accept_requests \"ask\" is no longer supported (prompts removed); use \"auto\" or \"never\"")
 	}
 	if c.SFTP.Backend != "" && c.SFTP.Backend != "auto" && c.SFTP.Backend != "native" && c.SFTP.Backend != "sshfs" {
 		return fmt.Errorf("config: invalid sftp backend %q (expected auto, native, sshfs)", c.SFTP.Backend)

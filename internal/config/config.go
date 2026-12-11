@@ -17,19 +17,16 @@ import (
 
 // Config holds all daemon configuration.
 type Config struct {
-	ConfigVersion int       `toml:"config_version"`
-	DeviceID      string    `toml:"device_id"`
-	DeviceName    string    `toml:"device_name"`
-	DeviceType    string    `toml:"device_type"` // "desktop", "laptop", "phone", "tablet"
-	CertFile      string    `toml:"cert_file"`
-	KeyFile       string    `toml:"key_file"`
-	SocketPath    string    `toml:"socket_path"`
-	StateDir      string    `toml:"state_dir" json:"-"`
-	CacheDir      string    `toml:"cache_dir" json:"-"`
-	RuntimeDir    string    `toml:"runtime_dir" json:"-"`
-	IPC           IPCConfig `toml:"ipc" json:"-"`
-	DownloadDir   string    `toml:"download_dir"`
-	TCPPort       int       `toml:"tcp_port"`
+	DeviceID    string    `toml:"device_id"`
+	DeviceName  string    `toml:"device_name"`
+	DeviceType  string    `toml:"device_type"` // "desktop", "laptop", "phone", "tablet"
+	CertFile    string    `toml:"cert_file"`
+	KeyFile     string    `toml:"key_file"`
+	SocketPath  string    `toml:"socket_path"`
+	StateDir    string    `toml:"state_dir" json:"-"`
+	IPC         IPCConfig `toml:"ipc" json:"-"`
+	DownloadDir string    `toml:"download_dir"`
+	TCPPort     int       `toml:"tcp_port"`
 	// Removed keys are silently ignored by the TOML parser, so old files keep loading.
 	LogLevel            string                       `toml:"log_level"` // "debug", "info", "warn", "error" (or "quiet")
 	Network             NetworkConfig                `toml:"network"`
@@ -45,7 +42,6 @@ type Config struct {
 	Backends            BackendsConfig               `toml:"backends" json:"-"`
 	Devices             map[string]DeviceConfig      `toml:"devices" json:"-"`
 	Notifications       NotificationConfig           `toml:"notifications"`
-	Popups              PopupsConfig                 `toml:"popups" json:"-"`
 	Battery             BatteryConfig                `toml:"battery"`
 	MPRIS               MPRISConfig                  `toml:"mpris"`
 	Notification        NotificationPluginConfig     `toml:"notification_plugin"`
@@ -80,15 +76,12 @@ func Defaults() *Config {
 	}
 
 	c := &Config{}
-	c.ConfigVersion = 1
 	c.DeviceName = hostname
 	c.DeviceType = "desktop"
 	c.CertFile = configPath("cert.pem", false)
 	c.KeyFile = configPath("key.pem", false)
 	c.SocketPath = DefaultSocketPath()
 	c.StateDir = StateDir()
-	c.CacheDir = DefaultCacheDir()
-	c.RuntimeDir = DefaultRuntimeDir()
 	c.DownloadDir = filepath.Join(home, "Downloads", "kcd")
 	c.TCPPort = protocol.DefaultTCPPort
 	c.LogLevel = "info"
@@ -107,7 +100,6 @@ func Defaults() *Config {
 	c.Battery.Defaults()
 	c.MPRIS = MPRISConfig{PollWhilePlaying: true, PositionInterval: "2s"}
 	c.Notification.Defaults()
-	c.Popups.Defaults()
 	c.Share.Defaults()
 	c.SFTP.Defaults()
 	c.Ping.Defaults()

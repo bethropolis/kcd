@@ -36,7 +36,6 @@ type NotificationPlugin struct {
 	mu             sync.RWMutex
 	filters        config.NotificationConfig
 	newExec        func(ctx context.Context, name string, args ...string) *exec.Cmd
-	popups         config.PopupsConfig
 	backend        string
 	goos           string
 	handlers       atomic.Int64

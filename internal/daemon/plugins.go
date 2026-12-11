@@ -72,7 +72,7 @@ func setupPlugins(cfg *config.Config, bus *events.Bus, tlsCfg *tls.Config, logge
 		plugins.Register(battery.NewBatteryPlugin(cfg.Battery, bus, logger, cfg.Notifications))
 	}
 	if cfg.Plugins.Notification {
-		notif := notification.NewNotificationPluginWithPopup(cfg.Notification, bus, tlsCfg, logger, cfg.Popups, cfg.Backends.Notify, sidechannel)
+		notif := notification.NewNotificationPlugin(cfg.Notification, bus, tlsCfg, logger, cfg.Backends.Notify, sidechannel)
 		notif.SetFilters(cfg.Notifications.Filters())
 		plugins.Register(notif)
 	}

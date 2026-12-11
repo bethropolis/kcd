@@ -213,8 +213,15 @@ func watchIsReadOnly(payload []byte) bool {
 	if len(request.Handles) > 0 {
 		return false
 	}
+	// Naming any opt-in (content-bearing) type is refused on the read-only
+	// socket: explicit naming must not become a bypass around the
+	// unfiltered-subscriber protections.
+	optIn := make(map[string]bool, len(events.OptInOnly()))
+	for _, typ := range events.OptInOnly() {
+		optIn[string(typ)] = true
+	}
 	for _, typ := range request.Events {
-		if typ == string(events.TypeSMSIncoming) || typ == string(events.TypeSMSAttachment) || typ == string(events.TypePrompt) {
+		if optIn[typ] {
 			return false
 		}
 	}

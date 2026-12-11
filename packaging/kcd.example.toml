@@ -7,10 +7,6 @@
 
 # ─── Identity ─────────────────────────────────────────────────────────────────
 
-# Optional schema version used to select compatibility notices. Older files
-# without this key are treated as version 1.
-# config_version = 1
-
 # Stable identifier used for pairing and certificate fingerprint checks.
 # Generated once on first run and written back here. Never edit it: changing it
 # makes every paired device fail to authenticate, and you would have to
@@ -105,10 +101,8 @@
 # Default: $XDG_RUNTIME_DIR/kcd/kcd.sock  (e.g. /run/user/1000/kcd/kcd.sock)
 # socket_path = "/run/user/1000/kcd/kcd.sock"
 
-# Base directories for device state, cache, and runtime files.
+# Base directory for device state files.
 # state_dir = "~/.local/state/kcd"
-# cache_dir = "~/.cache/kcd"
-# runtime_dir = "/run/user/1000/kcd"
 # Use `kcd --instance NAME daemon` to isolate all default paths.
 
 # TLS certificate and key generated on first run.
@@ -212,31 +206,9 @@ remotesystemvolume = true
 # Creates a virtual tablet device via /dev/uinput.
 digitizer = true
 
-# ─── Desktop popups ───────────────────────────────────────────────────────────
-
-# Popup events still flow to IPC watchers when delivery is disabled.
-[popups]
-# enabled = true
-# backend = "auto"                 # auto | notify-send | dbus | osascript | none
-# app_name = "KDE Connect"
-# battery = true
-# ping = true
-# telephony = true
-# sms = true
-# notifications = true
-# runcommand = true
-
-# External desktop commands are argv arrays, never shell strings. Commands may
-# use {file} and {text} placeholders as individual arguments.
+# Desktop notification backend.
 [backends]
-# lock_command = ["loginctl", "lock-session"]
-# unlock_command = ["loginctl", "unlock-session"]
-# clipboard_get = ["wl-paste", "--no-newline"]
-# clipboard_set = ["wl-copy"]
-# volume = "auto"                 # auto | pactl | wpctl | none
 # notify = "auto"                 # auto | notify-send | dbus | osascript | none
-# sound_command = ["pw-play", "{file}"]
-# sound_file = "/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga"
 
 # Event hooks receive the complete event JSON on stdin. Arguments are argv
 # elements, not shell text; payload placeholders are replaced per argument.

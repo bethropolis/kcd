@@ -79,7 +79,7 @@ func TestNamingOptInTypeMatchesIt(t *testing.T) {
 // interactive decisions, or read private bodies/codes.
 func TestOptInOnlyIncludesConsentEvents(t *testing.T) {
 	want := []EventType{
-		TypeSMSIncoming, TypeSMSAttachment, TypePrompt,
+		TypeSMSIncoming, TypeSMSAttachment,
 		TypeNotification,
 		TypeTelephonyRinging, TypeTelephonyMissed, TypeTelephonyTalking, TypeTelephonyCanceled,
 		TypeRunCommandOutput,

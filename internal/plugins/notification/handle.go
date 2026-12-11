@@ -108,7 +108,7 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 
 	action := p.resolveAction(body.AppName)
 	showPopup := !body.Silent && action != "silent" &&
-		!p.notificationsHandled() && p.popups.Allows("notification")
+		!p.notificationsHandled()
 
 	// KCDBar and other watchers need the real icon too. Publish it as an
 	// additive follow-up event so the initial card is never delayed by a phone

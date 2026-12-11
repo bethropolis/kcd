@@ -49,7 +49,6 @@ const (
 	TypeMprisUpdate          EventType = "mpris.update"
 	TypeStateSnapshot        EventType = "state.snapshot"
 	TypeStreamGap            EventType = "stream.gap"
-	TypePrompt               EventType = "prompt"
 	TypeDigitizerSession     EventType = "digitizer.session"
 )
 
@@ -70,7 +69,7 @@ func All() []EventType {
 		TypeLockState,
 		TypeSMSIncoming, TypeSMSAttachment,
 		TypeRingReceived, TypeContactsUpdated,
-		TypeMprisUpdate, TypeStateSnapshot, TypeStreamGap, TypePrompt,
+		TypeMprisUpdate, TypeStateSnapshot, TypeStreamGap,
 		TypeDigitizerSession,
 	}
 }
@@ -102,7 +101,7 @@ const (
 // admits every non-opt-in type — never receives them implicitly.
 func OptInOnly() []EventType {
 	return []EventType{
-		TypeSMSIncoming, TypeSMSAttachment, TypePrompt,
+		TypeSMSIncoming, TypeSMSAttachment,
 		TypeNotification,
 		TypeTelephonyRinging, TypeTelephonyMissed, TypeTelephonyTalking, TypeTelephonyCanceled,
 		TypeRunCommandOutput,

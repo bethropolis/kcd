@@ -54,22 +54,6 @@ func (c *Client) Hello() (*ipc.HelloResponse, error) {
 	return &hello, nil
 }
 
-// ConfigSet writes allowlisted configuration values to an IPC drop-in.
-func (c *Client) ConfigSet(values map[string]any) error {
-	_, err := c.Call(ipc.CmdConfigSet, ipc.ConfigSetPayload{Values: marshalConfigValues(values)})
-	return err
-}
-
-func marshalConfigValues(values map[string]any) map[string]json.RawMessage {
-	result := make(map[string]json.RawMessage, len(values))
-	for key, value := range values {
-		if data, err := json.Marshal(value); err == nil {
-			result[key] = data
-		}
-	}
-	return result
-}
-
 // Call dialed the daemon, sends a request, and returns the response.
 func (c *Client) Call(cmd string, payload interface{}) (*ipc.Response, error) {
 	timeout := c.Timeout

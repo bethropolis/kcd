@@ -54,9 +54,6 @@ const (
 	CmdHello                = "hello"
 	CmdConfigGet            = "config_get"
 	CmdConfigSchema         = "config_schema"
-	CmdConfigSet            = "config_set"
-	CmdReload               = "reload"
-	CmdPromptRespond        = "prompt_respond"
 )
 
 // ConnectPayload carries the target address for the CmdConnect command.
@@ -102,23 +99,6 @@ type HelloResponse struct {
 // supported API-visible settings.
 type ConfigGetPayload struct {
 	Keys []string `json:"keys,omitempty"`
-}
-
-// ConfigSetPayload contains allowlisted API configuration values.
-type ConfigSetPayload struct {
-	Values map[string]json.RawMessage `json:"values"`
-}
-
-// ReloadResponse reports which settings were applied without restart.
-type ReloadResponse struct {
-	Applied         []string `json:"applied"`
-	RestartRequired []string `json:"restartRequired"`
-}
-
-// PromptRespondPayload resolves a pending interactive decision.
-type PromptRespondPayload struct {
-	PromptID string `json:"promptId"`
-	Choice   string `json:"choice"`
 }
 
 // WatchPayload is used for CmdWatch to configure event streaming.

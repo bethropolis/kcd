@@ -84,11 +84,30 @@ func TestSFTPReadOnlyDefaultPreservesPlatformBehavior(t *testing.T) {
 
 func TestValidateMacOSBackends(t *testing.T) {
 	cfg := Defaults()
-	cfg.Backends.Volume = "osascript"
 	cfg.Backends.Notify = "osascript"
-	cfg.Popups.Backend = "osascript"
 	if err := cfg.Validate(); err != nil {
 		t.Fatalf("Validate rejected macOS backends: %v", err)
+	}
+}
+
+func TestValidateRejectsRemovedAskPrompts(t *testing.T) {
+	cfg := Defaults()
+	cfg.Share.Accept = "ask"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("share.accept=ask accepted after prompts removal")
+	}
+	cfg = Defaults()
+	cfg.Pairing.AcceptRequests = "ask"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("pairing.accept_requests=ask accepted after prompts removal")
+	}
+	// The new defaults validate cleanly.
+	cfg = Defaults()
+	if cfg.Pairing.AcceptRequests != "auto" {
+		t.Fatalf("pairing accept default = %q, want auto", cfg.Pairing.AcceptRequests)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("defaults rejected: %v", err)
 	}
 }
 
@@ -131,7 +150,7 @@ func TestLoadDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.ConfigVersion != 1 || cfg.Network != Defaults().Network || cfg.Pairing.IntentTTL != "5m" || cfg.ConfigPath == "" {
+		if cfg.Network != Defaults().Network || cfg.Pairing.IntentTTL != "5m" || cfg.ConfigPath == "" {
 			t.Fatal("omitted fields did not retain defaults")
 		}
 	}
@@ -301,13 +320,11 @@ func fileMode(t *testing.T, path string) os.FileMode {
 	return info.Mode().Perm()
 }
 
-func TestConfigVersionIsOptionalAndNonRejecting(t *testing.T) {
-	cfg, err := loadTOML(t, "config_version = 42\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.ConfigVersion != 42 {
-		t.Fatalf("config_version = %d, want 42", cfg.ConfigVersion)
+// The config_version key was removed (it never gated anything); old files
+// carrying it must still load, with the key silently ignored.
+func TestRemovedConfigVersionKeyStillLoads(t *testing.T) {
+	if _, err := loadTOML(t, "config_version = 42\n"); err != nil {
+		t.Fatalf("legacy config_version key rejected: %v", err)
 	}
 }
 
