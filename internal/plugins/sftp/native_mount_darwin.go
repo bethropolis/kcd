@@ -29,6 +29,13 @@ import (
 
 const cfUTF8Encoding = 0x08000100
 
+// nativeMountTimeout bounds the synchronous NetFS mount call. A wedged
+// NetFS/Finder negotiation must fail this mount (freeing the coalescing
+// slot for a retry) instead of bricking the device's slot forever; the
+// goroutine blocked inside the C call itself cannot be interrupted, but
+// its result channel is buffered so it can still send and exit later.
+const nativeMountTimeout = 30 * time.Second
+
 type nativeMount struct {
 	session  *sftpSession
 	server   *http.Server
@@ -302,10 +309,29 @@ func (p *SftpPlugin) mountNativeDarwin(ctx context.Context, dev device.Peer, bod
 		return "", err
 	}
 
-	actual, err := mountNetFS(serverURL, "", user, password)
-	if err != nil {
+	type netFSResult struct {
+		path string
+		err  error
+	}
+	resultCh := make(chan netFSResult, 1)
+	go func() {
+		path, mountErr := mountNetFS(serverURL, "", user, password)
+		resultCh <- netFSResult{path: path, err: mountErr}
+	}()
+	var actual string
+	select {
+	case result := <-resultCh:
+		if result.err != nil {
+			p.stopNativeMount(deviceID)
+			return "", result.err
+		}
+		actual = result.path
+	case <-time.After(nativeMountTimeout):
 		p.stopNativeMount(deviceID)
-		return "", err
+		return "", fmt.Errorf("sftp: NetFS mount timed out after %s", nativeMountTimeout)
+	case <-ctx.Done():
+		p.stopNativeMount(deviceID)
+		return "", fmt.Errorf("sftp: NetFS mount aborted: %w", ctx.Err())
 	}
 	if err := waitForNativeMount(ctx, actual); err != nil {
 		_, _ = runUnmountCommand(actual, true)

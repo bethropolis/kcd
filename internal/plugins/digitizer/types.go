@@ -42,4 +42,20 @@ type DigitizerPlugin struct {
 	creator  TabletCreator
 	mu       sync.Mutex
 	sessions map[string]TabletDevice // deviceID -> active TabletDevice
+	// sessionGen stamps each start/disconnect so a session whose slow
+	// creation raced a disconnect is dropped at insert instead of leaking
+	// a phantom uinput device for the daemon's lifetime.
+	sessionGen map[string]uint64
+	// sessionDims records [width, height] per session for X/Y clamping.
+	sessionDims map[string][2]float64
+}
+
+// nextSessionGenLocked bumps and returns the generation for a device.
+// Caller holds mu.
+func (p *DigitizerPlugin) nextSessionGenLocked(deviceID string) uint64 {
+	if p.sessionGen == nil {
+		p.sessionGen = make(map[string]uint64)
+	}
+	p.sessionGen[deviceID]++
+	return p.sessionGen[deviceID]
 }

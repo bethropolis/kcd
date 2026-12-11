@@ -17,6 +17,11 @@ import (
 // inside this window is left for a later mount attempt or shutdown.
 const disconnectCleanupBudget = 15 * time.Second
 
+// mountRunBudget bounds one coalesced mount attempt. The attempt runs on a
+// context detached from every caller (mirroring unmount releases), so this
+// is its only deadline.
+const mountRunBudget = 2 * time.Minute
+
 var _ plugin.Plugin = (*SftpPlugin)(nil)
 
 func NewSftpPlugin(cfg config.SFTPConfig, bus *events.Bus, logger log.Logger) *SftpPlugin {

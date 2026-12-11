@@ -183,3 +183,41 @@ func TestDigitizerDisconnectEndsSession(t *testing.T) {
 		t.Fatalf("expected tablet closed on disconnect")
 	}
 }
+
+func TestDigitizerSessionCreationRacingDisconnectIsDropped(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	tab := &mockTablet{}
+	creator := func(w, h int32) (TabletDevice, error) {
+		entered <- struct{}{}
+		<-release
+		return tab, nil
+	}
+	p := NewDigitizerPlugin(events.NewBus(log.Nop()), log.Nop(), creator)
+	peer := &fakePeer{id: "dev1", name: "Phone"}
+
+	body, _ := json.Marshal(SessionBody{Action: "start", Width: 800, Height: 600})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = p.Handle(context.Background(), peer, &protocol.Packet{Type: "kdeconnect.digitizer.session", Body: body})
+	}()
+
+	<-entered
+	p.OnDisconnect(peer)
+	close(release)
+	<-done
+
+	p.mu.Lock()
+	_, present := p.sessions["dev1"]
+	p.mu.Unlock()
+	if present {
+		t.Fatal("superseded session was inserted after disconnect")
+	}
+	tab.mu.Lock()
+	closed := tab.closed
+	tab.mu.Unlock()
+	if !closed {
+		t.Fatal("superseded tablet was not closed")
+	}
+}

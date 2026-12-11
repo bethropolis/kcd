@@ -156,10 +156,16 @@ func (p *SftpPlugin) mountWithBodyNamed(ctx context.Context, dev device.Peer, bo
 	// orphans the first.
 	deviceID := dev.ID()
 	return p.mountOnce(ctx, deviceID, func() (string, error) {
+		// Detach from the first caller's context: every coalesced waiter
+		// shares this attempt, so one caller's cancellation must not abort
+		// the mount (or the other waiters) mid-flight — mountRunBudget is
+		// the attempt's only deadline, mirroring beginUnmount.
+		mountCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), mountRunBudget)
+		defer cancel()
 		if backend == "native" {
-			return p.mountNativeDarwin(ctx, dev, body, volumePath, readOnly)
+			return p.mountNativeDarwin(mountCtx, dev, body, volumePath, readOnly)
 		}
-		return p.mountWithSSHFS(ctx, deviceID, body, volumePath, readOnly)
+		return p.mountWithSSHFS(mountCtx, deviceID, body, volumePath, readOnly)
 	})
 }
 

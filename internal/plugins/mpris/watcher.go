@@ -38,9 +38,21 @@ func (p *MPRISPlugin) runDBusWatcher(ctx context.Context) error {
 	}
 	defer conn.Close()
 
+	// Install the watcher's connection as the plugin's connection: state
+	// reads and actions elsewhere use p.dbus, so after a bus restart they
+	// must follow the watcher onto the new connection instead of reading
+	// through the dead original forever.
+	p.mu.Lock()
+	oldConn := p.dbus
+	p.dbus = conn
+	p.mu.Unlock()
+	if oldConn != nil && oldConn != conn {
+		_ = oldConn.Close()
+	}
+
 	uniqueToDisplay := make(map[string]string)
 
-	entries, err := listPlayersDBus(p.dbus)
+	entries, err := listPlayersDBus(conn)
 	if err != nil {
 		// Not fatal: the watcher keeps running so players appearing later are
 		// still picked up. Logged, since silence would present as empty tracker.
