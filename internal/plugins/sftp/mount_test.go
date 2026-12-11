@@ -23,7 +23,16 @@ func newTestPlugin(t *testing.T, mountDir string) *SftpPlugin {
 	t.Helper()
 	cfg := config.SFTPConfig{}
 	cfg.MountDir = mountDir
-	return NewSftpPlugin(cfg, nil, log.NewTest(t))
+	p := NewSftpPlugin(cfg, nil, log.NewTest(t))
+	p.hostKeys = newHostKeyStore(filepath.Join(t.TempDir(), hostKeyStoreFilename))
+	p.sshAuthenticate = func(_ context.Context, deviceID string, _ SftpBody) error {
+		commit, _, err := p.hostKeys.authorize(deviceID, testHostKey(t))
+		if err != nil {
+			return err
+		}
+		return commit()
+	}
+	return p
 }
 
 func TestSFTPBackendForOS(t *testing.T) {

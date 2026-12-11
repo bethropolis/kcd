@@ -31,14 +31,17 @@ var sshHostPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])
 // buildSSHFSArgs validates remote parameters into sshfs argv. No validated
 // value begins with '-', which is what keeps option parsing from reading
 // remote input as flags on sshfs versions without "--" support.
-func buildSSHFSArgs(body SftpBody, remotePath, mountPoint string, uid, gid int, keepaliveInterval, keepaliveCount int, extraOpts []string, readOnly bool) ([]string, error) {
-	return buildSSHFSArgsForOS(runtime.GOOS, body, remotePath, mountPoint, uid, gid, keepaliveInterval, keepaliveCount, extraOpts, readOnly)
+func buildSSHFSArgs(body SftpBody, remotePath, mountPoint, knownHostsPath string, uid, gid int, keepaliveInterval, keepaliveCount int, extraOpts []string, readOnly bool) ([]string, error) {
+	return buildSSHFSArgsForOS(runtime.GOOS, body, remotePath, mountPoint, knownHostsPath, uid, gid, keepaliveInterval, keepaliveCount, extraOpts, readOnly)
 }
 
-func buildSSHFSArgsForOS(goos string, body SftpBody, remotePath, mountPoint string, uid, gid int, keepaliveInterval, keepaliveCount int, extraOpts []string, readOnly bool) ([]string, error) {
+func buildSSHFSArgsForOS(goos string, body SftpBody, remotePath, mountPoint, knownHostsPath string, uid, gid int, keepaliveInterval, keepaliveCount int, extraOpts []string, readOnly bool) ([]string, error) {
 	port, err := validateSFTPCredentials(SftpBody{IP: body.IP, Port: body.Port, User: body.User})
 	if err != nil {
 		return nil, err
+	}
+	if knownHostsPath == "" {
+		return nil, fmt.Errorf("sftp: refusing sshfs mount without a known-hosts file (host-key verification is required)")
 	}
 	if remotePath == "" || strings.HasPrefix(remotePath, "-") {
 		return nil, fmt.Errorf("sftp: refusing suspicious remote path %q", remotePath)
@@ -53,8 +56,8 @@ func buildSSHFSArgsForOS(goos string, body SftpBody, remotePath, mountPoint stri
 		"-s",
 		"-F", "/dev/null",
 		"-o", "password_stdin",
-		"-o", "StrictHostKeyChecking=no",
-		"-o", "UserKnownHostsFile=/dev/null",
+		"-o", "StrictHostKeyChecking=yes",
+		"-o", "UserKnownHostsFile=" + knownHostsPath,
 		"-o", "reconnect",
 		"-o", "ServerAliveInterval=" + strconv.Itoa(keepaliveInterval),
 		"-o", "ServerAliveCountMax=" + strconv.Itoa(keepaliveCount),
@@ -72,12 +75,29 @@ func buildSSHFSArgsForOS(goos string, body SftpBody, remotePath, mountPoint stri
 		args = append(args, "-o", "ro")
 	}
 
-	// ExtraSshfsOpts comes from the local operator config, not the phone —
-	// passed through as-is.
+	// ExtraSshfsOpts comes from the local operator config, not the phone.
+	// Host-key options are filtered out: they would silently downgrade the
+	// per-device pinning above (ssh takes the last value for these).
 	for _, opt := range extraOpts {
+		if isHostKeySSHFOption(opt) {
+			continue
+		}
 		args = append(args, "-o", opt)
 	}
 	return args, nil
+}
+
+// isHostKeySSHFOption reports whether an operator sshfs option sets SSH
+// host-key trust, which the per-device pin must always control.
+func isHostKeySSHFOption(opt string) bool {
+	opt = strings.ToLower(strings.TrimSpace(opt))
+	opt = strings.TrimPrefix(opt, "-o")
+	for _, name := range []string{"stricthostkeychecking=", "userknownhostsfile=", "globalknownhostsfile="} {
+		if strings.HasPrefix(opt, name) {
+			return true
+		}
+	}
+	return false
 }
 
 // sshfsHint maps a failure message to an actionable hint, matching specific
@@ -191,6 +211,13 @@ func (p *SftpPlugin) mountWithSSHFS(ctx context.Context, deviceID string, body S
 		return existing, nil
 	}
 
+	// Verify (or enroll) the phone's SSH host key before sshfs sees the
+	// password: sshfs itself would otherwise trust whoever answers.
+	knownHostsPath, err := p.prepareSSHFSHostKey(ctx, deviceID, body)
+	if err != nil {
+		return "", err
+	}
+
 	if err := os.MkdirAll(mountPoint, 0700); err != nil {
 		return "", fmt.Errorf("create mount point %s: %w", mountPoint, err)
 	}
@@ -206,7 +233,7 @@ func (p *SftpPlugin) mountWithSSHFS(ctx context.Context, deviceID string, body S
 			remotePath = body.Path
 		}
 	}
-	args, err := buildSSHFSArgs(body, remotePath, mountPoint, os.Getuid(), os.Getgid(), p.cfg.KeepaliveIntervalSecs, p.cfg.KeepaliveCount, p.cfg.ExtraSshfsOpts, readOnly)
+	args, err := buildSSHFSArgs(body, remotePath, mountPoint, knownHostsPath, os.Getuid(), os.Getgid(), p.cfg.KeepaliveIntervalSecs, p.cfg.KeepaliveCount, p.cfg.ExtraSshfsOpts, readOnly)
 	if err != nil {
 		_ = os.Remove(mountPoint)
 		return "", err

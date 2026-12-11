@@ -32,6 +32,7 @@ type SftpPlugin struct {
 	bluetoothNotified map[string]bool
 	mountPIDs         map[string]int // deviceID -> sshfs PID for graceful shutdown
 	runSSHFS          func(ctx context.Context, args []string, password, mountPoint, deviceID string) error
+	sshAuthenticate   func(ctx context.Context, deviceID string, body SftpBody) error
 	nativeMounts      map[string]*nativeMount
 	// unmounts coalesces concurrent releases for one device. A wedged network
 	// filesystem can hold umount indefinitely, and without this the disconnect

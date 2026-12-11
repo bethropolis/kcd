@@ -122,6 +122,26 @@ func (s *hostKeyStore) authorize(deviceID string, key ssh.PublicKey) (commit fun
 	return commit, true, nil
 }
 
+// pin returns the saved pin for a device. A corrupt saved key fails closed
+// instead of reading as "no pin", which would re-enroll whatever answers.
+func (s *hostKeyStore) pin(deviceID string) (hostKeyPin, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	state, err := s.loadLocked()
+	if err != nil {
+		return hostKeyPin{}, false, err
+	}
+	pin, ok := state.Devices[deviceID]
+	if !ok {
+		return hostKeyPin{}, false, nil
+	}
+	saved, err := base64.StdEncoding.DecodeString(pin.PublicKey)
+	if err != nil || len(saved) == 0 {
+		return hostKeyPin{}, false, fmt.Errorf("sftp: saved SSH host key for device %s is corrupt", deviceID)
+	}
+	return pin, true, nil
+}
+
 // reset removes a device's pin. It is called only for an explicit unpair, not
 // for a failed mount or an ordinary disconnect.
 func (s *hostKeyStore) reset(deviceID string) error {

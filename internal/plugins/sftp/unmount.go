@@ -302,6 +302,11 @@ func (p *SftpPlugin) ForgetDevice(deviceID string) error {
 	if err := p.hostKeyPins().reset(deviceID); err != nil {
 		return fmt.Errorf("sftp: reset SSH host-key pin: %w", err)
 	}
+	if path, err := p.hostKeyPins().knownHostsPath(deviceID); err == nil {
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("sftp: remove sshfs known-hosts file: %w", err)
+		}
+	}
 	return nil
 }
 

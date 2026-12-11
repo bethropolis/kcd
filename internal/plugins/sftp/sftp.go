@@ -35,6 +35,7 @@ func NewSftpPlugin(cfg config.SFTPConfig, bus *events.Bus, logger log.Logger) *S
 		bluetoothNotified: make(map[string]bool),
 	}
 	p.runSSHFS = p.defaultRunSSHFS
+	p.sshAuthenticate = p.authenticateSSHHostKey
 	return p
 }
 
