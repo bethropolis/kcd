@@ -229,6 +229,27 @@ func presenterForTest() *PresenterPlugin {
 	}
 }
 
+func TestPresenterUseNativeBackendSelection(t *testing.T) {
+	cases := []struct {
+		goos    string
+		backend string
+		want    bool
+	}{
+		{"darwin", "auto", true},
+		{"darwin", "native", true},
+		{"darwin", "cliclick", true},
+		{"darwin", "ydotool", false},
+		{"linux", "auto", false},
+		{"linux", "native", false},
+		{"linux", "cliclick", false},
+	}
+	for _, tc := range cases {
+		if got := presenterUseNative(tc.goos, tc.backend); got != tc.want {
+			t.Errorf("presenterUseNative(%q, %q) = %v, want %v", tc.goos, tc.backend, got, tc.want)
+		}
+	}
+}
+
 func presenterPacket(dx float64) *protocol.Packet {
 	body, _ := json.Marshal(PresenterBody{Dx: &dx})
 	return &protocol.Packet{Body: body}

@@ -23,25 +23,47 @@ type Check struct {
 	Optional bool
 }
 
-// Run performs all checks and returns their results in order.
-func Run() []Check {
+// Run performs all checks against the config at configPath (empty means the
+// default path) and returns their results in order. The config is loaded
+// once so every check diagnoses the selected instance, not the default one.
+func Run(configPath string) []Check {
+	if configPath == "" {
+		configPath = config.DefaultConfigPath()
+	}
+	cfg, cfgErr := config.Load(configPath)
+	if cfgErr != nil {
+		cfg = config.Defaults()
+	}
 	checks := []Check{}
 
-	daemonCheck := checkDaemon()
+	daemonCheck := checkDaemon(cfg.SocketPath)
 	checks = append(checks, daemonCheck)
 
-	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", configuredSFTPBackend(), exec.LookPath)...)
+	checks = append(checks, desktopDependencyChecks(runtime.GOOS, os.Getenv("WAYLAND_DISPLAY") != "", sftpBackendOf(cfg), exec.LookPath)...)
 
 	checks = append(checks, checkUDPPort(daemonCheck.Pass, protocol.DefaultDiscoveryPort))
 
-	tcpPort := configuredTCPPort()
-	checks = append(checks, checkTCPPort(daemonCheck.Pass, tcpPort))
+	checks = append(checks, checkTCPPort(daemonCheck.Pass, tcpPortOf(cfg)))
 
-	checks = append(checks, checkConfigFile())
-	checks = append(checks, checkCertFile())
-	checks = append(checks, checkBluetooth())
+	checks = append(checks, checkConfigFile(configPath))
+	checks = append(checks, checkCertFile(cfg, cfgErr))
+	checks = append(checks, checkBluetooth(cfg, cfgErr))
 
 	return checks
+}
+
+func sftpBackendOf(cfg *config.Config) string {
+	if cfg.SFTP.Backend == "" {
+		return "auto"
+	}
+	return cfg.SFTP.Backend
+}
+
+func tcpPortOf(cfg *config.Config) int {
+	if cfg.TCPPort == 0 {
+		return protocol.DefaultTCPPort
+	}
+	return cfg.TCPPort
 }
 
 func desktopDependencyChecks(goos string, wayland bool, sftpBackend string, lookPath func(string) (string, error)) []Check {
@@ -81,32 +103,16 @@ func desktopDependencyChecks(goos string, wayland bool, sftpBackend string, look
 	return checks
 }
 
-func configuredSFTPBackend() string {
-	cfg, err := config.Load(config.DefaultConfigPath())
-	if err != nil || cfg.SFTP.Backend == "" {
-		return "auto"
-	}
-	return cfg.SFTP.Backend
-}
-
-// configuredTCPPort returns tcp_port from the on-disk config, falling back
-// to the protocol default when the config is missing or unset.
-func configuredTCPPort() int {
-	cfg, err := config.Load(config.DefaultConfigPath())
-	if err != nil || cfg.TCPPort == 0 {
-		return protocol.DefaultTCPPort
-	}
-	return cfg.TCPPort
-}
-
 // Doctor probe budgets: the socket dial gets 1s, the whole probe 2s.
 const (
 	doctorDialTimeout  = 1 * time.Second
 	doctorProbeTimeout = 2 * time.Second
 )
 
-func checkDaemon() Check {
-	socketPath := config.DefaultSocketPath()
+func checkDaemon(socketPath string) Check {
+	if socketPath == "" {
+		socketPath = config.DefaultSocketPath()
+	}
 	dialer := net.Dialer{Timeout: doctorDialTimeout}
 	ctx, cancel := context.WithTimeout(context.Background(), doctorProbeTimeout)
 	defer cancel()
@@ -146,18 +152,16 @@ func checkTCPPort(daemonRunning bool, port int) Check {
 	return Check{Name: name, Pass: true}
 }
 
-func checkConfigFile() Check {
-	path := config.DefaultConfigPath()
+func checkConfigFile(path string) Check {
 	if _, err := os.Stat(path); err == nil {
 		return Check{Name: "config file readable", Pass: true}
 	}
 	return Check{Name: "config file readable", Detail: "not found at " + path + " (using defaults)", Pass: false}
 }
 
-func checkCertFile() Check {
-	cfg, err := config.Load(config.DefaultConfigPath())
-	if err != nil {
-		return Check{Name: "cert file exists", Detail: "could not load config: " + err.Error(), Pass: false}
+func checkCertFile(cfg *config.Config, cfgErr error) Check {
+	if cfgErr != nil {
+		return Check{Name: "cert file exists", Detail: "could not load config: " + cfgErr.Error(), Pass: false}
 	}
 	if _, err := os.Stat(cfg.CertFile); err == nil {
 		return Check{Name: "cert file exists", Pass: true}
@@ -165,10 +169,9 @@ func checkCertFile() Check {
 	return Check{Name: "cert file exists", Detail: "not found at " + cfg.CertFile + " (will be generated on first daemon start)", Pass: false}
 }
 
-func checkBluetooth() Check {
-	cfg, err := config.Load(config.DefaultConfigPath())
-	if err != nil {
-		return Check{Name: "Bluetooth (BlueZ)", Detail: "could not load config: " + err.Error(), Pass: false}
+func checkBluetooth(cfg *config.Config, cfgErr error) Check {
+	if cfgErr != nil {
+		return Check{Name: "Bluetooth (BlueZ)", Detail: "could not load config: " + cfgErr.Error(), Pass: false}
 	}
 	if !cfg.Bluetooth.Enabled {
 		return Check{Name: "Bluetooth (BlueZ)", Detail: "disabled in config", Pass: true}

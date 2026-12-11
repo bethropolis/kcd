@@ -52,6 +52,7 @@ type PresenterPlugin struct {
 	logger    log.Logger
 	exec      *sysexec.Exec
 	goos      string
+	backend   string
 	useNative bool
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -73,6 +74,16 @@ type PresenterBody struct {
 	Stop *bool    `json:"stop,omitempty"`
 }
 
+// presenterUseNative reports whether the native Core Graphics path applies:
+// macOS only, for auto/native and the legacy cliclick name (which mousepad
+// also maps to native input).
+func presenterUseNative(goos, backend string) bool {
+	if goos != "darwin" {
+		return false
+	}
+	return backend == "auto" || backend == "native" || backend == "cliclick"
+}
+
 // NewPresenterPlugin creates a new presenter remote plugin.
 func NewPresenterPlugin(logger log.Logger, cfg config.PresenterConfig, executors ...*sysexec.Exec) *PresenterPlugin {
 	if cfg.Backend == "" {
@@ -84,17 +95,22 @@ func NewPresenterPlugin(logger log.Logger, cfg config.PresenterConfig, executors
 		exec = executors[0]
 	}
 	p := &PresenterPlugin{
-		logger: logger.With(log.String("plugin", "Presenter")),
-		exec:   exec,
-		goos:   runtime.GOOS,
-		ctx:    ctx,
-		cancel: cancel,
-		xPos:   0.5,
-		yPos:   0.5,
-		moveCh: make(chan struct{}, 1),
+		logger:  logger.With(log.String("plugin", "Presenter")),
+		exec:    exec,
+		goos:    runtime.GOOS,
+		ctx:     ctx,
+		cancel:  cancel,
+		xPos:    0.5,
+		yPos:    0.5,
+		moveCh:  make(chan struct{}, 1),
+		backend: cfg.Backend,
 	}
-	if p.goos == "darwin" {
-		p.useNative = true
+	p.useNative = presenterUseNative(p.goos, cfg.Backend)
+	if !p.useNative && cfg.Backend == "native" {
+		p.logger.Warn("presenter: native backend is only available on macOS; using the platform default")
+	}
+	if p.useNative && cfg.Backend == "cliclick" {
+		p.logger.Warn("presenter: legacy cliclick backend setting selects native macOS input")
 	}
 	p.detectScreen()
 	go p.worker()
@@ -176,7 +192,7 @@ func (p *PresenterPlugin) worker() {
 		case <-p.moveCh:
 		}
 
-		if p.goos == "darwin" {
+		if p.useNative {
 			timer := time.NewTimer(presenterMoveInterval)
 			select {
 			case <-p.ctx.Done():

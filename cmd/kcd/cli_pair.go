@@ -9,7 +9,6 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/protocol"
@@ -99,7 +98,7 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 		// that was never recorded in the state file is never auto-accepted.
 		var known map[string]bool
 		if cmd.Bool("known-only") {
-			known = loadKnownDeviceIDs()
+			known = loadKnownDeviceIDs(cmd)
 		}
 
 		if err := cl.BroadcastStart(); err != nil {
@@ -289,10 +288,15 @@ func normalizeFingerprint(fp string) string {
 }
 
 // loadKnownDeviceIDs returns the set of device IDs recorded in the daemon's
-// persisted state file. Missing or unreadable state means nothing is known.
-func loadKnownDeviceIDs() map[string]bool {
+// persisted state file for the selected config. Missing or unreadable
+// state means nothing is known.
+func loadKnownDeviceIDs(cmd *cli.Command) map[string]bool {
 	known := make(map[string]bool)
-	infos, err := device.LoadDevices(config.StatePath())
+	cfg, err := loadConfig(cmd)
+	if err != nil {
+		return known
+	}
+	infos, err := device.LoadDevices(cfg.StatePath())
 	if err != nil {
 		return known
 	}

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/bethropolis/kcd/internal/ipc"
+	"github.com/bethropolis/kcd/internal/testutil"
 )
 
 func TestNew(t *testing.T) {
@@ -19,7 +20,7 @@ func TestNew(t *testing.T) {
 }
 
 func TestHelloUsesCurrentAPIVersion(t *testing.T) {
-	socketPath := filepath.Join(t.TempDir(), "kcd.sock")
+	socketPath := filepath.Join(testutil.ShortTempDir(t), "kcd.sock")
 	var lc net.ListenConfig
 	listener, err := lc.Listen(t.Context(), "unix", socketPath)
 	if err != nil {
