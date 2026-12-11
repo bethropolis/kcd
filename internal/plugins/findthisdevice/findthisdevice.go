@@ -22,15 +22,16 @@ type FindThisDevicePlugin struct {
 	bus     *events.Bus
 	logger  log.Logger
 	audio   *audio.Backend
+	exec    *sysexec.Exec
 	playing atomic.Bool
 }
 
-func NewFindThisDevicePlugin(bus *events.Bus, logger log.Logger, backends ...*audio.Backend) *FindThisDevicePlugin {
-	backend := audio.New(nil)
-	if len(backends) > 0 && backends[0] != nil {
-		backend = backends[0]
+func NewFindThisDevicePlugin(bus *events.Bus, logger log.Logger, executors ...*sysexec.Exec) *FindThisDevicePlugin {
+	exec := sysexec.New(nil)
+	if len(executors) > 0 && executors[0] != nil {
+		exec = executors[0]
 	}
-	return &FindThisDevicePlugin{bus: bus, logger: logger, audio: backend}
+	return &FindThisDevicePlugin{bus: bus, logger: logger, audio: audio.New(exec), exec: exec}
 }
 
 func (p *FindThisDevicePlugin) Name() string           { return "FindThisDevice" }
@@ -87,7 +88,7 @@ func (p *FindThisDevicePlugin) playAlarm() {
 	}
 
 	for _, player := range players {
-		if _, err := sysexec.Run(ctx, player.cmd, player.args...); err == nil {
+		if _, err := p.exec.Run(ctx, player.cmd, player.args...); err == nil {
 			return
 		}
 	}
@@ -101,7 +102,7 @@ func (p *FindThisDevicePlugin) playDarwinAlarm() {
 	playCtx, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	for playCtx.Err() == nil {
-		if _, err := sysexec.Run(playCtx, "afplay", "/System/Library/Sounds/Ping.aiff"); err != nil {
+		if _, err := p.exec.Run(playCtx, "afplay", "/System/Library/Sounds/Ping.aiff"); err != nil {
 			if playCtx.Err() == nil {
 				p.logger.Warn("findthisdevice: failed to play macOS alarm", log.Error(err))
 			}
@@ -110,14 +111,15 @@ func (p *FindThisDevicePlugin) playDarwinAlarm() {
 	}
 }
 
+var alarmSoundCandidates = []string{
+	"/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga",
+	"/usr/share/sounds/Oxygen-Im-Phone-Ring.ogg",
+	"/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga",
+	"/usr/share/sounds/freedesktop/stereo/complete.oga",
+}
+
 func (p *FindThisDevicePlugin) findSoundFile() string {
-	candidates := []string{
-		"/usr/share/sounds/freedesktop/stereo/phone-incoming-call.oga",
-		"/usr/share/sounds/Oxygen-Im-Phone-Ring.ogg",
-		"/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga",
-		"/usr/share/sounds/freedesktop/stereo/complete.oga",
-	}
-	for _, path := range candidates {
+	for _, path := range alarmSoundCandidates {
 		if _, err := os.Stat(path); err == nil {
 			return path
 		}
