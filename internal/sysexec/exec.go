@@ -4,6 +4,7 @@ package sysexec
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -102,8 +103,20 @@ func New(runner Runner) *Exec {
 	return &Exec{runner: runner, paths: make(map[string]string)}
 }
 
+// maxErrorOutputTail bounds diagnostics wrapped into Run errors.
+const maxErrorOutputTail = 500
+
 func (e *Exec) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return e.runner.Run(ctx, name, args...)
+	out, err := e.runner.Run(ctx, name, args...)
+	if err != nil {
+		if tail := strings.TrimSpace(string(out)); tail != "" {
+			if len(tail) > maxErrorOutputTail {
+				tail = tail[len(tail)-maxErrorOutputTail:]
+			}
+			return out, fmt.Errorf("%w: %s", err, tail)
+		}
+	}
+	return out, err
 }
 
 func (e *Exec) Output(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -129,6 +142,11 @@ func (e *Exec) RunInputEnv(ctx context.Context, input, name string, env []string
 		RunInputEnv(context.Context, string, string, []string, ...string) ([]byte, error)
 	}); ok {
 		return runner.RunInputEnv(ctx, input, name, env, args...)
+	}
+	if len(env) > 0 {
+		// Silently dropping requested env (hook KCD_* vars, LC_CTYPE)
+		// makes failures undiagnosable; refuse instead.
+		return nil, fmt.Errorf("sysexec: runner does not support custom environment")
 	}
 	return e.runner.RunInput(ctx, input, name, args...)
 }

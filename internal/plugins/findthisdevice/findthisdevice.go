@@ -75,9 +75,6 @@ func (p *FindThisDevicePlugin) playAlarm() {
 	restore := p.unmuteAudio()
 	defer restore()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
 	players := []struct {
 		cmd  string
 		args []string
@@ -88,9 +85,21 @@ func (p *FindThisDevicePlugin) playAlarm() {
 	}
 
 	for _, player := range players {
-		if _, err := p.exec.Run(ctx, player.cmd, player.args...); err == nil {
+		// Preflight with LookPath: fall through only when the binary is
+		// missing. A present-but-failing player (busy server, bad file)
+		// must not spray the remaining tools at possibly wrong devices,
+		// and each attempt gets its own timeout budget.
+		if _, err := p.exec.LookPath(player.cmd); err != nil {
+			continue
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		_, err := p.exec.Run(ctx, player.cmd, player.args...)
+		cancel()
+		if err == nil {
 			return
 		}
+		p.logger.Warn("findthisdevice: sound player failed", log.String("cmd", player.cmd), log.Error(err))
+		return
 	}
 
 	p.logger.Warn("findthisdevice: no sound player found (tried paplay, play, aplay)")
@@ -135,6 +144,7 @@ func (p *FindThisDevicePlugin) unmuteAudio() func() {
 	defer cancel()
 	_, wasMuted, err := p.audio.Read(ctx)
 	if err != nil {
+		p.logger.Debug("findthisdevice: audio state unreadable, alarm may stay muted", log.Error(err))
 		return func() {}
 	}
 	if wasMuted {

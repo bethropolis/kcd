@@ -24,8 +24,9 @@ type ringRunner struct {
 }
 
 func (r *ringRunner) LookPath(name string) (string, error) {
-	if name == "wpctl" {
-		return "/usr/bin/wpctl", nil
+	switch name {
+	case "wpctl", "paplay", "play", "aplay":
+		return "/usr/bin/" + name, nil
 	}
 	return "", errors.New("not found")
 }
