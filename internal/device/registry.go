@@ -1,6 +1,8 @@
 package device
 
 import (
+	"cmp"
+	"slices"
 	"sync"
 	"time"
 
@@ -32,6 +34,26 @@ func (r *Registry) Add(d *Device) {
 	}
 }
 
+// GetOrCreate atomically returns the registered device, creating and
+// registering one via factory when absent. Exactly one creator wins under
+// concurrent sightings/handshakes and publishes device.added; a plain
+// Get-then-Add splits one identity into two live Device objects.
+func (r *Registry) GetOrCreate(id string, factory func() *Device) (*Device, bool) {
+	if v, ok := r.devices.Load(id); ok {
+		return v.(*Device), false
+	}
+	candidate := factory()
+	actual, loaded := r.devices.LoadOrStore(id, candidate)
+	if loaded {
+		return actual.(*Device), false
+	}
+	candidate.SetBus(r.bus)
+	if r.bus != nil {
+		r.bus.Publish(events.TypeDeviceAdded, candidate.ID(), candidate.Info())
+	}
+	return candidate, true
+}
+
 // Remove deletes a device from the registry.
 func (r *Registry) Remove(id string) {
 	r.devices.Delete(id)
@@ -49,13 +71,15 @@ func (r *Registry) Get(id string) (*Device, bool) {
 	return v.(*Device), true
 }
 
-// List returns all devices currently in the registry.
+// List returns all devices currently in the registry, sorted by ID so
+// snapshots and the persisted devices.json are stable across calls.
 func (r *Registry) List() []*Device {
 	var list []*Device
 	r.devices.Range(func(_, value any) bool {
 		list = append(list, value.(*Device))
 		return true
 	})
+	slices.SortFunc(list, func(a, b *Device) int { return cmp.Compare(a.ID(), b.ID()) })
 	return list
 }
 

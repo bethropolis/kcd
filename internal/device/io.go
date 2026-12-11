@@ -3,6 +3,7 @@ package device
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"time"
 
@@ -14,6 +15,14 @@ import (
 // writeTimeout bounds one WritePacket call: anything slower is a half-open
 // zombie keepalive cannot save, so time out into the disconnect path.
 const writeTimeout = 10 * time.Second
+
+// ErrNotConnected reports a Send attempted with no live session.
+var ErrNotConnected = errors.New("device: not connected")
+
+// ErrDropped reports a Send that was discarded (queue full, or packet type
+// not allowed in the current pairing state). Ownership of the packet is
+// released either way; callers must not also release it.
+var ErrDropped = errors.New("device: packet dropped")
 
 func (d *Device) Send(p *protocol.Packet) error {
 	// Serialize against session replacement: otherwise Send can observe an
@@ -30,24 +39,24 @@ func (d *Device) Send(p *protocol.Packet) error {
 
 	if !connected {
 		protocol.ReleasePacket(p)
-		return nil // silently drop if not connected
+		return ErrNotConnected
 	}
 	if !packetAllowed(state, p.Type) {
 		d.logger.Debug("dropping packet for unpaired device", log.String("type", p.Type))
 		protocol.ReleasePacket(p)
-		return nil
+		return fmt.Errorf("%w: type %s not allowed while %s", ErrDropped, p.Type, state)
 	}
 
 	select {
 	case <-done:
 		protocol.ReleasePacket(p)
-		return nil
+		return ErrNotConnected
 	case sendChan <- p:
 		return nil
 	default:
 		d.logger.Warn("send channel full, dropping packet", log.String("type", p.Type))
 		protocol.ReleasePacket(p)
-		return nil
+		return ErrDropped
 	}
 }
 
@@ -97,14 +106,12 @@ func (d *Device) readLoop(ctx context.Context, conn *transport.Conn) {
 	}
 }
 
-// writerLoop is the sole socket writer, resolving the session per packet so
-// promotions need no restart. Any write failure ends the session: a stream
-// that cannot carry one packet will not carry the next either.
-func (d *Device) writerLoop(ctx context.Context) {
-	d.mu.RLock()
-	sendChan := d.sendChan
-	done := d.done
-	d.mu.RUnlock()
+// writerLoop is the sole socket writer for one session generation: it
+// drains only the channel/done/conn captured at Connect, so a superseded
+// writer exits on its own done instead of competing with its replacement.
+// Any write failure ends the session: a stream that cannot carry one
+// packet will not carry the next either.
+func (d *Device) writerLoop(ctx context.Context, conn *transport.Conn, sendChan chan *protocol.Packet, done chan struct{}) {
 
 	for {
 		select {
@@ -118,12 +125,7 @@ func (d *Device) writerLoop(ctx context.Context) {
 				protocol.ReleasePacket(pkt)
 				continue
 			}
-			d.mu.RLock()
-			conn := d.conn
-			d.mu.RUnlock()
 			if conn == nil {
-				// Fully disconnected (done closes right behind this) —
-				// drop rather than block the loop's exit.
 				protocol.ReleasePacket(pkt)
 				continue
 			}

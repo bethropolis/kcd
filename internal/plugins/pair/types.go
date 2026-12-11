@@ -74,7 +74,7 @@ func (p *PairPlugin) emit(typ events.EventType, dev *device.Device, vKey, direct
 	}
 	payload := map[string]interface{}{
 		"name": dev.Name(),
-		"type": dev.Type,
+		"type": dev.Type(),
 	}
 	if vKey != "" {
 		payload["verificationKey"] = vKey
@@ -95,7 +95,7 @@ func (p *PairPlugin) emitRejected(dev *device.Device, reason string) {
 	}
 	payload := map[string]interface{}{
 		"name": dev.Name(),
-		"type": dev.Type,
+		"type": dev.Type(),
 	}
 	if reason != "" {
 		payload["reason"] = reason

@@ -80,15 +80,18 @@ func TestRegistryCloseCallsPluginClosers(t *testing.T) {
 	}
 }
 
-func TestDispatch_FastPlugin_ReturnsTrue(t *testing.T) {
+func TestEnqueue_FastPluginRuns(t *testing.T) {
 	logger := log.NewDevelopment()
 	r := NewRegistry(logger)
+	defer r.CloseDevice("dev1", 0)
 
+	handled := make(chan struct{}, 1)
 	r.Register(&mockPlugin{
 		name:          "fast",
 		incomingTypes: []string{"test.fast"},
 		timeout:       5 * time.Second,
 		handle: func(_ context.Context, _ device.Peer, _ *protocol.Packet) error {
+			handled <- struct{}{}
 			return nil
 		},
 	})
@@ -96,15 +99,20 @@ func TestDispatch_FastPlugin_ReturnsTrue(t *testing.T) {
 	pkt := protocol.AcquirePacket()
 	pkt.Type = "test.fast"
 
-	ok := r.Dispatch(context.Background(), &mockSender{id: "dev1"}, pkt)
-	if !ok {
-		t.Error("Dispatch returned false for a fast plugin, expected true")
+	if r.Enqueue(context.Background(), &mockSender{id: "dev1"}, pkt) {
+		t.Fatal("Enqueue returned caller-owns=true for a registered type, want false (worker accepted)")
+	}
+	select {
+	case <-handled:
+	case <-time.After(time.Second):
+		t.Fatal("fast plugin never handled the packet")
 	}
 }
 
-func TestDispatch_SlowPluginTimeout_ReturnsFalse(t *testing.T) {
+func TestEnqueue_SlowPluginGetsTimeoutContext(t *testing.T) {
 	logger := log.NewDevelopment()
 	r := NewRegistry(logger)
+	defer r.CloseDevice("dev2", 0)
 
 	slowDone := make(chan struct{})
 
@@ -122,12 +130,10 @@ func TestDispatch_SlowPluginTimeout_ReturnsFalse(t *testing.T) {
 	pkt := protocol.AcquirePacket()
 	pkt.Type = "test.slow"
 
-	ok := r.Dispatch(context.Background(), &mockSender{id: "dev2"}, pkt)
-	if ok {
-		t.Error("Dispatch returned true for a timed-out plugin, expected false")
+	if r.Enqueue(context.Background(), &mockSender{id: "dev2"}, pkt) {
+		t.Fatal("Enqueue returned caller-owns=true for a registered type, want false")
 	}
 
-	// Wait for the background goroutine to finish so we don't leak it.
 	select {
 	case <-slowDone:
 	case <-time.After(time.Second):
@@ -135,17 +141,17 @@ func TestDispatch_SlowPluginTimeout_ReturnsFalse(t *testing.T) {
 	}
 }
 
-func TestDispatch_UnregisteredType_ReturnsTrue(t *testing.T) {
+func TestEnqueue_UnregisteredTypeReturnsOwnership(t *testing.T) {
 	logger := log.NewDevelopment()
 	r := NewRegistry(logger)
 
 	pkt := protocol.AcquirePacket()
 	pkt.Type = "no.such.type"
 
-	ok := r.Dispatch(context.Background(), &mockSender{id: "dev3"}, pkt)
-	if !ok {
-		t.Error("Dispatch returned false for unregistered type, expected true")
+	if !r.Enqueue(context.Background(), &mockSender{id: "dev3"}, pkt) {
+		t.Fatal("Enqueue returned false for unregistered type, want true (caller owns)")
 	}
+	protocol.ReleasePacket(pkt)
 }
 
 func TestEnqueueRunsSlowPluginOffReadLoop(t *testing.T) {
@@ -349,17 +355,20 @@ func TestQueuedErrorLogKeepsPacketType(t *testing.T) {
 	t.Fatalf("missing captured packet type; logs: %v", captured())
 }
 
-func TestDispatch_OutboundPolicyBlocksPluginSender(t *testing.T) {
+func TestEnqueue_OutboundPolicyBlocksPluginSender(t *testing.T) {
 	logger := log.NewDevelopment()
 	r := NewRegistry(logger)
+	defer r.CloseDevice("blocked", 0)
 	r.SetDevicePluginPolicy(func(deviceID, pluginName string) bool {
 		return deviceID != "blocked" || pluginName != "restricted"
 	})
 	sender := &mockSender{id: "blocked"}
+	handled := make(chan struct{}, 1)
 	r.Register(&mockPlugin{
 		name:          "restricted",
 		incomingTypes: []string{"test.restricted"},
 		handle: func(_ context.Context, dev device.Peer, _ *protocol.Packet) error {
+			defer func() { handled <- struct{}{} }()
 			pkt := protocol.AcquirePacket()
 			pkt.Type = "test.outbound"
 			return dev.Send(pkt)
@@ -368,8 +377,16 @@ func TestDispatch_OutboundPolicyBlocksPluginSender(t *testing.T) {
 
 	pkt := protocol.AcquirePacket()
 	pkt.Type = "test.restricted"
-	if !r.Dispatch(context.Background(), sender, pkt) {
-		t.Fatal("Dispatch returned false for a fast plugin")
+	// Inbound policy blocks the packet at enqueue: caller keeps ownership
+	// and the handler never runs.
+	if !r.Enqueue(context.Background(), sender, pkt) {
+		t.Fatal("Enqueue returned false for policy-blocked plugin, want true (caller owns)")
+	}
+	protocol.ReleasePacket(pkt)
+	select {
+	case <-handled:
+		t.Fatal("policy-blocked handler ran")
+	default:
 	}
 	if sender.sent != 0 {
 		t.Fatalf("blocked plugin sent %d packets", sender.sent)

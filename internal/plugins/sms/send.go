@@ -102,12 +102,10 @@ func (p *SMSPlugin) syncArming() {
 
 	p.mu.Lock()
 	targets := make([]device.Peer, 0, len(p.devices))
-	now := time.Now()
 	for id, dev := range p.devices {
 		if _, ok := p.armedAt[id]; ok {
 			continue
 		}
-		p.armedAt[id] = now
 		targets = append(targets, dev)
 	}
 	p.mu.Unlock()
@@ -125,10 +123,15 @@ func (p *SMSPlugin) syncArming() {
 				continue
 			}
 			if err := p.RequestConversations(dev); err != nil {
+				// Not marked armed: the next syncArming pass retries
+				// instead of never arming this connection again.
 				p.logger.Warn("sms: failed to arm push", log.Error(err),
 					log.String("device_id", dev.ID()))
 				continue
 			}
+			p.mu.Lock()
+			p.armedAt[dev.ID()] = time.Now()
+			p.mu.Unlock()
 			p.logger.Debug("sms: armed push", log.String("device_id", dev.ID()))
 		}
 	}()

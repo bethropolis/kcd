@@ -14,6 +14,52 @@ import (
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
+func TestRegistryGetOrCreateSingleInstance(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	sub := bus.Subscribe(8, events.TypeDeviceAdded)
+	defer sub.Close()
+	reg := NewRegistry(bus)
+	logger := log.NewTest(t)
+
+	const workers = 16
+	results := make([]*Device, workers)
+	created := make([]bool, workers)
+	done := make(chan struct{})
+	for i := range workers {
+		go func(i int) {
+			defer func() { done <- struct{}{} }()
+			results[i], created[i] = reg.GetOrCreate("dev1", func() *Device {
+				return NewDevice("dev1", "Phone", "phone", logger)
+			})
+		}(i)
+	}
+	for range workers {
+		<-done
+	}
+	createdCount := 0
+	for i := range workers {
+		if results[i] != results[0] {
+			t.Fatalf("worker %d got a different Device instance", i)
+		}
+		if created[i] {
+			createdCount++
+		}
+	}
+	if createdCount != 1 {
+		t.Fatalf("created count = %d, want exactly 1", createdCount)
+	}
+	select {
+	case <-sub.C:
+	default:
+		t.Fatal("device.added not published for created device")
+	}
+	select {
+	case <-sub.C:
+		t.Fatal("duplicate device.added published")
+	default:
+	}
+}
+
 func TestRegistry_Deduplicate(t *testing.T) {
 	reg := NewRegistry(nil)
 	logger := log.NewTest(t)
@@ -346,6 +392,7 @@ func TestDevice_ReplaceOnNewAuth(t *testing.T) {
 		t.Fatalf("superseded disconnect must not fire onDisconnect, got %d", disconnects.Load())
 	}
 
+	d.SetState(StatePaired)
 	pkt, err := protocol.NewPacket("kdeconnect.ping", map[string]any{})
 	if err != nil {
 		t.Fatalf("build ping packet: %v", err)
@@ -411,6 +458,7 @@ func TestDevice_ReplaceClosesOld(t *testing.T) {
 	}
 	_ = rightA.Close()
 
+	d.SetState(StatePaired)
 	pkt, err := protocol.NewPacket("kdeconnect.ping", map[string]any{})
 	if err != nil {
 		t.Fatalf("build ping packet: %v", err)

@@ -232,8 +232,9 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 
 		safeName := protocol.SanitizeDeviceName(body.DeviceName)
 		if !known {
-			dev = device.NewDevice(body.DeviceID, safeName, body.DeviceType, logger)
-			devices.Add(dev)
+			dev, _ = devices.GetOrCreate(body.DeviceID, func() *device.Device {
+				return device.NewDevice(body.DeviceID, safeName, body.DeviceType, logger)
+			})
 		} else {
 			dev.SetName(safeName)
 		}

@@ -185,8 +185,9 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 		return fmt.Errorf("empty device name")
 	}
 	if !ok {
-		dev = device.NewDevice(peerBody.DeviceID, safeDeviceName, peerBody.DeviceType, logger)
-		devices.Add(dev)
+		dev, _ = devices.GetOrCreate(peerBody.DeviceID, func() *device.Device {
+			return device.NewDevice(peerBody.DeviceID, safeDeviceName, peerBody.DeviceType, logger)
+		})
 	} else {
 		dev.SetName(safeDeviceName)
 	}
@@ -238,8 +239,7 @@ func (env *transportEnv) finishConnection(ctx context.Context, conn *transport.C
 		dev.SetLastPort(peerBody.TCPPort)
 	}
 
-	dev.IncomingCaps = peerBody.IncomingCapabilities
-	dev.OutgoingCaps = peerBody.OutgoingCapabilities
+	dev.SetCapabilities(peerBody.IncomingCapabilities, peerBody.OutgoingCapabilities)
 
 	logger.Debug("device connected",
 		log.String("device_id", peerBody.DeviceID),

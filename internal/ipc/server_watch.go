@@ -132,7 +132,7 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 			devData := map[string]interface{}{
 				"id":             dev.ID(),
 				"name":           dev.Name(),
-				"type":           dev.Type,
+				"type":           dev.Type(),
 				"connectedSince": dev.ConnectedSince().UnixNano(),
 			}
 

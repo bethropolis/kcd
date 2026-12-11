@@ -92,7 +92,7 @@ func SummarizeDevice(dev *device.Device, plugins *plugin.Registry) DeviceSummary
 		DeviceInfo: device.DeviceInfo{
 			ID:               dev.ID(),
 			Name:             dev.Name(),
-			Type:             dev.Type,
+			Type:             dev.Type(),
 			State:            dev.State(),
 			CertFP:           dev.CertFingerprint(),
 			LastSeen:         lastSeen,

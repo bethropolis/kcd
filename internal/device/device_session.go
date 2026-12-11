@@ -77,6 +77,11 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	d.connectStarted = time.Now()
 	d.lastConnect = d.connectStarted
 	bus := d.bus
+	// Capture this session's channel/done/conn for the writer: re-reading
+	// d.sendChan in writerLoop lets a superseded writer drain the NEW
+	// session's channel when scheduled late, breaking sole-writer.
+	sendChan := d.sendChan
+	done := d.done
 	d.mu.Unlock()
 	d.sendMu.Unlock()
 
@@ -91,15 +96,15 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	d.logger.Info("device connected", log.String("remote_addr", conn.RemoteAddr().String()))
 	if bus != nil {
 		bus.Publish(events.TypeDeviceConnected, d.id, map[string]interface{}{
-			"name":           d.name,
-			"type":           d.Type,
+			"name":           d.Name(),
+			"type":           d.Type(),
 			"connectedSince": d.ConnectedSince().UnixNano(),
 		})
 	}
 
 	// The writer must be running before OnConnect: handlers may enqueue their
 	// first packet there, and a blocked callback must not stall the socket.
-	go d.writerLoop(ctx)
+	go d.writerLoop(ctx, conn, sendChan, done)
 
 	d.runLifecycle(d.onConnect)
 
@@ -137,6 +142,41 @@ func releaseQueuedPackets(ch chan *protocol.Packet) {
 	}
 }
 
+// teardownLocked closes the installed session. Caller holds sendMu and mu
+// and has verified a session is installed. The send queue is captured for
+// draining after unlock: queued packets are pooled and must be released,
+// not leaked to the GC on every disconnect.
+func (d *Device) teardownLocked() (onDisc func(*Device, uint64), gen uint64, bus *events.Bus, sendChan chan *protocol.Packet) {
+	d.lastSeen = time.Now()
+	d.logger.Info("device disconnected")
+	_ = d.conn.Close()
+	d.conn = nil
+	d.connectedSince = time.Time{}
+	d.lastConnect = time.Time{}
+	onDisc = d.onDisconnect
+	gen = d.sessionGen
+	bus = d.bus
+	sendChan = d.sendChan
+	d.closeOnce.Do(func() {
+		if d.done != nil {
+			close(d.done)
+		}
+	})
+	return onDisc, gen, bus, sendChan
+}
+
+func (d *Device) finishTeardown(onDisc func(*Device, uint64), gen uint64, bus *events.Bus, sendChan chan *protocol.Packet) {
+	releaseQueuedPackets(sendChan)
+	// Publish state before plugin cleanup: reconnect and watchers must not
+	// wait for a slow OnDisconnect handler.
+	if bus != nil {
+		bus.Publish(events.TypeDeviceDisconnected, d.id, nil)
+	}
+	if onDisc != nil {
+		go d.runLifecycle(func(dev *Device) { onDisc(dev, gen) })
+	}
+}
+
 // Disconnect terminates the session and stops the loops.
 func (d *Device) Disconnect() {
 	d.sendMu.Lock()
@@ -149,33 +189,10 @@ func (d *Device) Disconnect() {
 		return
 	}
 
-	d.logger.Info("device disconnected")
-	_ = d.conn.Close()
-	d.conn = nil
-	d.connectedSince = time.Time{}
-	d.lastConnect = time.Time{}
-
-	// Capture these to call outside the lock to prevent deadlocks!
-	onDisc := d.onDisconnect
-	gen := d.sessionGen
-	bus := d.bus
-
-	d.closeOnce.Do(func() {
-		if d.done != nil {
-			close(d.done)
-		}
-	})
+	onDisc, gen, bus, sendChan := d.teardownLocked()
 	d.mu.Unlock()
 	d.sendMu.Unlock()
-
-	// Publish state before plugin cleanup: reconnect and watchers must not
-	// wait for a slow OnDisconnect handler.
-	if bus != nil {
-		bus.Publish(events.TypeDeviceDisconnected, d.id, nil)
-	}
-	if onDisc != nil {
-		go d.runLifecycle(func(dev *Device) { onDisc(dev, gen) })
-	}
+	d.finishTeardown(onDisc, gen, bus, sendChan)
 }
 
 // IsConnected returns whether the device currently has an active connection.
@@ -198,32 +215,8 @@ func (d *Device) disconnectConn(conn *transport.Conn) {
 		return
 	}
 
-	d.lastSeen = time.Now()
-	d.logger.Info("device disconnected")
-	_ = d.conn.Close()
-	d.conn = nil
-	d.connectedSince = time.Time{}
-	d.lastConnect = time.Time{}
-
-	// Capture callbacks to execute outside the lock
-	onDisc := d.onDisconnect
-	gen := d.sessionGen
-	bus := d.bus
-
-	d.closeOnce.Do(func() {
-		if d.done != nil {
-			close(d.done)
-		}
-	})
+	onDisc, gen, bus, sendChan := d.teardownLocked()
 	d.mu.Unlock()
 	d.sendMu.Unlock()
-
-	// Publish state before plugin cleanup; OnDisconnect may perform blocking
-	// work and must not hold up reconnect or event watchers.
-	if bus != nil {
-		bus.Publish(events.TypeDeviceDisconnected, d.id, nil)
-	}
-	if onDisc != nil {
-		go d.runLifecycle(func(dev *Device) { onDisc(dev, gen) })
-	}
+	d.finishTeardown(onDisc, gen, bus, sendChan)
 }

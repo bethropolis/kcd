@@ -223,7 +223,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 			info := ipc.StatusDevice{
 				ID:               d.ID(),
 				Name:             d.Name(),
-				Type:             d.Type,
+				Type:             d.Type(),
 				State:            d.State().String(),
 				Connected:        isConnected,
 				Transport:        string(d.TransportKind()),
