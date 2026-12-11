@@ -54,7 +54,6 @@ func probeBackendFor(goos string) (clipboardBackend, string) {
 		}
 	}
 
-	// X11 fallback.
 	if os.Getenv("DISPLAY") != "" {
 		if _, err := exec.LookPath("xclip"); err == nil {
 			return backendX11, ""

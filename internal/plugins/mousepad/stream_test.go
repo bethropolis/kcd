@@ -75,13 +75,11 @@ func TestXdotoolStreamingAvoidsForkExec(t *testing.T) {
 	p.isWayland = false
 	t.Cleanup(func() { _ = p.Close() })
 
-	// Send multiple pointer moves
 	for i := 0; i < 5; i++ {
 		payload, _ := json.Marshal(MousepadBody{Dx: 2, Dy: 3})
 		_ = p.Handle(context.Background(), nil, &protocol.Packet{Body: payload})
 	}
 
-	// Wait briefly for worker to flush
 	time.Sleep(50 * time.Millisecond)
 
 	runner.mu.Lock()

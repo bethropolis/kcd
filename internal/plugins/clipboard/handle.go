@@ -134,7 +134,6 @@ func (p *ClipboardPlugin) handleClipboardFile(ctx context.Context, dev device.Pe
 	expectedFP := cert.PinnedFingerprint(dev.PeerCert())
 
 	go func() {
-		// Download to a temp file
 		tmpFile, err := os.CreateTemp("", "kcd-clip-*"+filepath.Ext(filename))
 		if err != nil {
 			p.logger.Error("clipboard file: failed to create temp file", log.Error(err))
@@ -156,7 +155,6 @@ func (p *ClipboardPlugin) handleClipboardFile(ctx context.Context, dev device.Pe
 			return
 		}
 
-		// Detect MIME type from extension
 		mimeType := mime.TypeByExtension(filepath.Ext(filename))
 		if mimeType == "" {
 			mimeType = "application/octet-stream"

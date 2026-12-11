@@ -62,7 +62,6 @@ func TestDigitizerSessionLifecycle(t *testing.T) {
 	p := NewDigitizerPlugin(bus, log.Nop(), mockCreator)
 	peer := &fakePeer{id: "peer1", name: "Tablet"}
 
-	// 1. Packets ignored without active session
 	digBody, _ := json.Marshal(DigitizerBody{Tool: "Pen"})
 	err := p.Handle(context.Background(), peer, &protocol.Packet{
 		Type: "kdeconnect.digitizer",
@@ -75,7 +74,6 @@ func TestDigitizerSessionLifecycle(t *testing.T) {
 		t.Fatalf("expected no tablet created without session start")
 	}
 
-	// 2. Start session
 	startBody, _ := json.Marshal(SessionBody{
 		Action: "start",
 		Width:  1920,
@@ -101,7 +99,6 @@ func TestDigitizerSessionLifecycle(t *testing.T) {
 		t.Fatalf("expected active=true, got %v", payload["active"])
 	}
 
-	// 3. Send digitizer event
 	active := true
 	x, y := 100.0, 200.0
 	pressure := 0.75
@@ -133,7 +130,6 @@ func TestDigitizerSessionLifecycle(t *testing.T) {
 		t.Fatalf("unexpected event data: %+v", ev)
 	}
 
-	// 4. End session
 	endBody, _ := json.Marshal(SessionBody{Action: "end"})
 	err = p.Handle(context.Background(), peer, &protocol.Packet{
 		Type: "kdeconnect.digitizer.session",

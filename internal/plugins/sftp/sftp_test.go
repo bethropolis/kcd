@@ -48,7 +48,6 @@ func TestRemoteRoot_MultiVolume(t *testing.T) {
 		MultiPaths: []string{"/storage/emulated/0", "/storage/ABCD-1234"},
 		PathNames:  []string{"Internal shared storage", "SD card"},
 	}
-	// Should use first multiPaths entry, not path="/"
 	want := "u0_a123@192.168.1.42:/storage/emulated/0"
 	if got := remoteRoot(body); got != want {
 		t.Errorf("remoteRoot = %q, want %q", got, want)
@@ -76,7 +75,6 @@ func TestRemoteRoot_NoPath(t *testing.T) {
 		User:     "u0_a123",
 		Password: "sekret",
 	}
-	// No path available — fall back to empty (legacy root mount)
 	want := "u0_a123@192.168.1.42:"
 	if got := remoteRoot(body); got != want {
 		t.Errorf("remoteRoot = %q, want %q", got, want)
@@ -89,7 +87,6 @@ func TestRemoteRoot_PathIsSlashWithoutVolumes(t *testing.T) {
 		User: "u0_a123",
 		Path: "/",
 	}
-	// Older peers may expose only the root; it is then the sole usable volume.
 	want := "u0_a123@192.168.1.42:/"
 	if got := remoteRoot(body); got != want {
 		t.Errorf("remoteRoot = %q, want %q", got, want)

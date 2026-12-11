@@ -51,7 +51,6 @@ func TestShortcutsSendModifierAndKeyCombined(t *testing.T) {
 		t.Fatal("timed out waiting for shortcut command")
 	}
 
-	// Also test Wayland
 	p.isWayland = true
 	if err := p.Handle(context.Background(), nil, pkt); err != nil {
 		t.Fatalf("Handle: %v", err)
@@ -101,7 +100,6 @@ func TestMotionCoalescingAndFractionalAccumulation(t *testing.T) {
 	p.isWayland = false
 	t.Cleanup(func() { _ = p.Close() })
 
-	// Send three sub-pixel movements: 0.4 each -> total 1.2
 	for i := 0; i < 3; i++ {
 		payload, _ := json.Marshal(MousepadBody{Dx: 0.4, Dy: 0.5})
 		if err := p.Handle(context.Background(), nil, &protocol.Packet{Body: payload}); err != nil {

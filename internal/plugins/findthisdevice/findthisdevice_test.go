@@ -20,15 +20,12 @@ func TestFindThisDevicePlugin_SingleFlight(t *testing.T) {
 		t.Fatalf("NewPacket: %v", err)
 	}
 
-	// Manually mark as playing
 	p.playing.Store(true)
 
-	// Second request should be ignored and return nil immediately
 	if err := p.Handle(context.Background(), dev, pkt); err != nil {
 		t.Fatalf("Handle returned error when playing: %v", err)
 	}
 
-	// After done playing, should accept
 	p.playing.Store(false)
 	if err := p.Handle(context.Background(), dev, pkt); err != nil {
 		t.Fatalf("Handle returned error when idle: %v", err)

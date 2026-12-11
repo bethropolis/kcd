@@ -70,7 +70,6 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		p.handleNativeEvent(body)
 		return
 	}
-	// 1. Mouse Actions
 	if body.SingleClick {
 		if p.useUinput {
 			p.mouse.LeftClick()
@@ -127,7 +126,6 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		}
 	}
 
-	// 2. Modifiers
 	if p.useUinput {
 		if body.Ctrl {
 			p.keyboard.KeyDown(uinput.KeyLeftctrl)
@@ -143,7 +141,6 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		}
 	}
 
-	// 3. Keys
 	if body.SpecialKey != 0 {
 		if p.useUinput {
 			ukey := mapUinputKey(body.SpecialKey)
@@ -178,7 +175,6 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		}
 	}
 
-	// 4. Release Modifiers
 	if p.useUinput {
 		if body.Super {
 			p.keyboard.KeyUp(uinput.KeyLeftmeta)

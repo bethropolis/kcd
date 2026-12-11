@@ -20,7 +20,6 @@ func (p *SystemVolumePlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		return err
 	}
 
-	// Phone is requesting the list of audio sinks.
 	if body.RequestSinks {
 		go p.sendSinkList(dev)
 		return nil

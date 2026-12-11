@@ -126,7 +126,6 @@ func NewMPRISPluginWithOptions(tlsConfig *tls.Config, bus *events.Bus, pauseMusi
 	}
 	p.nativeMedia = newNativeMediaBackend()
 
-	// Start the watcher immediately (like C++ does in constructor).
 	// Devices are registered lazily as packets arrive.
 	watchCtx, cancel := context.WithCancel(context.Background())
 	p.watchCtx = watchCtx
@@ -138,7 +137,6 @@ func NewMPRISPluginWithOptions(tlsConfig *tls.Config, bus *events.Bus, pauseMusi
 	p.bus.OnSubscriberChange(p.syncRemotePoller)
 	p.syncRemotePoller()
 
-	// Subscribe to telephony events for pause-music-on-call.
 	if p.pauseMusic && (p.dbus != nil || p.nativeMedia != nil) && bus != nil {
 		telephonyCtx, telephonyCancel := context.WithCancel(context.Background())
 		p.telephonyCancel = telephonyCancel

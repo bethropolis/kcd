@@ -153,19 +153,16 @@ func TestSyncRoundTrip(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("expected 2 contacts, got %d", len(list))
 	}
-	// Sorted by name.
 	if list[0].Name != "Alice" || list[1].Name != "Bob" {
 		t.Errorf("bad sort/content: %+v", list)
 	}
 	if len(list[0].Phones) != 1 || list[0].Phones[0] != "111" {
 		t.Errorf("phones wrong: %+v", list[0])
 	}
-	// Timestamps preserved from the uids round (string and int forms).
 	if list[0].Timestamp != 100 || list[1].Timestamp != 200 {
 		t.Errorf("timestamps wrong: %+v", list)
 	}
 
-	// Files on disk, 0600.
 	for _, uid := range []string{"u1", "u2"} {
 		path, err := contactPath(filepath.Join(p.baseDir, "dev1"), uid)
 		if err != nil {
@@ -228,14 +225,12 @@ func TestSyncDeleteGuard(t *testing.T) {
 		t.Fatal("seed failed")
 	}
 
-	// Empty response must not wipe.
 	empty, _ := json.Marshal(map[string]any{"uids": []string{}})
 	p.handleUIDsResponse(dev, empty)
 	if len(p.List("dev1")) != 1 {
 		t.Error("empty uids response must not delete cache")
 	}
 
-	// Non-empty response without u1 deletes it.
 	without, _ := json.Marshal(map[string]any{"uids": []string{"u2"}, "u2": "2"})
 	p.handleUIDsResponse(dev, without)
 	for _, ct := range p.List("dev1") {

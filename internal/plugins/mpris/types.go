@@ -3,12 +3,10 @@ package mpris
 import "time"
 
 type MPRISRequest struct {
-	// Request fields
 	RequestPlayerList bool `json:"requestPlayerList,omitempty"`
 	RequestNowPlaying bool `json:"requestNowPlaying,omitempty"`
 	RequestVolume     bool `json:"requestVolume,omitempty"`
 
-	// Action fields
 	Player        string `json:"player,omitempty"`
 	Action        string `json:"action,omitempty"`
 	SetVolume     *int   `json:"setVolume,omitempty"`
@@ -17,16 +15,13 @@ type MPRISRequest struct {
 	SetShuffle    *bool  `json:"setShuffle,omitempty"`
 	SetLoopStatus string `json:"setLoopStatus,omitempty"`
 
-	// Album art
 	AlbumArtUrl string `json:"albumArtUrl,omitempty"`
 
 	// Set when this packet carries album art bytes over a side channel.
 	TransferringAlbumArt bool `json:"transferringAlbumArt,omitempty"`
 
-	// Player list from remote device
 	PlayerList []string `json:"playerList,omitempty"`
 
-	// NowPlaying fields — populated when phone sends state update
 	Title          string `json:"title,omitempty"`
 	Artist         string `json:"artist,omitempty"`
 	Album          string `json:"album,omitempty"`

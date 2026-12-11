@@ -16,18 +16,15 @@ import (
 
 func TestArtCacheKey(t *testing.T) {
 	c := &ArtCache{}
-	// kdeArtHash query param wins.
 	got := c.Key("kdeconnect:/artUri?title=Test&kdeArtHash=1141556203")
 	if got != "1141556203" {
 		t.Fatalf("Key with kdeArtHash = %q, want 1141556203", got)
 	}
-	// No kdeArtHash -> stable FNV fallback, same for identical URLs.
 	a := c.Key("kdeconnect:/artUri?title=OnlyTitle")
 	b := c.Key("kdeconnect:/artUri?title=OnlyTitle")
 	if a == "" || a != b {
 		t.Fatalf("expected stable non-empty key, got %q / %q", a, b)
 	}
-	// Different URLs -> different keys (extremely unlikely to collide).
 	c2 := c.Key("kdeconnect:/artUri?title=Other")
 	if a == c2 {
 		t.Fatalf("expected different keys, both %q", a)

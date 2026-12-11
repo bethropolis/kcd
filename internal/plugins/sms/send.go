@@ -9,8 +9,6 @@ import (
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
-// --- SMS sending -----------------------------------------------------------
-
 func (p *SMSPlugin) SendSMS(dev device.Peer, phoneNumber, message string, subID ...int64) error {
 	// v2 schema: the phone reads only messageBody with addresses as recipients
 	// (phoneNumber is legacy fallback); without them it sends a blank SMS.
@@ -29,8 +27,6 @@ func (p *SMSPlugin) SendSMS(dev device.Peer, phoneNumber, message string, subID 
 	}
 	return dev.Send(pkt)
 }
-
-// --- Conversation browsing ------------------------------------------------
 
 // RequestConversations asks the phone for a summary of all conversations;
 // bodyless means {} (never null — see contacts.RequestSync for why).
@@ -80,8 +76,6 @@ func (p *SMSPlugin) RequestAttachment(dev device.Peer, partID int64, uniqueIdent
 	}
 	return dev.Send(pkt)
 }
-
-// --- Arming ------------------------------------------------------------------
 
 // armed reports whether the phone should be streaming SMS: it suppresses
 // every push until asked once, so this gate defaults off and cannot unlatch.

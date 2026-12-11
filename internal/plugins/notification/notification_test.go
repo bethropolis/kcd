@@ -95,7 +95,6 @@ func TestNotificationPlugin_Handle_Cancel(t *testing.T) {
 		t.Fatalf("Handle returned error: %v", err)
 	}
 
-	// Entry should have been removed.
 	if _, ok := p.notifIDs.Load(p.notifKey(dev.ID(), "notif-abc")); ok {
 		t.Error("expected notifIDs entry to be removed after cancel")
 	}
@@ -120,12 +119,10 @@ func TestNotificationPlugin_Handle_Silent(t *testing.T) {
 		t.Fatalf("Handle returned error: %v", err)
 	}
 
-	// Verify no desktop popup was delivered
 	if got := f.lastCall(); got != nil {
 		t.Fatalf("popup was delivered for silent notification: %v", got)
 	}
 
-	// Verify the event was published on the bus with silent=true
 	select {
 	case ev := <-sub.C:
 		payload, ok := ev.Payload.(map[string]any)
@@ -168,7 +165,6 @@ func TestNotificationPlugin_ConversationAndActions(t *testing.T) {
 		t.Fatalf("Handle returned error: %v", err)
 	}
 
-	// Verify bus payload contains conversation, actions, and groupName
 	select {
 	case ev := <-sub.C:
 		payload, ok := ev.Payload.(map[string]any)

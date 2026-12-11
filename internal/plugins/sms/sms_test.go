@@ -174,7 +174,6 @@ func TestEmptyBodyWithAttachmentsKept(t *testing.T) {
 		t.Fatal("expected 1 incoming event for message with attachment")
 	}
 
-	// Verify the second message (empty body, no attachments) was dropped.
 	select {
 	case evt := <-sub.C:
 		t.Fatalf("unexpected second event: %v", evt)
@@ -188,7 +187,6 @@ func TestMessagesBatchTruncatedOverLimit(t *testing.T) {
 	defer sub.Close()
 	p := NewSMSPlugin(config.SMSConfig{}, bus, nil, log.Nop())
 
-	// Build a batch with 1050 messages.
 	messages := make([]map[string]any, 1050)
 	for i := 0; i < 1050; i++ {
 		messages[i] = map[string]any{
@@ -215,7 +213,6 @@ func TestMessagesBatchTruncatedOverLimit(t *testing.T) {
 		t.Fatalf("Handle failed on large batch: %v", err)
 	}
 
-	// Should have published exactly maxSMSMessages (1000).
 	count := 0
 	for {
 		select {
@@ -258,12 +255,10 @@ func TestAttachmentThreadIDTracking(t *testing.T) {
 	p := NewSMSPlugin(config.SMSConfig{}, bus, nil, log.Nop())
 	dev := &captureSender{}
 
-	// Request attachment with threadID 99
 	if err := p.RequestAttachment(dev, 123, "att-uuid-xyz", 99); err != nil {
 		t.Fatalf("RequestAttachment: %v", err)
 	}
 
-	// Verify the uniqueIdentifier was mapped to threadID 99.
 	v, ok := p.attachmentThreads.Load("att-uuid-xyz")
 	if !ok || v.(int64) != 99 {
 		t.Errorf("attachmentThreads not tracked correctly: %v", v)

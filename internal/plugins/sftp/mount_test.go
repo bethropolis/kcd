@@ -207,8 +207,7 @@ func TestSshfsHint(t *testing.T) {
 			wantSub: "/etc/fuse.conf",
 		},
 		{
-			// Names fusermount3 but is not a fuse.conf problem: this is the
-			// class of error the old substring match mis-advised on.
+			// Names fusermount3 but is not a fuse.conf problem.
 			name:    "unrelated fusermount error",
 			msg:     "fusermount3: entry for /mnt/kcd-sftp-dev1 is not a directory",
 			wantSub: "",
@@ -520,7 +519,6 @@ func TestMountWithBody_DoesNotReuseStaleMount(t *testing.T) {
 		if mp != mountPoint {
 			t.Errorf("mountPoint = %q, want %q", mp, mountPoint)
 		}
-		// Simulate successful mount by populating fake mount table.
 		useFakeMountTable(t, "phone:/storage/emulated/0 "+mp+" fuse.sshfs rw 0 0\n")
 		return nil
 	}

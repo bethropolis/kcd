@@ -32,7 +32,6 @@ type MousepadPlugin struct {
 	ydotoolMu   sync.Mutex
 	ydotoolConn net.Conn
 
-	// uinput devices
 	mouse    uinput.Mouse
 	keyboard uinput.Keyboard
 

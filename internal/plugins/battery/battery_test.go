@@ -157,7 +157,6 @@ func TestBatteryPlugin_Handle_NoThreshold_NoEvent(t *testing.T) {
 	case <-sub.C:
 		t.Error("unexpected battery.threshold event for thresholdNone")
 	case <-time.After(200 * time.Millisecond):
-		// correct — no event
 	}
 }
 

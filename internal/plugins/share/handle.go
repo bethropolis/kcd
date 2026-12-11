@@ -22,7 +22,7 @@ import (
 
 func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.Packet) error {
 	if pkt.Type == "kdeconnect.share.request.update" {
-		// Multi-file progress update from peer; per-file progress is tracked via sidechannel.
+		// Per-file progress is tracked via the side channel.
 		return nil
 	}
 	if p.cfg.Accept == "never" {

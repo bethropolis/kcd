@@ -71,7 +71,6 @@ func createUinputTablet(path string, width, height int32) (TabletDevice, error) 
 		return nil, fmt.Errorf("open uinput: %w", err)
 	}
 
-	// Register event types
 	for _, ev := range []uintptr{evKey, evAbs, evSyn} {
 		if err := ioctl(f, uiSetEvBit, ev); err != nil {
 			f.Close()
@@ -79,7 +78,6 @@ func createUinputTablet(path string, width, height int32) (TabletDevice, error) 
 		}
 	}
 
-	// Register button/key events
 	for _, key := range []uintptr{btnToolPen, btnToolRubber, btnTouch} {
 		if err := ioctl(f, uiSetKeyBit, key); err != nil {
 			f.Close()
@@ -87,7 +85,6 @@ func createUinputTablet(path string, width, height int32) (TabletDevice, error) 
 		}
 	}
 
-	// Register absolute axes
 	for _, abs := range []uintptr{absX, absY, absPressure} {
 		if err := ioctl(f, uiSetAbsBit, abs); err != nil {
 			f.Close()

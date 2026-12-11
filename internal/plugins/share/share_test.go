@@ -30,7 +30,6 @@ func TestSharePlugin_SideChannelRoundTrip(t *testing.T) {
 		t.Fatalf("failed to write source: %v", err)
 	}
 
-	// Generate TLS config for testing
 	tlsCert, err := cert.GenerateSelfSigned("test_device_share")
 	if err != nil {
 		t.Fatalf("failed to generate cert: %v", err)
@@ -50,7 +49,6 @@ func TestSharePlugin_SideChannelRoundTrip(t *testing.T) {
 	}
 	fp := cert.Fingerprint(leaf)
 
-	// 1. Start Sender
 	cfg := config.ShareConfig{}
 	cfg.Defaults()
 	ln, port, err := transport.ListenSidechannel(ctx, cfg.PortMin, cfg.PortMax)
@@ -62,7 +60,6 @@ func TestSharePlugin_SideChannelRoundTrip(t *testing.T) {
 		serverDone <- transport.AcceptAndSend(ln, sourcePath, tlsConfig, "test_device_share", fp, 2*time.Second, func(c, t int64) {}, logger, cfg.PortMin, cfg.PortMax)
 	}()
 
-	// 2. Run Receiver (dial loopback)
 	err = ReceiveSideChannel(ctx, net.ParseIP("127.0.0.1"), port, int64(len(content)), destPath, tlsConfig, fp, nil, logger)
 	if err != nil {
 		t.Fatalf("ReceiveSideChannel failed: %v", err)
@@ -79,7 +76,6 @@ func TestSharePlugin_SideChannelRoundTrip(t *testing.T) {
 		t.Fatal("timed out waiting for side-channel server to finish")
 	}
 
-	// 3. Verify
 	got, err := os.ReadFile(destPath)
 	if err != nil {
 		t.Fatalf("failed to read dest: %v", err)

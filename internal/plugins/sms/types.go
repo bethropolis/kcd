@@ -59,8 +59,6 @@ type Options struct {
 	Notifications config.NotificationConfig
 }
 
-// --- Packet body types -------------------------------------------------------
-
 type SMSMessagesPacket struct {
 	Version  int          `json:"version"`
 	Messages []SMSMessage `json:"messages"`

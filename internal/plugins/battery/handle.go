@@ -81,7 +81,6 @@ func (p *BatteryPlugin) handleThreshold(dev device.Peer, body BatteryBody) {
 	}
 
 	if message != "" {
-		// Desktop notification.
 		notify.RunAsync(p.logger, p.exec, notify.Message{
 			AppName:    p.notifications.AppName(),
 			Urgency:    urgency,

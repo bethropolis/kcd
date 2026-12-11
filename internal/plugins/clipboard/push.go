@@ -65,7 +65,6 @@ func Push(ctx context.Context, dev device.Peer, p *ClipboardPlugin) error {
 		return err
 	}
 
-	// All outgoing packets must use device.Send.
 	return dev.Send(pkt)
 }
 

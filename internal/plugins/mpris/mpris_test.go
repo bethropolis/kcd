@@ -414,7 +414,6 @@ func TestPollRemoteStatesOnlyTargetsKnownPlayers(t *testing.T) {
 	stoppedPlayer := &recordingSender{id: "device-stopped-player"}
 	noPlayer := &recordingSender{id: "device-no-player"}
 
-	// Seed cached remote state for the device with a known active player.
 	state := MPRISRequest{Player: "Spotify", Title: "T", Artist: "A", IsPlaying: true}
 	if err := plugin.Handle(context.Background(), withPlayer, newMPRISPacket(t, state)); err != nil {
 		t.Fatal(err)
@@ -486,9 +485,8 @@ func TestHandlePrunesRemovedPlayer(t *testing.T) {
 	if err := plugin.Handle(context.Background(), dev, newMPRISPacket(t, state)); err != nil {
 		t.Fatal(err)
 	}
-	expectEvent(t, sub) // initial state event
+	expectEvent(t, sub)
 
-	// The phone destroys the session: playerList no longer contains Namida.
 	list := newMPRISPacket(t, MPRISRequest{PlayerList: []string{"Spotify"}})
 	if err := plugin.Handle(context.Background(), dev, list); err != nil {
 		t.Fatal(err)
@@ -527,7 +525,7 @@ func TestHandlePrunesPlayerOnEmptyList(t *testing.T) {
 	if err := plugin.Handle(context.Background(), dev, newMPRISPacket(t, state)); err != nil {
 		t.Fatal(err)
 	}
-	expectEvent(t, sub) // initial state event
+	expectEvent(t, sub)
 
 	// All sessions destroyed — Android sends an explicit empty playerList.
 	// (MPRISRequest marshals []string{} to "playerList":[]; the omitempty tag
@@ -540,7 +538,7 @@ func TestHandlePrunesPlayerOnEmptyList(t *testing.T) {
 	if got := plugin.RemoteState(dev.ID()); got != nil {
 		t.Fatalf("expected remote state to be pruned, got %+v", got)
 	}
-	expectEvent(t, sub) // empty update published
+	expectEvent(t, sub)
 }
 
 func TestHandleKeepsListedPlayer(t *testing.T) {
@@ -558,9 +556,8 @@ func TestHandleKeepsListedPlayer(t *testing.T) {
 	if err := plugin.Handle(context.Background(), dev, newMPRISPacket(t, state)); err != nil {
 		t.Fatal(err)
 	}
-	expectEvent(t, sub) // initial state event
+	expectEvent(t, sub)
 
-	// playerList still contains the tracked player — state must survive.
 	list := newMPRISPacket(t, MPRISRequest{PlayerList: []string{"Spotify", "Namida"}})
 	if err := plugin.Handle(context.Background(), dev, list); err != nil {
 		t.Fatal(err)
@@ -569,7 +566,7 @@ func TestHandleKeepsListedPlayer(t *testing.T) {
 	if got := plugin.RemoteState(dev.ID()); got == nil || got.Player != "Spotify" {
 		t.Fatalf("expected state to survive for listed player, got %+v", got)
 	}
-	expectNoEvent(t, sub) // no spurious empty update
+	expectNoEvent(t, sub)
 }
 
 func TestPublishedEventHasAnchorAndPendingArt(t *testing.T) {

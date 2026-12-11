@@ -97,7 +97,6 @@ func TestEnsureUnique(t *testing.T) {
 		t.Errorf("expected test.txt, got %s", p1)
 	}
 
-	// Create the file
 	os.WriteFile(p1, []byte("hello"), 0644)
 
 	p2, err := EnsureUnique(dir, name)

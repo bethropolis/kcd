@@ -14,8 +14,6 @@ import (
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
-// --- Handle ----------------------------------------------------------------
-
 func (p *SMSPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.Packet) error {
 	switch pkt.Type {
 	case PacketTypeSMSMessages:
@@ -63,7 +61,7 @@ func (p *SMSPlugin) handleMessages(_ context.Context, dev device.Peer, pkt *prot
 			continue
 		}
 
-		msg := msg // capture
+		msg := msg
 
 		sender := ""
 		if len(msg.Addresses) > 0 {

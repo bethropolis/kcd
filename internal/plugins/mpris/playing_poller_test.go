@@ -60,7 +60,7 @@ func TestPollNotArmedWithoutPlayers(t *testing.T) {
 
 // A live read that FAILS is not evidence that playback ended — Firefox's
 // MPRIS endpoint answers intermittently, and treating an error as "not
-// playing" used to strand the poller on the first hiccup. The poller must
+// playing" would strand the poller on the first hiccup. The poller must
 // retry through failures and only give up after the bounded backstop.
 func TestPollSurvivesReadFailures(t *testing.T) {
 	cfg := testMPRISConfig()

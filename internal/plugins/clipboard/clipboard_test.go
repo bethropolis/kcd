@@ -130,13 +130,11 @@ func TestProbeBackend_Darwin(t *testing.T) {
 func TestClipboardPlugin_ReProbesAfterFailure(t *testing.T) {
 	p := NewClipboardPlugin(nil, log.Nop(), false)
 
-	// First probe fails (compositor not up at boot) — nothing cached.
 	setProbe(t, p, func() (clipboardBackend, string) { return backendUnknown, "" })
 	if b, _ := p.getBackend(); b != backendUnknown {
 		t.Fatalf("expected unknown on first probe, got %v", b)
 	}
 
-	// Wayland becomes available later — the next call must re-probe and cache it.
 	setProbe(t, p, func() (clipboardBackend, string) { return backendWayland, "wayland-1" })
 	if b, d := p.getBackend(); b != backendWayland || d != "wayland-1" {
 		t.Fatalf("expected wayland-1 after re-probe, got backend=%v disp=%q", b, d)
@@ -210,8 +208,7 @@ func TestRunClipboard_WrapsStderr(t *testing.T) {
 func TestRunClipboard_TimesOutHungSubprocess(t *testing.T) {
 	p := NewClipboardPlugin(nil, log.Nop(), false)
 
-	// A hung subprocess must be killed by the 2s timeout — and not instantly
-	// (that would regress to the old premature-cancel bug).
+	// A hung subprocess must be killed by the 2s timeout, not instantly.
 	//
 	// Two shapes of "hung" are covered: a plain child (sh -c 'sleep 30') and
 	// a child that forks a grandchild still holding the stdout pipe
@@ -282,7 +279,6 @@ func TestPush_EmptyOutputSendsNothing(t *testing.T) {
 	p := NewClipboardPlugin(nil, log.Nop(), false)
 	setProbe(t, p, func() (clipboardBackend, string) { return backendWayland, "wayland-1" })
 
-	// Tool reports success but no content — still nothing to push.
 	shimWith(t, "wl-paste", "#!/bin/sh\nexit 0\n")
 	dev := testutil.NewFakeSender("fake")
 
@@ -339,7 +335,6 @@ func TestPush_DoesNotEchoReceivedClipboard(t *testing.T) {
 		t.Fatalf("expected no echo packet, got %d", len(dev.Sent()))
 	}
 
-	// Exact round-trip (what wl-copy -n produces) must also be suppressed.
 	p.mu.Lock()
 	p.lastContent = "new clip"
 	p.mu.Unlock()
@@ -353,7 +348,6 @@ func TestPush_DoesNotEchoReceivedClipboard(t *testing.T) {
 		t.Fatalf("expected no echo packet, got %d", len(dev.Sent()))
 	}
 
-	// Genuinely different content must still be pushed.
 	shimWith(t, "wl-paste", "#!/bin/sh\nprintf 'something else'\n")
 	if err := Push(context.Background(), dev, p); err != nil {
 		t.Fatalf("expected success, got %v", err)
@@ -433,10 +427,8 @@ func TestClipboardPlugin_HandleConnect_Timestamps(t *testing.T) {
 	p := NewClipboardPlugin(nil, logger, false)
 	setProbe(t, p, func() (clipboardBackend, string) { return backendUnknown, "" })
 
-	// Set local timestamp to 1000.
 	p.SetLocalChangedAt(1000)
 
-	// Case 1: timestamp == 0 must be ignored per spec.
 	pkt0, _ := protocol.NewPacket("kdeconnect.clipboard.connect", ClipboardBody{
 		Content:   "ignore-zero",
 		Timestamp: 0,
@@ -454,7 +446,6 @@ func TestClipboardPlugin_HandleConnect_Timestamps(t *testing.T) {
 		t.Errorf("content with timestamp 0 was accepted")
 	}
 
-	// Case 2: timestamp < localChangedAt (e.g. 500 < 1000) must be ignored.
 	pktOlder, _ := protocol.NewPacket("kdeconnect.clipboard.connect", ClipboardBody{
 		Content:   "ignore-older",
 		Timestamp: 500,
@@ -469,7 +460,6 @@ func TestClipboardPlugin_HandleConnect_Timestamps(t *testing.T) {
 		t.Errorf("content with older timestamp was accepted")
 	}
 
-	// Case 3: timestamp >= localChangedAt (e.g. 2000 >= 1000) must be accepted.
 	pktNewer, _ := protocol.NewPacket("kdeconnect.clipboard.connect", ClipboardBody{
 		Content:   "accept-newer",
 		Timestamp: 2000,
@@ -490,7 +480,6 @@ func TestClipboardPlugin_HandleConnect_Timestamps(t *testing.T) {
 
 func TestClipboardPlugin_OnConnect_SendsLocalChangedAt(t *testing.T) {
 	dir := t.TempDir()
-	// Fake tool returning "local text"
 	script := "#!/bin/sh\nprintf 'local text'\n"
 	if err := os.WriteFile(filepath.Join(dir, "wl-paste"), []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake wl-paste: %v", err)
@@ -527,7 +516,6 @@ func TestClipboardPlugin_OnConnect_SendsLocalChangedAt(t *testing.T) {
 
 func TestClipboardPlugin_OnConnect_SkipsEmptyClipboard(t *testing.T) {
 	dir := t.TempDir()
-	// Fake tool returning nothing
 	script := "#!/bin/sh\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(dir, "wl-paste"), []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake wl-paste: %v", err)

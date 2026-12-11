@@ -51,7 +51,6 @@ func (p *PairPlugin) RequestPairing(dev *device.Device) (string, error) {
 	}
 
 	if dev.State() == device.StatePairRequestedByPeer {
-		// They already requested, just accept
 		return "", p.AcceptPairing(dev)
 	}
 

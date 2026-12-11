@@ -111,7 +111,6 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		publish("", false)
 	}
 
-	// Apply per-app notification filter and popup policy.
 	action := p.resolveAction(body.AppName)
 	showPopup := !body.Silent && action != "silent" &&
 		!p.notificationsHandled() && p.popups.Allows("notification")
@@ -125,7 +124,6 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		return nil
 	}
 
-	// Format notification text, rendering conversation transcripts when present.
 	text := body.Text
 	if len(body.Conversation) > 0 {
 		var lines []string
@@ -146,7 +144,6 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 	if p.cfg.MaxBodyLength > 0 && len(text) > p.cfg.MaxBodyLength {
 		text = truncateUTF8(text, p.cfg.MaxBodyLength) + "…"
 	} else if p.cfg.MaxBodyLength == 0 && len(text) > 512 {
-		// Maintain the old default limit if no config is set
 		text = truncateUTF8(text, 512) + "…"
 	}
 

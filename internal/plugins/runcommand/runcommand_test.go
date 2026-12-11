@@ -40,7 +40,6 @@ func TestRunCommandPlugin_Handle_PerDeviceOverrides(t *testing.T) {
 		logger,
 	)
 
-	// Device dev1 should get the per-device command.
 	dev1 := device.NewDevice("dev1", "Phone 1", "phone", logger)
 	pkt, _ := protocol.NewPacket("kdeconnect.runcommand.request", RequestBody{Key: "cmd"})
 	if err := p.Handle(context.Background(), dev1, pkt); err != nil {
@@ -48,7 +47,6 @@ func TestRunCommandPlugin_Handle_PerDeviceOverrides(t *testing.T) {
 	}
 	p.wg.Wait()
 
-	// Device dev2 should fall back to the global command.
 	dev2 := device.NewDevice("dev2", "Phone 2", "phone", logger)
 	pkt, _ = protocol.NewPacket("kdeconnect.runcommand.request", RequestBody{Key: "cmd"})
 	if err := p.Handle(context.Background(), dev2, pkt); err != nil {
@@ -73,8 +71,7 @@ func TestRunCommandPlugin_Handle_RequestCommandList(t *testing.T) {
 	if err := p.Handle(context.Background(), dev, pkt); err != nil {
 		t.Fatalf("Handle failed: %v", err)
 	}
-	// The response packet is sent via dev.Send. No mock assertion here —
-	// the test validates no crash and correct routing logic.
+	// No mock assertion: this only checks Handle does not crash.
 }
 
 func TestRunCommandPlugin_OnConnect_PushesCommandList(t *testing.T) {
