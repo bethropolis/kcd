@@ -31,7 +31,8 @@ func TestSftpCredentialDeadline_ExceedsDaemonWait(t *testing.T) {
 }
 
 func TestSftpCredentialDeadline_NoOverflow(t *testing.T) {
-	const huge = 1 << 40 // seconds
+	// Platform max int: 1<<40 does not compile on 32-bit targets.
+	huge := int(^uint(0) >> 1)
 	if got := sftpCredentialDeadline(huge); got <= 0 {
 		t.Errorf("sftpCredentialDeadline returned %v for an absurd value", got)
 	}
