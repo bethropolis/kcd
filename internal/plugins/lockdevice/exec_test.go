@@ -158,3 +158,40 @@ func TestStateRequestRepliesWithExplicitUnlockedState(t *testing.T) {
 		}
 	}
 }
+
+type failingOutputRunner struct{}
+
+func (failingOutputRunner) Run(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+func (failingOutputRunner) Output(context.Context, string, ...string) ([]byte, error) {
+	return nil, errors.New("loginctl unavailable")
+}
+func (failingOutputRunner) RunInput(context.Context, string, string, ...string) ([]byte, error) {
+	return nil, nil
+}
+func (failingOutputRunner) LookPath(string) (string, error) { return "", errors.New("unused") }
+
+func TestStateRequestSendsNothingWhenStateUnknown(t *testing.T) {
+	p := NewLockDevicePlugin(config.LockDeviceConfig{}, nil, log.Nop(), sysexec.New(failingOutputRunner{}))
+	p.goos = "linux"
+	dev := testutil.NewFakeSender("device")
+	requested := true
+	if err := p.Handle(context.Background(), dev, lockPacket(t, "kdeconnect.lock.request", inboundLockRequest{RequestLocked: &requested})); err != nil {
+		t.Fatal(err)
+	}
+	if pkt := dev.WaitFor("kdeconnect.lock", 300*time.Millisecond); pkt != nil {
+		t.Fatalf("unknown state reported as %s, want no packet", pkt.Body)
+	}
+}
+
+func TestDarwinStateRequestSendsNothing(t *testing.T) {
+	p := NewLockDevicePlugin(config.LockDeviceConfig{}, nil, log.Nop(), sysexec.New(&recordingRunner{}))
+	p.goos = "darwin"
+	dev := testutil.NewFakeSender("device")
+	requested := true
+	if err := p.Handle(context.Background(), dev, lockPacket(t, "kdeconnect.lock.request", inboundLockRequest{RequestLocked: &requested})); err != nil {
+		t.Fatal(err)
+	}
+	if pkt := dev.WaitFor("kdeconnect.lock", 300*time.Millisecond); pkt != nil {
+		t.Fatalf("darwin state request reported %s, want no packet", pkt.Body)
+	}
+}

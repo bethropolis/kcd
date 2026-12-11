@@ -101,20 +101,41 @@ func (p *MPRISPlugin) runDBusWatcher(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-p.reconcileCh:
-			p.reconcilePlayers(conn, uniqueToDisplay)
+			p.safeReconcile(conn, uniqueToDisplay)
 		case sig := <-ch:
 			if sig == nil {
 				continue
 			}
-
-			switch classifySignal(sig.Name) {
-			case signalKindNameOwnerChanged:
-				p.handleNameOwnerChanged(sig, conn, uniqueToDisplay)
-			case signalKindSeeked:
-				p.handleSeeked(sig, uniqueToDisplay)
-			case signalKindPropertiesChanged:
-				p.handlePropertiesChanged(sig, uniqueToDisplay)
-			}
+			p.safeHandleSignal(sig, conn, uniqueToDisplay)
 		}
+	}
+}
+
+// safeReconcile and safeHandleSignal are defense in depth: variant
+// extraction is comma-ok, but a panicking handler on this goroutine (which
+// has no dispatcher recovery) would kill the daemon over one bad player.
+func (p *MPRISPlugin) safeReconcile(conn *dbus.Conn, uniqueToDisplay map[string]string) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			p.logger.Error("mpris: reconcile panic recovered", log.Any("error", recovered))
+		}
+	}()
+	p.reconcilePlayers(conn, uniqueToDisplay)
+}
+
+func (p *MPRISPlugin) safeHandleSignal(sig *dbus.Signal, conn *dbus.Conn, uniqueToDisplay map[string]string) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			p.logger.Error("mpris: signal handler panic recovered",
+				log.Any("error", recovered), log.String("signal", sig.Name))
+		}
+	}()
+	switch classifySignal(sig.Name) {
+	case signalKindNameOwnerChanged:
+		p.handleNameOwnerChanged(sig, conn, uniqueToDisplay)
+	case signalKindSeeked:
+		p.handleSeeked(sig, uniqueToDisplay)
+	case signalKindPropertiesChanged:
+		p.handlePropertiesChanged(sig, uniqueToDisplay)
 	}
 }

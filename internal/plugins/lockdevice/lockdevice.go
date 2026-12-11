@@ -5,6 +5,7 @@ package lockdevice
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"runtime"
 	"strings"
@@ -130,7 +131,14 @@ func (p *LockDevicePlugin) applyRequest(dev device.Peer, action string) {
 }
 
 func (p *LockDevicePlugin) sendState(dev device.Peer) {
-	pkt, err := protocol.NewPacket("kdeconnect.lock", outboundLockState{IsLocked: p.getLocked()})
+	locked, err := p.getLocked()
+	if err != nil {
+		// Unknown is not unlocked: report nothing rather than a false the
+		// phone renders as "unlocked".
+		p.logger.Warn("lockdevice: lock state unknown, not reporting", log.Error(err))
+		return
+	}
+	pkt, err := protocol.NewPacket("kdeconnect.lock", outboundLockState{IsLocked: locked})
 	if err != nil {
 		p.logger.Error("lockdevice: failed to create state packet", log.Error(err))
 		return
@@ -141,9 +149,10 @@ func (p *LockDevicePlugin) sendState(dev device.Peer) {
 }
 
 // getLocked reports the session state when the platform can query it.
-func (p *LockDevicePlugin) getLocked() bool {
+// An error means unknown — never fold it into "unlocked".
+func (p *LockDevicePlugin) getLocked() (bool, error) {
 	if p.goos == "darwin" {
-		return false
+		return false, fmt.Errorf("lockdevice: macOS session lock state is not queryable")
 	}
 	sessionID := os.Getenv("XDG_SESSION_ID")
 	if sessionID == "" {
@@ -154,9 +163,16 @@ func (p *LockDevicePlugin) getLocked() bool {
 
 	out, err := p.exec.Output(ctx, "loginctl", "show-session", sessionID, "-p", "LockedHint")
 	if err != nil {
-		return false
+		return false, fmt.Errorf("lockdevice: query session lock state: %w", err)
 	}
-	return strings.TrimSpace(string(out)) == "LockedHint=yes"
+	switch strings.TrimSpace(string(out)) {
+	case "LockedHint=yes":
+		return true, nil
+	case "LockedHint=no":
+		return false, nil
+	default:
+		return false, fmt.Errorf("lockdevice: unexpected LockedHint output %q", strings.TrimSpace(string(out)))
+	}
 }
 
 // Lock asks the remote device to lock its own screen; the local session

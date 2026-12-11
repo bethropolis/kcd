@@ -897,7 +897,7 @@ These send the KDE Connect lock packet to the **remote** device — they do not 
 
 Incoming remote lock requests can lock the desktop by default. Remote unlock is disabled unless `[lockdevice].allow_remote_unlock = true` is set in `kcd.toml`.
 
-On macOS, remote unlock is unsupported regardless of that setting. Locking sleeps the display and only requires authentication if macOS is configured to require a password immediately after sleep. State requests report `isLocked: false` because macOS lock state is not queried.
+On macOS, remote unlock is unsupported regardless of that setting. Locking sleeps the display and only requires authentication if macOS is configured to require a password immediately after sleep. macOS lock state cannot be queried, so state requests go unanswered there (and whenever `loginctl` fails) instead of reporting a false "unlocked".
 
 > Peer support varies: Plasma desktops and other `kcd` instances honour
 > the request, but the Android app ships no lock plugin and ignores it.

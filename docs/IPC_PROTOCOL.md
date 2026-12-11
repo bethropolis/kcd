@@ -1733,9 +1733,10 @@ cleared when it overflows.
 #### `lock.state`
 
 The peer's reported lock state, or the desktop's state after a requested local
-lock action. Payload is `{"isLocked": bool}`; the boolean is always present.
-On macOS, local lock-state queries report `false` because the session state is
-not queried; this does not prove that the screen is unlocked.
+lock action. Payload is `{"isLocked": bool}`; the boolean is always present
+when a state packet is sent. When the local state cannot be queried (macOS,
+or `loginctl` failing), no state packet is sent at all: unknown is never
+reported as unlocked.
 
 ### Digitizer Events
 
@@ -1814,7 +1815,7 @@ plugin processes it and a link to the body struct definition.
 | `kdeconnect.clipboard` | Clipboard | `ClipboardBody{Content string, Timestamp int64}` |
 | `kdeconnect.clipboard.connect` | Clipboard | `ClipboardBody{Content string, Timestamp int64}` |
 | `kdeconnect.clipboard.file` | Clipboard | `ClipboardFileBody{Filename string}` |
-| `kdeconnect.lock` | LockDevice | `{"isLocked": bool}` state report; `false` is sent explicitly |
+| `kdeconnect.lock` | LockDevice | `{"isLocked": bool}` state report; `false` is sent explicitly, and nothing is sent when the state is unknown |
 | `kdeconnect.lock.request` | LockDevice | `{"requestLocked": true}` queries state, or `{"setLocked": bool}` requests a local lock action |
 | `kdeconnect.mpris` | MPRIS | `MPRISRequest{RequestPlayerList, RequestNowPlaying, RequestVolume, Player, Action, AlbumArtUrl, TransferringAlbumArt, ...}` — inbound packets with `transferringAlbumArt: true` + `payloadTransferInfo` carry album art bytes (side channel) that the daemon caches to `$XDG_CACHE_HOME/kcd/art/` |
 | `kdeconnect.mpris.request` | MPRIS | `MPRISRequest{}` (same struct, different semantics) — an outbound `kdeconnect.mpris.request` with `player` + `albumArtUrl` asks the phone to stream art back |

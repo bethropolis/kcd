@@ -52,46 +52,45 @@ func buildNowPlaying(props map[string]dbus.Variant, playerName string) *NowPlayi
 		Volume:     -1,
 	}
 
-	if v, ok := props["PlaybackStatus"]; ok {
-		np.PlaybackStatus = v.Value().(string)
+	if status, ok := variantString(props, "PlaybackStatus"); ok {
+		np.PlaybackStatus = status
 		np.IsPlaying = np.PlaybackStatus == "Playing"
 	}
 
-	if v, ok := props["Volume"]; ok {
-		np.Volume = int(v.Value().(float64) * 100)
+	if volume, ok := variantFloat(props, "Volume"); ok {
+		np.Volume = int(volume * 100)
 	}
 
-	if v, ok := props["Position"]; ok {
-		np.Pos = v.Value().(int64) / 1000
+	if position, ok := variantInt(props, "Position"); ok {
+		np.Pos = position / 1000
 	}
 
-	if v, ok := props["Shuffle"]; ok {
-		shuffle := v.Value().(bool)
+	if shuffle, ok := variantBool(props, "Shuffle"); ok {
 		np.Shuffle = &shuffle
 	}
 
-	if v, ok := props["LoopStatus"]; ok {
-		np.LoopStatus = v.Value().(string)
+	if loopStatus, ok := variantString(props, "LoopStatus"); ok {
+		np.LoopStatus = loopStatus
 	}
 
-	if v, ok := props["CanSeek"]; ok {
-		np.CanSeek = v.Value().(bool)
+	if canSeek, ok := variantBool(props, "CanSeek"); ok {
+		np.CanSeek = canSeek
 	}
 
-	if v, ok := props["CanGoNext"]; ok {
-		np.CanGoNext = v.Value().(bool)
+	if canGoNext, ok := variantBool(props, "CanGoNext"); ok {
+		np.CanGoNext = canGoNext
 	}
 
-	if v, ok := props["CanGoPrevious"]; ok {
-		np.CanGoPrevious = v.Value().(bool)
+	if canGoPrevious, ok := variantBool(props, "CanGoPrevious"); ok {
+		np.CanGoPrevious = canGoPrevious
 	}
 
-	if v, ok := props["CanPause"]; ok {
-		np.CanPause = v.Value().(bool)
+	if canPause, ok := variantBool(props, "CanPause"); ok {
+		np.CanPause = canPause
 	}
 
-	if v, ok := props["CanPlay"]; ok {
-		np.CanPlay = v.Value().(bool)
+	if canPlay, ok := variantBool(props, "CanPlay"); ok {
+		np.CanPlay = canPlay
 	}
 
 	if v, ok := props["Metadata"]; ok {
@@ -112,24 +111,22 @@ func fillMetadataFromMap(np *NowPlaying, meta map[string]dbus.Variant) {
 			np.trackID = value
 		}
 	}
-	if tv, ok := meta["xesam:title"]; ok {
-		np.Title = tv.Value().(string)
+	if title, ok := variantString(meta, "xesam:title"); ok {
+		np.Title = title
 	}
 	if av, ok := meta["xesam:artist"]; ok {
 		if artists, ok := av.Value().([]string); ok {
 			np.Artist = strings.Join(artists, ", ")
 		}
 	}
-	if alv, ok := meta["xesam:album"]; ok {
-		np.Album = alv.Value().(string)
+	if album, ok := variantString(meta, "xesam:album"); ok {
+		np.Album = album
 	}
-	if artUrlV, ok := meta["mpris:artUrl"]; ok {
-		np.AlbumArtUrl = artUrlV.Value().(string)
+	if artURL, ok := variantString(meta, "mpris:artUrl"); ok {
+		np.AlbumArtUrl = artURL
 	}
-	if lv, ok := meta["mpris:length"]; ok {
-		if length, ok := lv.Value().(int64); ok {
-			np.Length = length / 1000
-		}
+	if length, ok := variantInt(meta, "mpris:length"); ok {
+		np.Length = length / 1000
 	}
 	if uv, ok := meta["xesam:url"]; ok {
 		if trackUrl, ok := uv.Value().(string); ok {
@@ -160,44 +157,43 @@ func fillChangedProps(np *NowPlaying, changed map[string]dbus.Variant) bool {
 		}
 	}
 
-	if v, ok := changed["PlaybackStatus"]; ok {
-		np.PlaybackStatus = v.Value().(string)
+	if status, ok := variantString(changed, "PlaybackStatus"); ok {
+		np.PlaybackStatus = status
 		np.IsPlaying = np.PlaybackStatus == "Playing"
 		somethingChanged = true
 	}
 
-	if v, ok := changed["Volume"]; ok {
-		np.Volume = int(v.Value().(float64) * 100)
+	if volume, ok := variantFloat(changed, "Volume"); ok {
+		np.Volume = int(volume * 100)
 		somethingChanged = true
 	}
 
-	if v, ok := changed["CanPlay"]; ok {
-		np.CanPlay = v.Value().(bool)
+	if canPlay, ok := variantBool(changed, "CanPlay"); ok {
+		np.CanPlay = canPlay
 		somethingChanged = true
 	}
-	if v, ok := changed["CanPause"]; ok {
-		np.CanPause = v.Value().(bool)
+	if canPause, ok := variantBool(changed, "CanPause"); ok {
+		np.CanPause = canPause
 		somethingChanged = true
 	}
-	if v, ok := changed["CanGoNext"]; ok {
-		np.CanGoNext = v.Value().(bool)
+	if canGoNext, ok := variantBool(changed, "CanGoNext"); ok {
+		np.CanGoNext = canGoNext
 		somethingChanged = true
 	}
-	if v, ok := changed["CanGoPrevious"]; ok {
-		np.CanGoPrevious = v.Value().(bool)
+	if canGoPrevious, ok := variantBool(changed, "CanGoPrevious"); ok {
+		np.CanGoPrevious = canGoPrevious
 		somethingChanged = true
 	}
-	if v, ok := changed["CanSeek"]; ok {
-		np.CanSeek = v.Value().(bool)
+	if canSeek, ok := variantBool(changed, "CanSeek"); ok {
+		np.CanSeek = canSeek
 		somethingChanged = true
 	}
 
-	if v, ok := changed["LoopStatus"]; ok {
-		np.LoopStatus = v.Value().(string)
+	if loopStatus, ok := variantString(changed, "LoopStatus"); ok {
+		np.LoopStatus = loopStatus
 		somethingChanged = true
 	}
-	if v, ok := changed["Shuffle"]; ok {
-		shuffle := v.Value().(bool)
+	if shuffle, ok := variantBool(changed, "Shuffle"); ok {
 		np.Shuffle = &shuffle
 		somethingChanged = true
 	}
@@ -211,9 +207,11 @@ func (p *MPRISPlugin) queryPositionAndCanSeek(pl *trackedPlayer) (pos int64, can
 	}
 	obj := p.dbus.Object(pl.busName, "/org/mpris/MediaPlayer2")
 
-	var position int64
-	if err := dbusCall(obj, "org.mpris.MediaPlayer2.Player.Get", "Position").Store(&position); err == nil {
-		pos = position / 1000
+	var positionVariant dbus.Variant
+	if err := dbusCall(obj, "org.freedesktop.DBus.Properties.Get", "org.mpris.MediaPlayer2.Player", "Position").Store(&positionVariant); err == nil {
+		if position, ok := variantIntValue(positionVariant); ok {
+			pos = position / 1000
+		}
 	}
 
 	var seekable bool

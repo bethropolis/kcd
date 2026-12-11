@@ -179,8 +179,7 @@ func (p *MPRISPlugin) handlePropertiesChanged(sig *dbus.Signal, uniqueToDisplay 
 
 	if metaV, ok := changed["Metadata"]; ok {
 		if meta, ok := metaV.Value().(map[string]dbus.Variant); ok {
-			if artUrlV, ok := meta["mpris:artUrl"]; ok {
-				rawArtUrl := artUrlV.Value().(string)
+			if rawArtUrl, ok := variantString(meta, "mpris:artUrl"); ok {
 				p.mu.Lock()
 				last, exists := p.lastTracks[displayName]
 				trackChanged := !exists || last.rawArtUrl != rawArtUrl
