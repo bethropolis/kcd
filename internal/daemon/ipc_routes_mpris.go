@@ -63,11 +63,10 @@ func registerMprisRoutes(handler *ipc.Handler, devices *device.Registry, plugins
 	})
 
 	handler.Register(ipc.CmdMprisRemote, func(req ipc.Request) ipc.Response {
-		pl, ok := plugins.GetByName("MPRIS")
+		mprisPl, ok := plugin.Lookup[*mpris.MPRISPlugin](plugins)
 		if !ok {
 			return ipc.Response{OK: false, Error: "mpris plugin not enabled"}
 		}
-		mprisPl := pl.(*mpris.MPRISPlugin)
 
 		// User-initiated query: heal any signal drift first so the
 		// listing below reflects current bus truth.

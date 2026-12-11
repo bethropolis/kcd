@@ -15,6 +15,7 @@ import (
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/plugins/mpris"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
@@ -267,11 +268,11 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 	})
 
 	handler.Register(ipc.CmdMprisStatus, func(req ipc.Request) ipc.Response {
-		pl, ok := plugins.GetByName("MPRIS")
+		pl, ok := plugin.Lookup[*mpris.MPRISPlugin](plugins)
 		if !ok {
 			return ipc.Response{OK: false, Error: "mpris plugin not enabled"}
 		}
-		status := pl.(*mpris.MPRISPlugin).DebugStatus()
+		status := pl.DebugStatus()
 		return jsonOK(status)
 	})
 }

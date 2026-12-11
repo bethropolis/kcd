@@ -91,7 +91,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	logger.Info("kcd daemon initializing", log.String("device_id", cfg.DeviceID))
 
 	if err := cfg.Validate(); err != nil {
-		logger.Fatal("invalid configuration", log.Error(err))
+		return fmt.Errorf("daemon: invalid configuration: %w", err)
 	}
 
 	// CN must match device ID for KDE Connect verification.
@@ -277,9 +277,9 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	// Release SFTP mounts before returning: graceful stops skip OnDisconnect,
 	// so mounts would stay live. Bounded well under TimeoutStopSec.
-	if pl, ok := plugins.GetByName("SFTP"); ok {
+	if pl, ok := plugin.Lookup[*sftp.SftpPlugin](plugins); ok {
 		unmountCtx, unmountCancel := context.WithTimeout(context.Background(), shutdownUnmountBudget)
-		pl.(*sftp.SftpPlugin).UnmountAll(unmountCtx)
+		pl.UnmountAll(unmountCtx)
 		unmountCancel()
 	}
 	plugins.Close()
