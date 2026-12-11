@@ -67,6 +67,13 @@ var (
 
 func loadNetFS() (*netFSAPI, error) {
 	netFSOnce.Do(func() {
+		// RegisterFunc can panic on ABI-incompatible signatures; convert
+		// to the stored error instead of crashing the mount goroutine.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				netFSErr = fmt.Errorf("sftp: bind NetFS symbols: %v", recovered)
+			}
+		}()
 		cf, err := purego.Dlopen("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 		if err != nil {
 			netFSErr = err
@@ -90,7 +97,16 @@ func loadNetFS() (*netFSAPI, error) {
 			{cf, "CFDictionarySetValue", &api.setDictValue}, {cf, "CFNumberCreate", &api.createNumber},
 			{framework, "NetFSMountURLSync", &api.mount},
 		} {
-			purego.RegisterLibFunc(binding.fn, binding.lib, binding.name)
+			symbol, err := purego.Dlsym(binding.lib, binding.name)
+			if err != nil {
+				netFSErr = fmt.Errorf("sftp: find %s: %w", binding.name, err)
+				return
+			}
+			if symbol == 0 {
+				netFSErr = fmt.Errorf("sftp: find %s: symbol not found", binding.name)
+				return
+			}
+			purego.RegisterFunc(binding.fn, symbol)
 		}
 		api.keyCallbacks, netFSErr = purego.Dlsym(cf, "kCFTypeDictionaryKeyCallBacks")
 		if netFSErr != nil {

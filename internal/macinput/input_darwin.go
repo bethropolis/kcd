@@ -19,13 +19,14 @@ type point struct {
 type quartzAPI struct {
 	createMouseEvent    func(uintptr, uint32, point, uint32) uintptr
 	createKeyboardEvent func(uintptr, uint16, bool) uintptr
-	createScrollEvent   func(uintptr, uint32, uint32, int32, int32, int32) uintptr
-	createEvent         func(uintptr) uintptr
-	eventLocation       func(uintptr) point
-	keyboardUnicode     func(uintptr, uint64, unsafe.Pointer)
-	eventFlags          func(uintptr, uint64)
-	postEvent           func(uint32, uintptr)
-	release             func(uintptr)
+	// CGEventCreateScrollWheelEvent2 takes the wheel count as size_t.
+	createScrollEvent func(uintptr, uint32, uintptr, int32, int32, int32) uintptr
+	createEvent       func(uintptr) uintptr
+	eventLocation     func(uintptr) point
+	keyboardUnicode   func(uintptr, uint64, unsafe.Pointer)
+	eventFlags        func(uintptr, uint64)
+	postEvent         func(uint32, uintptr)
+	release           func(uintptr)
 }
 
 var (
@@ -37,6 +38,14 @@ var (
 // loadAPI binds the system framework symbols without linking the shipped binary through cgo.
 func loadAPI() error {
 	apiOnce.Do(func() {
+		// purego.RegisterFunc panics on ABI-incompatible signatures; a
+		// panic here would land in a plugin worker goroutine with no
+		// recovery. Convert it to the stored error instead.
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				apiErr = fmt.Errorf("macinput: bind CoreGraphics symbols: %v", recovered)
+			}
+		}()
 		graphics, err := purego.Dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", purego.RTLD_NOW|purego.RTLD_GLOBAL)
 		if err != nil {
 			apiErr = fmt.Errorf("macinput: load CoreGraphics: %w", err)
