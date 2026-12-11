@@ -5,8 +5,11 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
@@ -260,7 +263,38 @@ func TestAttachmentThreadIDTracking(t *testing.T) {
 	}
 
 	v, ok := p.attachmentThreads.Load("att-uuid-xyz")
-	if !ok || v.(int64) != 99 {
+	if !ok || v.(trackedAttachment).threadID != 99 {
 		t.Errorf("attachmentThreads not tracked correctly: %v", v)
+	}
+}
+
+func TestPruneAttachmentCacheDeletesOldest(t *testing.T) {
+	dir := t.TempDir()
+	p := &SMSPlugin{cacheDir: dir}
+	old := filepath.Join(dir, "old.bin")
+	newest := filepath.Join(dir, "new.bin")
+	for _, path := range []string{old, newest} {
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Sparse: 200 MiB apparent size without writing the bytes.
+		if err := f.Truncate(200 << 20); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	if err := os.Chtimes(old, now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	p.pruneAttachmentCache()
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("oldest cache file still present: %v", err)
+	}
+	if _, err := os.Stat(newest); err != nil {
+		t.Errorf("newest cache file pruned: %v", err)
 	}
 }

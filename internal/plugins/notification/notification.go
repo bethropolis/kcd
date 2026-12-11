@@ -40,6 +40,7 @@ func newNotificationPlugin(cfg config.NotificationPluginConfig, bus *events.Bus,
 	}
 	p := &NotificationPlugin{
 		sidechannel: sidechannel,
+		notifs:      make(map[string]*trackedNotification),
 		iconPaths:   make(map[string]string),
 		cfg:         cfg,
 		bus:         bus,

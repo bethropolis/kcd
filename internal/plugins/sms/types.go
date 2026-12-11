@@ -26,7 +26,20 @@ const (
 	// maxSMSAttachmentBytes caps a single MMS download (mirroring clipboard's
 	// limit); anything larger is refused before any bytes hit disk.
 	maxSMSAttachmentBytes = 50 * 1024 * 1024
+
+	// maxSMSAttachmentCacheBytes caps the on-disk attachment cache across
+	// downloads; enforced on each download by deleting oldest files.
+	maxSMSAttachmentCacheBytes = 256 * 1024 * 1024
+
+	// attachmentThreadTTL bounds how long a requested attachment's thread
+	// mapping is kept when the phone never sends the file.
+	attachmentThreadTTL = 10 * time.Minute
 )
+
+type trackedAttachment struct {
+	threadID    int64
+	requestedAt time.Time
+}
 
 // SMSPlugin implements SMS sending, receiving, conversation browsing, and MMS
 // attachment handling for KDE Connect.
@@ -48,7 +61,9 @@ type SMSPlugin struct {
 	// twice would re-trigger a full history burst for no benefit.
 	armedAt map[string]time.Time
 
-	// attachmentThreads maps uniqueIdentifier -> threadID for requested attachments.
+	// attachmentThreads maps uniqueIdentifier -> trackedAttachment for
+	// requested attachments. Entries are taken on download completion or
+	// failure and pruned after attachmentThreadTTL on new requests.
 	attachmentThreads sync.Map
 }
 

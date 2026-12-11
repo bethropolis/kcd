@@ -74,6 +74,8 @@ type MPRISPlugin struct {
 	callPausedPlayers []string // names of local players paused during a call
 
 	artCache *ArtCache
+	// artReceiveSem bounds concurrent inbound album-art receives.
+	artReceiveSem chan struct{}
 }
 
 type trackIdentity struct {
@@ -121,6 +123,7 @@ func NewMPRISPluginWithOptions(tlsConfig *tls.Config, bus *events.Bus, pauseMusi
 		discoveryCancel:   make(map[string]context.CancelFunc),
 		callPausedPlayers: make([]string, 0),
 		artCache:          NewArtCache(logger, cacheDirs...),
+		artReceiveSem:     make(chan struct{}, 2),
 		reconcileCh:       make(chan struct{}, 1),
 		mprisCfg:          mprisCfg,
 	}

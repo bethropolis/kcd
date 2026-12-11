@@ -64,7 +64,14 @@ func (p *SMSPlugin) RequestConversation(dev device.Peer, threadID int64, rangeSt
 // Optional threadID is tracked to enrich the subsequent sms.attachment event.
 func (p *SMSPlugin) RequestAttachment(dev device.Peer, partID int64, uniqueIdentifier string, threadID ...int64) error {
 	if len(threadID) > 0 && threadID[0] > 0 {
-		p.attachmentThreads.Store(uniqueIdentifier, threadID[0])
+		now := time.Now()
+		p.attachmentThreads.Range(func(key, value any) bool {
+			if tracked, ok := value.(trackedAttachment); ok && now.Sub(tracked.requestedAt) > attachmentThreadTTL {
+				p.attachmentThreads.Delete(key)
+			}
+			return true
+		})
+		p.attachmentThreads.Store(uniqueIdentifier, trackedAttachment{threadID: threadID[0], requestedAt: now})
 	}
 	body := map[string]any{
 		"part_id":           partID,

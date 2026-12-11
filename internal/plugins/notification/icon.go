@@ -126,11 +126,28 @@ func (p *NotificationPlugin) rememberIcon(key, path string) {
 	if p.iconPaths == nil {
 		p.iconPaths = make(map[string]string)
 	}
+	evicted := ""
+	if _, exists := p.iconPaths[key]; !exists && len(p.iconPaths) >= maxTrackedNotifications {
+		for otherKey, otherPath := range p.iconPaths {
+			if otherKey != key {
+				evicted = otherPath
+				delete(p.iconPaths, otherKey)
+				break
+			}
+		}
+	}
 	p.iconPaths[key] = path
 	p.mu.Unlock()
+	if evicted != "" {
+		_ = os.Remove(evicted)
+	}
 }
 func (p *NotificationPlugin) forgetIcon(key string) {
 	p.mu.Lock()
+	path := p.iconPaths[key]
 	delete(p.iconPaths, key)
 	p.mu.Unlock()
+	if path != "" {
+		_ = os.Remove(path)
+	}
 }

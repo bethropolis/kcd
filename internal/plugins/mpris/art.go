@@ -106,6 +106,7 @@ func (p *MPRISPlugin) sendAlbumArt(dev device.Peer, player, artUrl string) {
 		p.mu.Unlock()
 		return
 	}
+	p.pruneArtRequestsLocked()
 	p.artRequests[reqKey] = time.Now()
 	p.mu.Unlock()
 
@@ -196,6 +197,7 @@ func (p *MPRISPlugin) requestAlbumArt(dev device.Peer, player, artUrl string) {
 		p.mu.Unlock()
 		return
 	}
+	p.pruneArtRequestsLocked()
 	p.artRequests[reqKey] = time.Now()
 	p.mu.Unlock()
 
@@ -212,9 +214,30 @@ func (p *MPRISPlugin) requestAlbumArt(dev device.Peer, player, artUrl string) {
 	}
 }
 
+// pruneArtRequestsLocked drops throttle entries older than a minute.
+// Request keys embed the art URL (including cache-bust stamps), so without
+// pruning the map grows one entry per track forever. Caller holds p.mu.
+func (p *MPRISPlugin) pruneArtRequestsLocked() {
+	now := time.Now()
+	for key, at := range p.artRequests {
+		if now.Sub(at) > time.Minute {
+			delete(p.artRequests, key)
+		}
+	}
+}
+
 // receiveAlbumArt streams an inbound art payload into the cache and
 // re-publishes state with the resolved file:// URL for watchers.
 func (p *MPRISPlugin) receiveAlbumArt(_ context.Context, dev device.Peer, player, artUrl string, size int64, info protocol.TransferInfo) {
+	// Bound concurrent receives: each spawns a side-channel dial and a
+	// full decode; a flooding peer must not stack them without limit.
+	select {
+	case p.artReceiveSem <- struct{}{}:
+		defer func() { <-p.artReceiveSem }()
+	default:
+		p.logger.Debug("mpris: album art receive busy, dropping", log.String("device_id", dev.ID()))
+		return
+	}
 	payloadPeer, hasPayloadLink := device.AsPayloadPeer(dev)
 	remoteIP := dev.RemoteIP()
 	if !hasPayloadLink && remoteIP == nil {

@@ -10,8 +10,10 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestArtCacheKey(t *testing.T) {
@@ -233,5 +235,45 @@ func TestArtCacheStripsAncillaryChunks(t *testing.T) {
 	}
 	if _, err := jpeg.Decode(bytes.NewReader(data)); err != nil {
 		t.Fatalf("cached file does not decode as JPEG: %v", err)
+	}
+}
+
+func TestArtCacheEnforceCapPrunesOldest(t *testing.T) {
+	dir := t.TempDir()
+	c := &ArtCache{dir: dir, resolved: make(map[string]string)}
+	base := time.Now()
+	oldestPath := filepath.Join(dir, "oldest.jpg")
+	for i := range maxArtCacheFiles + 5 {
+		path := filepath.Join(dir, "art"+strconv.Itoa(i)+".jpg")
+		if i == 0 {
+			path = oldestPath
+		}
+		if err := os.WriteFile(path, []byte("x"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		mod := base.Add(time.Duration(i) * time.Second)
+		if err := os.Chtimes(path, mod, mod); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c.resolved["kdeconnect:/artUri?kdeArtHash=oldest"] = "file://" + oldestPath
+
+	c.enforceCap()
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) > maxArtCacheFiles {
+		t.Fatalf("cache files = %d, want <= %d", len(entries), maxArtCacheFiles)
+	}
+	if _, err := os.Stat(oldestPath); !os.IsNotExist(err) {
+		t.Errorf("oldest file still present: %v", err)
+	}
+	c.mu.RLock()
+	_, stillResolved := c.resolved["kdeconnect:/artUri?kdeArtHash=oldest"]
+	c.mu.RUnlock()
+	if stillResolved {
+		t.Error("resolved entry for evicted file retained")
 	}
 }

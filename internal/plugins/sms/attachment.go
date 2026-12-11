@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/cert"
@@ -39,7 +41,12 @@ func (p *SMSPlugin) handleAttachmentFile(ctx context.Context, dev device.Peer, p
 	}
 
 	cleanName := cleanFilename(body.Filename)
-	destPath := filepath.Join(p.cacheDir, cleanName)
+	// Unique destination: collisions (same filename twice, or case variants
+	// on case-insensitive filesystems) must not overwrite earlier files.
+	destPath, err := fsutil.EnsureUnique(p.cacheDir, cleanName)
+	if err != nil {
+		return fmt.Errorf("sms: create attachment destination: %w", err)
+	}
 
 	payloadPeer, hasPayloadLink := device.AsPayloadPeer(dev)
 	remoteIP := dev.RemoteIP()
@@ -54,6 +61,14 @@ func (p *SMSPlugin) handleAttachmentFile(ctx context.Context, dev device.Peer, p
 	go func() {
 		dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
+		// Take the thread mapping now so every exit path (failure, no
+		// reply shape, ThreadID present) drops the entry exactly once.
+		threadID := body.ThreadID
+		if v, ok := p.attachmentThreads.LoadAndDelete(body.Filename); ok && threadID == 0 {
+			if tracked, ok := v.(trackedAttachment); ok {
+				threadID = tracked.threadID
+			}
+		}
 		var err error
 		if hasPayloadLink {
 			if payloadSize <= 0 || payloadSize > maxSMSAttachmentBytes {
@@ -66,20 +81,21 @@ func (p *SMSPlugin) handleAttachmentFile(ctx context.Context, dev device.Peer, p
 		}
 		if err != nil {
 			p.logger.Error("sms: attachment download failed", log.Error(err))
+			_ = os.Remove(destPath)
+			if p.bus != nil {
+				p.bus.Publish(events.TypeSMSAttachment, dev.ID(), map[string]any{
+					"filename":  body.Filename,
+					"thread_id": threadID,
+					"error":     err.Error(),
+				})
+			}
 			return
 		}
+		p.pruneAttachmentCache()
 		p.logger.Info("sms: attachment downloaded",
 			log.String("path", destPath),
 			log.String("filename", body.Filename),
 		)
-		threadID := body.ThreadID
-		if threadID == 0 {
-			if v, ok := p.attachmentThreads.LoadAndDelete(body.Filename); ok {
-				if id, ok := v.(int64); ok {
-					threadID = id
-				}
-			}
-		}
 		if p.bus != nil {
 			p.bus.Publish(events.TypeSMSAttachment, dev.ID(), map[string]any{
 				"filename":  body.Filename,
@@ -104,6 +120,49 @@ func (p *SMSPlugin) receiveAttachment(ctx context.Context, ip net.IP, port int, 
 	}
 
 	return nil
+}
+
+// pruneAttachmentCache deletes oldest cached attachments until the cache
+// is within maxSMSAttachmentCacheBytes. Called on download only (no idle
+// timers); the just-downloaded file is newest and survives unless it alone
+// exceeds the cap, which the per-file limit already prevents.
+func (p *SMSPlugin) pruneAttachmentCache() {
+	entries, err := os.ReadDir(p.cacheDir)
+	if err != nil {
+		return
+	}
+	type cachedFile struct {
+		path    string
+		size    int64
+		modTime time.Time
+	}
+	var files []cachedFile
+	var total int64
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, cachedFile{path: filepath.Join(p.cacheDir, entry.Name()), size: info.Size(), modTime: info.ModTime()})
+		total += info.Size()
+	}
+	if total <= maxSMSAttachmentCacheBytes {
+		return
+	}
+	slices.SortFunc(files, func(a, b cachedFile) int {
+		return a.modTime.Compare(b.modTime) // oldest first
+	})
+	for _, file := range files {
+		if total <= maxSMSAttachmentCacheBytes {
+			break
+		}
+		if err := os.Remove(file.path); err == nil {
+			total -= file.size
+		}
+	}
 }
 
 // cleanFilename hardens attachment paths by delegating to the unified fsutil sanitizer.

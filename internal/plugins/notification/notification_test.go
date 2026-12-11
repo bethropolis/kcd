@@ -84,7 +84,7 @@ func TestNotificationPlugin_Handle_Cancel(t *testing.T) {
 	dev := device.NewDevice("dev1", "Test", "phone", logger)
 
 	// Store a fake desktop ID so the cancel path can look it up.
-	p.notifIDs.Store(p.notifKey(dev.ID(), "notif-abc"), "42")
+	p.storeNotifID(p.notifKey(dev.ID(), "notif-abc"), "42")
 
 	body := NotificationBody{
 		ID:       "notif-abc",
@@ -95,7 +95,7 @@ func TestNotificationPlugin_Handle_Cancel(t *testing.T) {
 		t.Fatalf("Handle returned error: %v", err)
 	}
 
-	if _, ok := p.notifIDs.Load(p.notifKey(dev.ID(), "notif-abc")); ok {
+	if _, ok := p.notifIDFor(p.notifKey(dev.ID(), "notif-abc")); ok {
 		t.Error("expected notifIDs entry to be removed after cancel")
 	}
 }
@@ -362,7 +362,7 @@ func TestNotificationPlugin_ReplaceByID(t *testing.T) {
 		t.Fatalf("expected no replace on first post, got -r %q", r)
 	}
 	key := p.notifKey(dev.ID(), id)
-	if v, ok := p.notifIDs.Load(key); !ok || v != "1" {
+	if v, ok := p.notifIDFor(key); !ok || v != "1" {
 		t.Fatalf("expected stored desktop id 1 under %q, got %v/%v", key, ok, v)
 	}
 
@@ -371,7 +371,7 @@ func TestNotificationPlugin_ReplaceByID(t *testing.T) {
 	if r := f.argFor(1, "-r"); r != "1" {
 		t.Fatalf("expected -r 1 on update, got %q", r)
 	}
-	if v, ok := p.notifIDs.Load(key); !ok || v != "2" {
+	if v, ok := p.notifIDFor(key); !ok || v != "2" {
 		t.Fatalf("expected stored desktop id 2, got %v/%v", ok, v)
 	}
 
@@ -381,12 +381,12 @@ func TestNotificationPlugin_ReplaceByID(t *testing.T) {
 	if r := f.argFor(2, "-r"); r != "" {
 		t.Fatalf("expected no replace for a different device, got -r %q", r)
 	}
-	if v, ok := p.notifIDs.Load(p.notifKey(other.ID(), id)); !ok || v != "3" {
+	if v, ok := p.notifIDFor(p.notifKey(other.ID(), id)); !ok || v != "3" {
 		t.Fatalf("expected stored desktop id 3 under dev2 key, got %v/%v", ok, v)
 	}
 
 	// After a cancel, the entry is gone and the next post is fresh again.
-	p.notifIDs.Delete(key)
+	p.takeNotifID(key)
 	p.sendDesktopNotification(dev.ID(), "Pano Scrobbler", id, "Song", "Artist", "")
 	if r := f.argFor(3, "-r"); r != "" {
 		t.Fatalf("expected no replace after cancel, got -r %q", r)
@@ -399,14 +399,14 @@ func TestNotificationPlugin_ReplaceByIDDisabled(t *testing.T) {
 	id := "0|com.arn.scrobble|0|com.msob7y.namida|10247"
 
 	// Seed a stored id — with replacement disabled it must be ignored.
-	p.notifIDs.Store(p.notifKey(dev.ID(), id), "7")
+	p.storeNotifID(p.notifKey(dev.ID(), id), "7")
 
 	p.sendDesktopNotification(dev.ID(), "Pano Scrobbler", id, "Song", "Artist", "")
 	if r := f.argFor(0, "-r"); r != "" {
 		t.Fatalf("expected no replace when config disabled, got -r %q", r)
 	}
 	// The print-id is still captured so cancel/close keeps working.
-	if v, ok := p.notifIDs.Load(p.notifKey(dev.ID(), id)); !ok || v != "1" {
+	if v, ok := p.notifIDFor(p.notifKey(dev.ID(), id)); !ok || v != "1" {
 		t.Fatalf("expected stored desktop id 1, got %v/%v", ok, v)
 	}
 }
@@ -698,7 +698,7 @@ func TestNotificationPlugin_CancelGrace_RePostWithinWindow(t *testing.T) {
 	if len(f.gdbusCalls()) != 0 {
 		t.Fatalf("expected no immediate close under cancel-grace, got %d gdbus calls", len(f.gdbusCalls()))
 	}
-	if v, ok := p.notifIDs.Load(key); !ok || v != "1" {
+	if v, ok := p.notifIDFor(key); !ok || v != "1" {
 		t.Fatalf("expected desktop id 1 retained during grace, got %v/%v", ok, v)
 	}
 
@@ -713,7 +713,7 @@ func TestNotificationPlugin_CancelGrace_RePostWithinWindow(t *testing.T) {
 	if len(f.gdbusCalls()) != 0 {
 		t.Fatalf("expected deferred close cancelled on re-post, got %d gdbus calls", len(f.gdbusCalls()))
 	}
-	if v, ok := p.notifIDs.Load(key); !ok || v != "2" {
+	if v, ok := p.notifIDFor(key); !ok || v != "2" {
 		t.Fatalf("expected desktop id 2 after in-place update, got %v/%v", ok, v)
 	}
 }
@@ -735,7 +735,7 @@ func TestNotificationPlugin_CancelGrace_NoRePost(t *testing.T) {
 		if len(f.gdbusCalls()) != 1 {
 			return false
 		}
-		_, ok := p.notifIDs.Load(key)
+		_, ok := p.notifIDFor(key)
 		return !ok
 	})
 	if got := f.gdbusCalls()[0][len(f.gdbusCalls()[0])-1]; got != "1" {
@@ -752,7 +752,7 @@ func TestNotificationPlugin_CancelGraceDisabled(t *testing.T) {
 
 	postAndCancel(t, p, dev, id)
 	waitFor(t, "immediate gdbus close", func() bool {
-		if _, ok := p.notifIDs.Load(key); ok {
+		if _, ok := p.notifIDFor(key); ok {
 			return false
 		}
 		return len(f.gdbusCalls()) == 1

@@ -23,30 +23,25 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 	if body.IsCancel {
 		if body.ID != "" {
 			key := p.notifKey(dev.ID(), body.ID)
-			if desktopID, ok := p.notifIDs.Load(key); ok {
+			if desktopID, ok := p.notifIDFor(key); ok {
 				if p.cfg.CancelGraceMS > 0 {
 					// Hold the popup through the cancel grace so a same-id re-post
 					// updates it in place; close when the window passes with none.
-					if t, ok := p.pendingCloses.Load(key); ok {
-						t.(*time.Timer).Stop()
-					}
-					want := desktopID.(string)
-					p.pendingCloses.Store(key, time.AfterFunc(
+					p.stopPendingClose(key)
+					want := desktopID
+					p.setPendingClose(key, time.AfterFunc(
 						time.Duration(p.cfg.CancelGraceMS)*time.Millisecond,
 						func() {
-							if cur, ok := p.notifIDs.LoadAndDelete(key); ok {
+							if cur, ok := p.takeNotifID(key); ok && cur == want {
 								// Only close the popup we scheduled — if a
 								// re-post replaced it, leave the new one.
-								if cur.(string) == want {
-									p.closeNotification(want)
-								}
+								p.closeNotification(want)
 							}
-							p.pendingCloses.Delete(key)
 						},
 					))
 				} else {
-					p.notifIDs.Delete(key)
-					p.closeNotification(desktopID.(string))
+					p.takeNotifID(key)
+					p.closeNotification(desktopID)
 				}
 			}
 		}

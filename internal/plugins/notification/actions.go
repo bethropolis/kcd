@@ -42,10 +42,8 @@ func (p *NotificationPlugin) Dismiss(dev device.Peer, id string) error {
 		return err
 	}
 	if id != "" {
-		if desktopID, ok := p.notifIDs.LoadAndDelete(p.notifKey(dev.ID(), id)); ok {
-			if s, ok := desktopID.(string); ok {
-				p.closeNotification(s)
-			}
+		if desktopID, ok := p.takeNotifID(p.notifKey(dev.ID(), id)); ok {
+			p.closeNotification(desktopID)
 		}
 	}
 	return nil
