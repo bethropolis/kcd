@@ -97,6 +97,23 @@ func TestLoadOrGenerate(t *testing.T) {
 	}
 }
 
+func TestLoadOrGenerateRejectsPartialPair(t *testing.T) {
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
+	if _, err := LoadOrGenerate(certPath, keyPath, "partial-device"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrGenerate(certPath, keyPath, "partial-device"); err == nil {
+		t.Fatal("partial pair (cert without key) must be fatal, not silently rotated")
+	} else if !strings.Contains(err.Error(), "incomplete key pair") {
+		t.Fatalf("partial pair error = %v, want incomplete key pair", err)
+	}
+}
+
 func TestLoadOrGenerateBareRelativeFilename(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)

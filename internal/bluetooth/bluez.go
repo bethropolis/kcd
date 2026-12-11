@@ -175,7 +175,17 @@ func (m *Manager) SetHandler(handler func(*Link)) {
 
 // Register exports the Profile1 object and registers it with BlueZ. Omitting
 // Role lets BlueZ use the same profile for incoming and outgoing RFCOMM.
+const (
+	registerProfileTimeout   = 10 * time.Second
+	unregisterProfileTimeout = 5 * time.Second
+)
+
 func (m *Manager) Register(ctx context.Context) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, registerProfileTimeout)
+		defer cancel()
+	}
 	m.profile = &profile{manager: m}
 	if err := m.bus.Export(m.profile, m.profPath, profileInterface); err != nil {
 		return fmt.Errorf("bluetooth: export profile: %w", err)
@@ -238,10 +248,44 @@ func (m *Manager) Close() error {
 	}
 	if m.profile != nil {
 		obj := m.bus.Object(bluezService, dbus.ObjectPath("/org/bluez"))
-		_ = obj.Call(profileManager+".UnregisterProfile", 0, m.profPath).Err
+		// Bounded: a wedged bluetoothd must not hang daemon shutdown.
+		ctx, cancel := context.WithTimeout(context.Background(), unregisterProfileTimeout)
+		_ = obj.CallWithContext(ctx, profileManager+".UnregisterProfile", 0, m.profPath).Err
+		cancel()
 		_ = m.bus.Export(nil, m.profPath, profileInterface)
 	}
 	return nil
+}
+
+// reregister retries profile registration after BlueZ releases it (for
+// example a bluetoothd restart), until success or manager Close. Without
+// it one bluetoothd restart disables Bluetooth until daemon restart.
+func (m *Manager) reregister() {
+	if m.bus == nil {
+		return // test doubles construct Manager without a bus
+	}
+	delay := time.Second
+	for {
+		m.mu.Lock()
+		closed := m.closed
+		m.mu.Unlock()
+		if closed {
+			return
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), registerProfileTimeout)
+		err := m.Register(ctx)
+		cancel()
+		if err == nil {
+			return
+		}
+		m.logger.Debug("bluetooth: profile re-register failed, retrying", log.Error(err))
+		select {
+		case <-m.done:
+			return
+		case <-time.After(delay):
+		}
+		delay = min(delay*2, 30*time.Second)
+	}
 }
 
 // Connect opens a profile connection to a known BlueZ device and waits for

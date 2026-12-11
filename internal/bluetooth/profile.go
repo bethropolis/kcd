@@ -67,4 +67,7 @@ func (p *profile) Release() {
 	for _, link := range links {
 		_ = link.Close()
 	}
+	// BlueZ dropped the registration (e.g. bluetoothd restarted): try to
+	// re-register with backoff instead of staying dead until daemon restart.
+	go p.manager.reregister()
 }

@@ -80,6 +80,12 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		debug.SetMemoryLimit(64 * 1024 * 1024)
 	}
 
+	// Every goroutine started below runs on this child context: startup
+	// failures return through the deferred cancel instead of leaving
+	// hooks, savers and listeners running until the caller's ctx dies.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	startedAt := time.Now()
 
 	logger, err := log.New(cfg.LogLevel)
@@ -271,6 +277,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	watchConfigReload(ctx, cfg, devices, plugins, logger)
 
 	<-ctx.Done()
+	cancel() // stop transport/IPC/hooks before plugin teardown below
 	sm.wait()
 
 	logger.Info("kcd daemon shutting down")
@@ -281,6 +288,11 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		unmountCtx, unmountCancel := context.WithTimeout(context.Background(), shutdownUnmountBudget)
 		pl.UnmountAll(unmountCtx)
 		unmountCancel()
+	}
+	// End live sessions before closing plugins so handlers are not running
+	// against torn-down plugin state during Close.
+	for _, dev := range devices.Connected() {
+		dev.Disconnect()
 	}
 	plugins.Close()
 
