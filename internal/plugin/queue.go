@@ -3,16 +3,27 @@ package plugin
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
-// dispatchQueueSize bounds one plugin/device queue. The read loop must never
-// block on a plugin; when the queue fills, dropping the packet is preferable
-// to stalling every other packet type on the connection.
+// dispatchQueueSize bounds one plugin/device queue by packet count. The read
+// loop must never block on a plugin; when the queue fills, dropping the
+// packet is preferable to stalling every other packet type on the
+// connection.
 const dispatchQueueSize = 256
+
+// dispatchQueueMaxBytes bounds queued bodies per worker: 256 packets of up
+// to 32 MiB would otherwise retain gigabytes behind one slow handler,
+// unreclaimable under GOMEMLIMIT because the queue references them.
+const dispatchQueueMaxBytes = 8 << 20
+
+// maxClosedDevices bounds the disconnect-gate map; distinct LAN visitors
+// otherwise leak one entry each for the daemon's lifetime.
+const maxClosedDevices = 1024
 
 type dispatchKey struct {
 	deviceID string
@@ -20,15 +31,17 @@ type dispatchKey struct {
 }
 
 type queuedPacket struct {
-	ctx context.Context
-	dev device.Peer
-	pkt *protocol.Packet
+	ctx  context.Context
+	dev  device.Peer
+	pkt  *protocol.Packet
+	size int64
 }
 
 type dispatchWorker struct {
-	ch   chan queuedPacket
-	stop chan struct{}
-	once sync.Once
+	ch          chan queuedPacket
+	stop        chan struct{}
+	once        sync.Once
+	queuedBytes atomic.Int64
 }
 
 func newDispatchWorker() *dispatchWorker {
@@ -75,7 +88,7 @@ func (r *Registry) Enqueue(ctx context.Context, dev device.Peer, pkt *protocol.P
 		return true
 	}
 
-	item := queuedPacket{ctx: ctx, dev: dev, pkt: pkt}
+	item := queuedPacket{ctx: ctx, dev: dev, pkt: pkt, size: int64(len(pkt.Body))}
 	key := dispatchKey{deviceID: dev.ID(), plugin: p.Name()}
 	// Keep dispatchMu through the non-blocking send: CloseDevice takes the
 	// same lock to stop and drain a worker. Releasing it first lets a packet
@@ -92,8 +105,19 @@ func (r *Registry) Enqueue(ctx context.Context, dev device.Peer, pkt *protocol.P
 		r.workers[key] = w
 		go r.runDispatchWorker(p, w)
 	}
+	if w.queuedBytes.Load()+item.size > dispatchQueueMaxBytes {
+		r.dispatchMu.Unlock()
+		r.logger.Warn("plugin dispatch queue byte budget exceeded, dropping packet",
+			log.String("plugin", p.Name()),
+			log.String("device_id", dev.ID()),
+			log.String("type", pkt.Type),
+			log.Int64("bytes", item.size))
+		protocol.ReleasePacket(pkt)
+		return false
+	}
 	select {
 	case w.ch <- item:
+		w.queuedBytes.Add(item.size)
 		r.dispatchMu.Unlock()
 		return false
 	case <-w.stop:
@@ -141,6 +165,21 @@ func (r *Registry) CloseDevice(deviceID string, generation uint64) bool {
 		delete(r.workers, key)
 		w.close()
 	}
+	// The gate above is the stale-close protection; the generation record
+	// itself is only needed while the session is live. The closed map is
+	// bounded so one-off LAN visitors cannot grow it without limit; the
+	// just-closed device is never pruned (its gate must survive).
+	delete(r.generations, deviceID)
+	if len(r.closed) > maxClosedDevices {
+		for id := range r.closed {
+			if len(r.closed) <= maxClosedDevices {
+				break
+			}
+			if id != deviceID {
+				delete(r.closed, id)
+			}
+		}
+	}
 	r.dispatchMu.Unlock()
 	return true
 }
@@ -155,6 +194,7 @@ func (r *Registry) runDispatchWorker(p Plugin, w *dispatchWorker) {
 		}
 		select {
 		case item := <-w.ch:
+			w.queuedBytes.Add(-item.size)
 			r.handleQueued(p, item)
 		case <-w.stop:
 			drainDispatchQueue(w)
@@ -220,6 +260,7 @@ func drainDispatchQueue(w *dispatchWorker) {
 	for {
 		select {
 		case item := <-w.ch:
+			w.queuedBytes.Add(-item.size)
 			protocol.ReleasePacket(item.pkt)
 		default:
 			return

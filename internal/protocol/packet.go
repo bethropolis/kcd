@@ -150,14 +150,18 @@ func readLineBounded(r *bufio.Reader, max int) ([]byte, error) {
 	chunk, err := r.ReadSlice('\n')
 	if err == nil {
 		if len(chunk) > max {
-			discardLine(r, chunk, err)
+			if !discardLine(r, chunk, err, discardBudget(max)) {
+				return nil, fmt.Errorf("protocol: oversized line discard budget exceeded")
+			}
 			return nil, fmt.Errorf("%w (%d bytes, max %d)", ErrPacketTooLarge, len(chunk), max)
 		}
 		return chunk, nil
 	}
 	line := make([]byte, 0, min(max, 4096))
 	if len(chunk) > max {
-		discardLine(r, chunk, err)
+		if !discardLine(r, chunk, err, discardBudget(max)) {
+			return nil, fmt.Errorf("protocol: oversized line discard budget exceeded")
+		}
 		return nil, fmt.Errorf("%w (%d bytes, max %d)", ErrPacketTooLarge, len(chunk), max)
 	}
 	line = append(line, chunk...)
@@ -173,7 +177,9 @@ func readLineBounded(r *bufio.Reader, max int) ([]byte, error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
 		if len(chunk) > max-len(line) {
-			discardLine(r, chunk, err)
+			if !discardLine(r, chunk, err, discardBudget(max)) {
+				return nil, fmt.Errorf("protocol: oversized line discard budget exceeded")
+			}
 			return nil, fmt.Errorf("%w (%d bytes, max %d)", ErrPacketTooLarge, len(line)+len(chunk), max)
 		}
 		line = append(line, chunk...)
@@ -191,14 +197,26 @@ func readLineBounded(r *bufio.Reader, max int) ([]byte, error) {
 	}
 }
 
-func discardLine(r *bufio.Reader, chunk []byte, err error) {
+// discardBudget bounds how many bytes readLineBounded will skip while
+// resyncing past an oversized line: a peer streaming garbage without a
+// newline must not pin the read loop discarding forever.
+func discardBudget(max int) int {
+	return min(max*4, 4<<20)
+}
+
+func discardLine(r *bufio.Reader, chunk []byte, err error, budget int) bool {
 	if err == nil || (len(chunk) > 0 && chunk[len(chunk)-1] == '\n') {
-		return
+		return true
 	}
+	discarded := len(chunk)
 	for {
 		chunk, err = r.ReadSlice('\n')
+		discarded += len(chunk)
 		if err == nil || (len(chunk) > 0 && chunk[len(chunk)-1] == '\n') || !errors.Is(err, bufio.ErrBufferFull) {
-			return
+			return true
+		}
+		if discarded > budget {
+			return false
 		}
 	}
 }

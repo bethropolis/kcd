@@ -40,6 +40,22 @@ func TestUnfilteredWatchExcludesSMS(t *testing.T) {
 	}
 }
 
+func TestWatchClientDisconnectReleasesSubscriberAtIdle(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	conn, _ := startWatchStream(t, bus, nil)
+	waitForSubscriber(t, bus, events.TypeBatteryUpdate)
+
+	_ = conn.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !bus.HasSubscribers(events.TypeBatteryUpdate) {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("subscriber still registered after client disconnect at idle")
+}
+
 func TestWatchDeliversSMSWhenNamed(t *testing.T) {
 	bus := events.NewBus(log.Nop())
 	conn, rd := startWatchStream(t, bus, []string{"sms.incoming"})

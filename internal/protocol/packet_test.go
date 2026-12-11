@@ -219,6 +219,29 @@ func TestReadPacketMalformedIsSentinel(t *testing.T) {
 	}
 }
 
+func TestReadPacketOversizedDiscardBudget(t *testing.T) {
+	// Within budget: oversized line is discarded, connection resyncs.
+	within := strings.Repeat("a", 3000) + "\n" + `{"id":9,"type":"test","body":{}}` + "\n"
+	r := bufio.NewReader(strings.NewReader(within))
+	if _, err := ReadPacketBounded(r, 1024); !errors.Is(err, ErrPacketTooLarge) {
+		t.Fatalf("within-budget err = %v, want ErrPacketTooLarge", err)
+	}
+	pkt, err := ReadPacketBounded(r, 1024)
+	if err != nil {
+		t.Fatalf("resync read failed: %v", err)
+	}
+	ReleasePacket(pkt)
+
+	// Over budget (max 1024 → budget 4096): newline-less garbage must fail
+	// with a non-sentinel error so the caller disconnects instead of
+	// discarding at network speed forever.
+	over := strings.Repeat("a", 64*1024) + "\n"
+	r = bufio.NewReader(strings.NewReader(over))
+	if _, err := ReadPacketBounded(r, 1024); err == nil || errors.Is(err, ErrPacketTooLarge) {
+		t.Fatalf("over-budget err = %v, want non-ErrPacketTooLarge disconnect error", err)
+	}
+}
+
 func TestPacketPool(t *testing.T) {
 	pkt := AcquirePacket()
 	pkt.ID = 999

@@ -43,6 +43,9 @@ func shouldEphemeralClose(dev *device.Device, pairingMode bool) bool {
 // without it a chatty announcer spawns a dial storm.
 const discoveryDialMinInterval = 2 * time.Second
 
+// maxConcurrentHandshakes bounds unauthenticated inbound connection setups.
+const maxConcurrentHandshakes = 16
+
 func bindTCPListener(ctx context.Context, opts *config.Config, logger log.Logger) (*transport.Listener, error) {
 	canFallback := opts.TCPPort == 0 || opts.TCPPort == protocol.DefaultTCPPort
 	if canFallback {
@@ -267,6 +270,10 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 	}
 	go udpListener.Run(ctx)
 
+	// Bound concurrent pre-auth handshakes: without a cap, a TCP flood pins
+	// a goroutine + FD per connection for the whole handshake window and
+	// starves legitimate peers.
+	handshakeSem := make(chan struct{}, maxConcurrentHandshakes)
 	go func() {
 		var acceptBackoff netutil.ErrorBackoff
 		for {
@@ -283,7 +290,16 @@ func runTransport(ctx context.Context, env *transportEnv, bc *discovery.Broadcas
 			}
 			acceptBackoff.Reset()
 
+			select {
+			case handshakeSem <- struct{}{}:
+			default:
+				logger.Debug("too many concurrent handshakes, closing connection")
+				_ = conn.Close()
+				continue
+			}
+
 			go func(c net.Conn) {
+				defer func() { <-handshakeSem }()
 				defer func() {
 					if c != nil {
 						c.Close()

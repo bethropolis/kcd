@@ -73,6 +73,21 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 	// ring replay below de-duplicates queued events by seq.
 	sub := bus.Subscribe(events.WatchSubscriberCap, filters...)
 	defer sub.Close()
+
+	// Watch clients send nothing after subscribing, so any read completion
+	// (EOF, error, or an unexpected byte) means the peer is gone. Closing
+	// the subscriber ends the range loop below (closing the conn alone
+	// would not: nothing writes until the next event); without this a
+	// killed client leaks its subscriber indefinitely at idle, and
+	// HasSubscribers keeps work (SMS arming, media polling) running for
+	// nobody. The deferred sub.Close() then no-ops.
+	go func() {
+		buf := make([]byte, 1)
+		_, _ = conn.Read(buf)
+		sub.Close()
+		_ = conn.Close()
+	}()
+
 	snapshotSeq := bus.CurrentSeq()
 	if handlesNotifications && !s.readOnly && s.handler.plugins != nil {
 		for _, pl := range s.handler.plugins.All() {
@@ -215,6 +230,9 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 			continue
 		}
 		data = append(data, '\n')
+		// A live-but-never-reading client must not pin this goroutine on a
+		// full socket buffer forever.
+		_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
 		if _, err := conn.Write(data); err != nil {
 			return // connection likely closed
 		}
