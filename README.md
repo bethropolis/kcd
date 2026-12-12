@@ -388,11 +388,27 @@ On networks that block broadcast packets (corporate Wi-Fi, Docker bridges, unive
 kcd connect 192.168.1.100
 ```
 
-Bluetooth is opt-in and experimental. Bond the phone with BlueZ first (use
-`bluetoothctl` or your desktop's Bluetooth settings), then either dial it or
+Bluetooth is opt-in and experimental, and tested only with Android peers. It
+needs two separate trust steps:
+
+1. **OS bond** — pair and trust the phone in the host's Bluetooth settings.
+   Linux: `bluetoothctl`; macOS: System Settings → Bluetooth. kcd never
+   creates or removes this bond.
+2. **KCD pairing** — exchange identities and pin certificate fingerprints
+   with `kcd pair --bluetooth`. The result is stored in `devices.json`.
+
+Both are required. Removing the OS bond breaks the transport even when kcd
+still lists the phone as paired; unpairing in kcd leaves the OS bond in place.
+On macOS the daemon process also needs Bluetooth permission, and whether a
+LaunchAgent can hold that grant is still unverified.
+
+List the OS bonds and copy an address with `kcd devices --os-bonds` (add `--json`
+for scripting). The transport must be enabled first (set `[bluetooth] enabled = true`,
+then restart the daemon). Then dial it or
 pair over it:
 
 ```bash
+kcd devices --os-bonds                # OS-bonded devices and link state
 kcd connect AA:BB:CC:DD:EE:FF          # converted to a Bluetooth dial
 kcd pair --bluetooth AA:BB:CC:DD:EE:FF # connect, then pair
 ```

@@ -165,6 +165,8 @@ to `~/Downloads` — grant Full Disk Access or set `download_dir` elsewhere).
 Synthetic input on macOS additionally requires Accessibility permission for
 the context the daemon runs in. `sshfs` is checked only for an explicit
 SSHFS SFTP backend; the default native backend needs no extra mount tool.
+Bluetooth is reported as `Bluetooth (BlueZ)` or `Bluetooth (IOBluetooth)`; see
+[`kcd devices --os-bonds`](#devices) for the daemon-owned snapshot.
 
 ---
 
@@ -179,6 +181,30 @@ Show daemon runtime information.
 | Flag | Description |
 |---|---|
 | `--json` | Output raw JSON |
+
+**OS Bluetooth bonds**
+
+`kcd devices --os-bonds [--json]` prints the OS bond list from the daemon. Each
+row shows the normalized address, OS device name, whether the OS bond exists
+(`PAIRED`), and whether the OS link is currently connected (`CONNECTED`).
+`PAIRED` is the OS bond, not KCD pairing, so a phone with no KCD record yet still
+appears and its address can be used with `kcd connect`. The listing is
+on-demand and read-only: it does not scan, pair, or connect.
+
+```text
+ADDRESS            NAME      PAIRED  CONNECTED
+AA:BB:CC:DD:EE:FF  Pixel 9   yes     yes
+11:22:33:44:55:66  Tablet    yes     no
+```
+
+A disabled transport prints an explicit message instead of an empty table. When
+the daemon has no manager or the profile is not registered, the response carries
+a `note` and the command prints it; LAN remains active. `--json` returns
+`enabled`, `available`, `backend`, `powerOn`, `devices`, and an optional `note`,
+`error`, `lastDialError` or per-device `linkOwned`. It reads the daemon's
+hardware snapshot, so a running daemon is required, and `bluetooth_status` is not
+permitted on the read-only IPC socket because it includes OS-bonded names and
+addresses.
 
 **Example output**
 
@@ -242,6 +268,7 @@ kcd devices [--json]
 | `--connected` | Only show paired devices that are currently connected |
 | `--paired` | Only show paired devices, including offline ones (unpaired strangers are hidden; check the `CONNECTED` column for liveness) |
 | `--bluetooth` | Only show devices whose last successful transport was Bluetooth |
+| `--os-bonds` | List the OS Bluetooth bonds and transport state instead of KCD devices (see below); cannot be combined with `--watch` |
 
 **Example output**
 
@@ -284,6 +311,7 @@ kcd devices --json | jq '.[0] | {name, transport, bluetooth_address, battery: .b
 
 ---
 
+---
 ## Targeting a device
 
 Commands that act on a device take it as an optional positional argument:
@@ -314,9 +342,21 @@ mandatory, so the remaining arguments stay unambiguous.
 > diagnostics, run the daemon with `--log-level debug` and capture `btmon` on
 > the host.
 
-kcd does not own the BlueZ bond. Pair and trust the phone with your desktop's
-Bluetooth settings or `bluetoothctl`, then enable the Bluetooth backend in the
-KDE Connect app:
+**OS bond and KCD pairing are different.** The OS bond is the Bluetooth-level
+trust managed by Linux (`bluetoothctl`) or macOS (System Settings → Bluetooth).
+It encrypts the link and lets RFCOMM open; kcd never creates or removes it. KCD
+pairing is the application-level step: the peers exchange identities and pin
+each other's certificate fingerprints, and the result is stored in
+`devices.json`. Bluetooth needs both. Unbonding the phone in the OS breaks the
+transport even when kcd still lists it as paired; unpairing in kcd leaves the
+OS bond in place. `kcd devices` shows the transport and last Bluetooth address
+of a KCD device; `kcd devices --os-bonds` enumerates the OS bonds themselves,
+including a phone that has no KCD record yet.
+
+### Linux (BlueZ)
+
+Pair and trust the phone with your desktop's Bluetooth settings or
+`bluetoothctl`, then enable the Bluetooth backend in the KDE Connect app:
 
 ```text
 bluetoothctl power on
@@ -375,9 +415,10 @@ kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 
 > On the Android side, open KDE Connect → ⋮ → "Add device by IP address" and enter your PC's IP if the phone isn't finding the PC either.
 
-> **Bluetooth:** bond the phone with `bluetoothctl` first, then use the MAC
-> form. The daemon must run with `[bluetooth] enabled = true`. See
-> [Bluetooth](#bluetooth).
+> **Bluetooth:** bond the phone in the OS first (Linux `bluetoothctl`, macOS
+> System Settings → Bluetooth), then use the MAC form. On macOS, grant the
+> daemon Bluetooth permission if prompted. The daemon must run with
+> `[bluetooth] enabled = true`. See [`kcd devices --os-bonds`](#devices).
 
 > **Auto-reconnect:** paired devices reconnect automatically after a
 > connection drop. The daemon dials the last known IP with exponential

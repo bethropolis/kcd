@@ -35,13 +35,26 @@
 
 # ─── Bluetooth ────────────────────────────────────────────────────────────────
 
-# EXPERIMENTAL: optional RFCOMM transport using BlueZ's Profile1 API. Bluetooth
-# can drop and reconnect under some adapters/phones; keep LAN enabled as the
-# fallback while evaluating it. The phone must be
-# paired with the host at the OS level before kcd can use it; use
-# `bluetoothctl` or the desktop's Bluetooth settings for the bond, then
-# `kcd connect <mac>` or `kcd pair --bluetooth <mac>`. kcd still performs its
-# own certificate pinning on top.
+# EXPERIMENTAL: optional RFCOMM transport. Linux uses BlueZ's Profile1 API;
+# macOS uses the IOBluetooth backend (outgoing-only), validated on one Android
+# phone so far. On macOS, before the first dial of each daemon start to a
+# device whose link another client left open, the bridge closes that link
+# and opens its own, dropping the phone's other Bluetooth profiles once.
+# Bluetooth can drop and reconnect under some
+# adapters/phones; keep LAN enabled as the fallback. Android is the only
+# tested peer platform.
+#
+# The OS bond and KCD pairing are separate. Pair and trust the phone in the
+# host's Bluetooth settings first (bluetoothctl on Linux, System Settings on
+# macOS); kcd never creates or removes that bond. Then use `kcd connect <mac>`
+# or `kcd pair --bluetooth <mac>`; kcd still performs its own certificate
+# pinning. Removing the OS bond breaks the transport even when kcd still lists
+# the device as paired, and unpairing in kcd leaves the OS bond in place.
+#
+# macOS grants Bluetooth permission to the process that calls IOBluetooth.
+# Whether the existing per-user LaunchAgent can hold that grant is unverified;
+# a daemon started from Terminal is a different process identity. Use
+# `kcd devices --os-bonds` to read OS-bonded addresses (on-demand; it never scans).
 #
 # Bluetooth links do not use TLS: confidentiality depends on the Bluetooth
 # link. SFTP is not supported over the native Bluetooth transport. If the link

@@ -25,6 +25,7 @@ var helpExamples = map[string][]example{
 	"kcd devices": {
 		{Cmd: "kcd devices"},
 		{Cmd: "kcd devices --connected --json", Note: "Connected devices as JSON"},
+		{Cmd: "kcd devices --os-bonds", Note: "List OS Bluetooth bonds"},
 	},
 	"kcd connect": {
 		{Cmd: "kcd connect 192.168.1.50", Note: "Connect over LAN"},

@@ -286,7 +286,6 @@ func newRootCommand() *cli.Command {
 			},
 			devicesCmd,
 			connectCmd,
-			bluetoothCmd,
 			pairCmd,
 			unpairCmd,
 			pingCmd,
