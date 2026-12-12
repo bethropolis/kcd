@@ -262,7 +262,7 @@ controller off and zero paired devices in this context. ADB is installed but
 its local server cannot bind, so there are no Android log lines. No SDP or
 RFCOMM test ran.
 
-The daemon-owned `kcd bluetooth list/status` command exists but cannot reach a
+The daemon-owned `kcd devices --os-bonds` command exists but cannot reach a
 daemon in this shell. `kcd doctor --config ...` also ignores the selected config
 and reloads the default path; it showed the default-config Bluetooth check as
 green, so an enabled-config probe error was not verified. See the report for

@@ -1,39 +1,12 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"io"
-	"os"
 	"text/tabwriter"
 
 	"github.com/bethropolis/kcd/internal/ipc"
-	"github.com/urfave/cli/v3"
 )
-
-var bluetoothCmd = &cli.Command{
-	Name:  "bluetooth",
-	Usage: "Inspect the OS Bluetooth transport",
-	Commands: []*cli.Command{
-		{
-			Name:    "list",
-			Aliases: []string{"status"},
-			Usage:   "List OS-bonded Bluetooth devices",
-			Flags:   []cli.Flag{jsonFlag},
-			Action: func(ctx context.Context, cmd *cli.Command) error {
-				cl, err := getClient(cmd)
-				if err != nil {
-					return err
-				}
-				status, err := cl.BluetoothStatus()
-				if err != nil {
-					return err
-				}
-				return renderBluetoothList(os.Stdout, status, cmd.Bool("json"))
-			},
-		},
-	},
-}
 
 // renderBluetoothList prints the daemon snapshot. Disabled and unavailable
 // transports get an explicit message so they cannot look like an empty bond

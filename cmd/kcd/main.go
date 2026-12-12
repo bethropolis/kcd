@@ -230,7 +230,6 @@ func main() {
 			},
 			devicesCmd,
 			connectCmd,
-			bluetoothCmd,
 			pairCmd,
 			unpairCmd,
 			pingCmd,

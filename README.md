@@ -408,13 +408,13 @@ On macOS the daemon process also needs Bluetooth permission, and whether a
 LaunchAgent can hold that grant is still unverified (see
 [Bluetooth on macOS](docs/MACOS_TESTING.md)).
 
-List the OS bonds and copy an address with `kcd bluetooth list` (add `--json`
+List the OS bonds and copy an address with `kcd devices --os-bonds` (add `--json`
 for scripting). The transport must be enabled first (set `[bluetooth] enabled = true`,
 then restart the daemon). Then dial it or
 pair over it:
 
 ```bash
-kcd bluetooth list                     # OS-bonded devices and link state
+kcd devices --os-bonds                # OS-bonded devices and link state
 kcd connect AA:BB:CC:DD:EE:FF          # converted to a Bluetooth dial
 kcd pair --bluetooth AA:BB:CC:DD:EE:FF # connect, then pair
 ```

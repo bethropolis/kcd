@@ -34,11 +34,25 @@ var devicesCmd = &cli.Command{
 			Name:  "bluetooth",
 			Usage: "Only show devices whose last successful transport was Bluetooth",
 		},
+		&cli.BoolFlag{
+			Name:  "os-bonds",
+			Usage: "List the OS Bluetooth bonds and transport state instead of KCD devices",
+		},
 	},
 	Action: func(ctx context.Context, cmd *cli.Command) error {
 		cl, err := getClient(cmd)
 		if err != nil {
 			return err
+		}
+		if cmd.Bool("os-bonds") {
+			if cmd.Bool("watch") {
+				return fmt.Errorf("--os-bonds cannot be combined with --watch")
+			}
+			status, err := cl.BluetoothStatus()
+			if err != nil {
+				return err
+			}
+			return renderBluetoothList(os.Stdout, status, cmd.Bool("json"))
 		}
 		if cmd.Bool("watch") {
 			return watchDevices(ctx, cl, cmd.Bool("paired"), cmd.Bool("connected"), cmd.Bool("bluetooth"))
