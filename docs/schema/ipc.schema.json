@@ -35,6 +35,36 @@
         "keepAlive": {"type": "boolean"}
       },
       "additionalProperties": false
+    },
+    "bluetoothStatusDevice": {
+      "type": "object",
+      "required": ["address", "paired", "connected"],
+      "properties": {
+        "address": {"type": "string", "description": "Normalized colon-form Bluetooth address"},
+        "name": {"type": "string"},
+        "paired": {"type": "boolean", "description": "OS Bluetooth bond, not KCD pairing"},
+        "connected": {"type": "boolean", "description": "OS link state, not a KCD session"},
+        "linkOwned": {"type": "boolean", "description": "Optional additive: daemon opened the ACL link rather than inheriting another client's; omitted when false"}
+      },
+      "additionalProperties": false
+    },
+    "bluetoothStatus": {
+      "type": "object",
+      "required": ["enabled", "available", "powerOn", "devices"],
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "available": {"type": "boolean"},
+        "backend": {"type": "string"},
+        "powerOn": {"type": "boolean"},
+        "devices": {
+          "type": "array",
+          "items": {"$ref": "#/definitions/bluetoothStatusDevice"}
+        },
+        "note": {"type": "string"},
+        "error": {"type": "string"},
+        "lastDialError": {"type": "string", "description": "Optional additive: class label of most recent failed Bluetooth dial (e.g. timeout, not_paired, not_power_on, link_refresh), never raw error text; omitted when none"}
+      },
+      "additionalProperties": false
     }
   }
 }
