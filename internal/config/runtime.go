@@ -36,10 +36,11 @@ type DiscoveryConfig struct {
 // BluetoothConfig controls the optional RFCOMM transport. It is off by
 // default because Bluetooth requires OS-level pairing and BlueZ on the host.
 type BluetoothConfig struct {
-	Enabled        bool   `toml:"enabled"`
-	Adapter        string `toml:"adapter"`
-	SettleDelay    string `toml:"settle_delay"`
-	ConnectTimeout string `toml:"connect_timeout"`
+	Enabled         bool   `toml:"enabled"`
+	PublishIncoming bool   `toml:"publish_incoming"`
+	Adapter         string `toml:"adapter"`
+	SettleDelay     string `toml:"settle_delay"`
+	ConnectTimeout  string `toml:"connect_timeout"`
 	// Prefer selects the automatic transport: "lan" lets a LAN sighting
 	// replace Bluetooth, "bluetooth" keeps a working Bluetooth link, and
 	// "last" reconnects whichever transport dropped.

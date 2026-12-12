@@ -1,5 +1,4 @@
 {
-  "ConfigVersion": 1,
   "DeviceID": "",
   "DeviceName": "legacy-workstation",
   "DeviceType": "laptop",
@@ -30,6 +29,7 @@
   },
   "Bluetooth": {
     "Enabled": false,
+    "PublishIncoming": false,
     "Adapter": "",
     "SettleDelay": "500ms",
     "ConnectTimeout": "15s",

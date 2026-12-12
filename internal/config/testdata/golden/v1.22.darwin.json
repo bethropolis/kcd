@@ -1,5 +1,4 @@
 {
-  "ConfigVersion": 1,
   "DeviceID": "",
   "DeviceName": "5f0df2c93f64",
   "DeviceType": "desktop",
@@ -30,6 +29,7 @@
   },
   "Bluetooth": {
     "Enabled": false,
+    "PublishIncoming": false,
     "Adapter": "",
     "SettleDelay": "500ms",
     "ConnectTimeout": "15s",
