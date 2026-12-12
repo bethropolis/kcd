@@ -98,6 +98,15 @@ func ProbeStatus(ctx context.Context, adapter string) (Status, error) {
 	return status, err
 }
 
+// ProbePower reports only whether the platform backend loads and the
+// controller is powered. Unlike ProbeStatus it never lists devices, so on
+// macOS it cannot trigger a Bluetooth permission prompt attributed to the
+// short-lived doctor process instead of the daemon.
+func ProbePower(ctx context.Context, adapter string) (Status, error) {
+	err := Probe(ctx, adapter)
+	return Status{Backend: Backend(), PowerOn: err == nil}, err
+}
+
 // recordDialError stores the class of err as the most recent dial failure so
 // Status can report it without exposing wrapped error text.
 func (m *Manager) recordDialError(err error) {

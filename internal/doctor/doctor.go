@@ -3,11 +3,13 @@ package doctor
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/bluetooth"
@@ -222,16 +224,82 @@ func checkCertFile(cfg *config.Config, cfgErr error) Check {
 }
 
 func checkBluetooth(cfg *config.Config, cfgErr error) Check {
+	backend := bluetooth.Backend()
 	if cfgErr != nil {
-		return Check{Name: "Bluetooth (BlueZ)", Detail: "could not load config: " + cfgErr.Error(), Pass: false}
+		return Check{Name: "Bluetooth (" + backend + ")", Detail: "could not load config: " + cfgErr.Error(), Pass: false}
 	}
+	probe := bluetooth.ProbeStatus
+	if backend == "IOBluetooth" {
+		// Doctor is a short-lived CLI process, not the daemon: listing
+		// bonded devices would attribute a macOS Bluetooth permission
+		// prompt to it. Power evidence only; the daemon's own status
+		// (bluetooth_status IPC) lists devices in its own context.
+		probe = bluetooth.ProbePower
+	}
+	return checkBluetoothConfig(cfg, backend, probe)
+}
+
+func checkBluetoothConfig(cfg *config.Config, backend string, probe func(context.Context, string) (bluetooth.Status, error)) Check {
+	name := "Bluetooth (" + backend + ")"
 	if !cfg.Bluetooth.Enabled {
-		return Check{Name: "Bluetooth (BlueZ)", Detail: "disabled in config", Pass: true}
+		return Check{Name: name, Detail: "disabled in config", Pass: true}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), doctorProbeTimeout)
+	// Opening the platform backend and listing bonded devices needs more than
+	// the daemon-dial budget; bound it separately so doctor still cannot hang.
+	ctx, cancel := context.WithTimeout(context.Background(), bluetoothProbeTimeout)
 	defer cancel()
-	if err := bluetooth.Probe(ctx, cfg.Bluetooth.Adapter); err != nil {
-		return Check{Name: "Bluetooth (BlueZ)", Detail: err.Error(), Pass: false}
+	status, err := probe(ctx, cfg.Bluetooth.Adapter)
+	if err != nil {
+		// Unsupported is an expected state (for example a platform without a
+		// backend) and must never render as a passing check: a successful probe
+		// is not evidence that the radio path works on this machine.
+		if errors.Is(err, bluetooth.ErrUnsupported) {
+			return Check{Name: name, Detail: err.Error(), Pass: false, Optional: true}
+		}
+		return Check{Name: name, Detail: bluetoothProbeFailureDetail(backend, err), Pass: false}
 	}
-	return Check{Name: "Bluetooth (BlueZ)", Pass: true}
+	detail := bluetoothStatusDetail(backend, status)
+	if !status.PowerOn {
+		return Check{Name: name, Detail: detail, Pass: false}
+	}
+	return Check{Name: name, Detail: detail, Pass: true}
+}
+
+// bluetoothProbeTimeout bounds the standalone platform-backend probe.
+const bluetoothProbeTimeout = 5 * time.Second
+
+// bluetoothStatusDetail reports measured controller power and the OS-bonded
+// device count. A doctor process cannot read the daemon's in-process status,
+// so this is the only power/count evidence available to `kcd doctor`.
+func bluetoothStatusDetail(backend string, status bluetooth.Status) string {
+	power := "powered off"
+	if status.PowerOn {
+		power = "powered on"
+	}
+	paired := 0
+	for _, device := range status.Devices {
+		if device.Paired {
+			paired++
+		}
+	}
+	detail := fmt.Sprintf("controller %s; %d paired device(s)", power, paired)
+	if backend == "IOBluetooth" {
+		if len(status.Devices) == 0 && status.PowerOn {
+			detail = "controller powered on; paired devices not listed by doctor on macOS (avoids the Bluetooth permission prompt)"
+		}
+		detail += "; macOS Bluetooth is outgoing-only and incoming SDP publication is not verified"
+	}
+	return detail
+}
+
+// bluetoothProbeFailureDetail keeps the underlying cause but names the macOS
+// permission remedy when the failure mentions permission: no typed permission
+// error exists in the probe path, so this is display text only, never control
+// flow, and other failures keep their exact error text.
+func bluetoothProbeFailureDetail(backend string, err error) string {
+	detail := err.Error()
+	if backend == "IOBluetooth" && strings.Contains(strings.ToLower(detail), "permission") {
+		detail += "; grant Bluetooth permission to kcd in System Settings > Privacy & Security > Bluetooth, then retry"
+	}
+	return detail
 }
