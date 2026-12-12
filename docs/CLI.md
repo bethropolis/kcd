@@ -160,6 +160,8 @@ to `~/Downloads` — grant Full Disk Access or set `download_dir` elsewhere).
 Synthetic input on macOS additionally requires Accessibility permission for
 the context the daemon runs in. `sshfs` is checked only for an explicit
 SSHFS SFTP backend; the default native backend needs no extra mount tool.
+Bluetooth is reported as `Bluetooth (BlueZ)` or `Bluetooth (IOBluetooth)`; see
+[`kcd bluetooth list`](#bluetooth) for the daemon-owned snapshot.
 
 ---
 
@@ -279,6 +281,46 @@ kcd devices --json | jq '.[0] | {name, transport, bluetooth_address, battery: .b
 
 ---
 
+## bluetooth
+
+Inspect the daemon-owned Bluetooth transport.
+
+```
+kcd bluetooth list [--json]
+kcd bluetooth status [--json]   # alias for list
+```
+
+**Flags**
+
+| Flag | Description |
+|---|---|
+| `--json` | Output the raw `bluetooth_status` response |
+
+`list` prints the OS bond list from the daemon. Each row shows the normalized
+address, OS device name, whether the OS bond exists (`PAIRED`), and whether the
+OS link is currently connected (`CONNECTED`). `PAIRED` is the OS bond, not KCD
+pairing. The command is on-demand and read-only: it does not scan, pair, or
+connect.
+
+```text
+ADDRESS            NAME      PAIRED  CONNECTED
+AA:BB:CC:DD:EE:FF  Pixel 9   yes     yes
+11:22:33:44:55:66  Tablet    yes     no
+```
+
+A disabled transport prints an explicit message instead of an empty table.
+When the daemon has no manager or the profile is not registered, the response
+carries a `note` and the command prints it; LAN remains active. `--json` returns
+`enabled`, `available`, `backend`, `powerOn`, `devices`, and an optional `note`
+or `error`.
+
+The command reads the daemon's hardware snapshot, so it must talk to a running
+daemon. It never exposes certificates or KCD pairing secrets. `bluetooth_status`
+is not permitted on the read-only IPC socket because it includes OS-bonded names
+and addresses.
+
+---
+
 ## Targeting a device
 
 Commands that act on a device take it as an optional positional argument:
@@ -304,14 +346,28 @@ mandatory, so the remaining arguments stay unambiguous.
 
 ## Bluetooth
 
-> **Experimental:** native Bluetooth is opt-in and can drop or reconnect on
-> some adapter/phone combinations. Keep LAN available as a fallback. For
+> **Experimental and only partly verified:** native Bluetooth is opt-in and can
+> drop or reconnect on some adapter/phone combinations. Linux uses BlueZ; the
+> macOS IOBluetooth path is implemented but has not been validated on native
+> hardware or a real Android phone. Keep LAN available as a fallback. For Linux
 > diagnostics, run the daemon with `--log-level debug` and capture `btmon` on
-> the host.
+> the host. The supported peer scope is Android only.
 
-kcd does not own the BlueZ bond. Pair and trust the phone with your desktop's
-Bluetooth settings or `bluetoothctl`, then enable the Bluetooth backend in the
-KDE Connect app:
+**OS bond and KCD pairing are different.** The OS bond is the Bluetooth-level
+trust managed by Linux (`bluetoothctl`) or macOS (System Settings → Bluetooth).
+It encrypts the link and lets RFCOMM open; kcd never creates or removes it. KCD
+pairing is the application-level step: the peers exchange identities and pin
+each other's certificate fingerprints, and the result is stored in
+`devices.json`. Bluetooth needs both. Unbonding the phone in the OS breaks the
+transport even when kcd still lists it as paired; unpairing in kcd leaves the
+OS bond in place. `kcd devices` shows the transport and last Bluetooth address
+of a KCD device; `kcd bluetooth list` enumerates the OS bonds themselves,
+including a phone that has no KCD record yet.
+
+### Linux (BlueZ)
+
+Pair and trust the phone with your desktop's Bluetooth settings or
+`bluetoothctl`, then enable the Bluetooth backend in the KDE Connect app:
 
 ```text
 bluetoothctl power on
@@ -321,6 +377,31 @@ bluetoothctl scan on
 bluetoothctl pair AA:BB:CC:DD:EE:FF
 bluetoothctl trust AA:BB:CC:DD:EE:FF
 ```
+
+### macOS (IOBluetooth)
+
+Bond the phone in **System Settings → Bluetooth**, then enable the transport.
+If macOS asks for Bluetooth access, allow the daemon process under **System
+Settings → Privacy & Security → Bluetooth**. Permission is granted to the
+process that calls IOBluetooth, so the existing LaunchAgent
+(`~/Library/LaunchAgents/io.github.bethropolis.kcd.plist`, installed by
+`scripts/install-macos.sh`) and a manually started `kcd daemon` are different
+launch contexts; whether the LaunchAgent can hold the grant is unverified. A
+denial must leave LAN working. Do not add a second plist or an app bundle to
+work around this without a recorded decision. See
+[macOS support](MACOS_SUPPORT.md#bluetooth-on-macos).
+
+The macOS backend itself is implemented but unverified; no native Mac/Android
+pass has been recorded. Treat the transport as experimental until the
+[macOS Bluetooth test matrix](review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md)
+is filled in. It is **outgoing-only**: phone-initiated RFCOMM is not accepted
+until the bond-before-data ordering is proven. The daemon now retains the
+Bluetooth manager and its platform owner watcher when profile registration
+fails, so a later service/owner return can resume paired reconnects without a
+daemon restart. macOS power transitions (Bluetooth off/on, sleep/wake) may still
+require a restart until Phase 6 recovery is verified.
+
+### Connect and pair
 
 The daemon must run with `[bluetooth] enabled = true`. Connect and pair with
 the normal commands:
@@ -370,9 +451,10 @@ kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 
 > On the Android side, open KDE Connect → ⋮ → "Add device by IP address" and enter your PC's IP if the phone isn't finding the PC either.
 
-> **Bluetooth:** bond the phone with `bluetoothctl` first, then use the MAC
-> form. The daemon must run with `[bluetooth] enabled = true`. See
-> [Bluetooth](#bluetooth).
+> **Bluetooth:** bond the phone in the OS first (Linux `bluetoothctl`, macOS
+> System Settings → Bluetooth), then use the MAC form. On macOS, grant the
+> daemon Bluetooth permission if prompted. The daemon must run with
+> `[bluetooth] enabled = true`. See [Bluetooth](#bluetooth).
 
 > **Auto-reconnect:** paired devices reconnect automatically after a
 > connection drop. The daemon dials the last known IP with exponential
@@ -380,11 +462,12 @@ kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 > when the LAN dial fails. A LAN sighting replaces a Bluetooth session once it
 > is older than `reconnect.flap_threshold` (default 15s); set
 > `bluetooth.prefer = "bluetooth"` to keep the working Bluetooth link instead.
-> If BlueZ reports a stale already-connected profile, kcd resets it and retries
-> once. When Bluetooth is disabled or unavailable, it falls back to the last
+> On Linux, if the BlueZ backend reports a stale already-connected profile, kcd
+> resets it and retries once. When Bluetooth is disabled or unavailable, it
+> falls back to the last
 > LAN address and the UDP reconnect broadcast. For unexplained drops, run
-> `kcd --log-level debug daemon` and capture `btmon`; link-close logs include
-> the multiplexer cause. To stop reconnection, unpair the device.
+> `kcd --log-level debug daemon` and capture `btmon` on Linux; link-close logs
+> include the multiplexer cause. To stop reconnection, unpair the device.
 
 ---
 
