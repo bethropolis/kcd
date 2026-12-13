@@ -140,6 +140,7 @@ func TestSetLockedActionPublishesState(t *testing.T) {
 
 func TestStateRequestRepliesWithExplicitUnlockedState(t *testing.T) {
 	p := NewLockDevicePlugin(config.LockDeviceConfig{}, nil, log.Nop(), sysexec.New(&recordingRunner{}))
+	p.goos = "linux" // loginctl probe path; darwin intentionally sends no reply (covered below)
 	dev := testutil.NewFakeSender("device")
 	requested := true
 	if err := p.Handle(context.Background(), dev, lockPacket(t, "kdeconnect.lock.request", inboundLockRequest{RequestLocked: &requested})); err != nil {
