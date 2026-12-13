@@ -41,10 +41,16 @@ which is how the [projects in Community](#community) are built.
 | **Digitizer** | Virtual drawing tablet and stylus input emulation via uinput |
 | **Event Hooks** | Run direct commands on daemon events without external watchers |
 | **D-Bus Adapter** | Optional compatibility bridge (`kcd dbus`) for KDE Plasma widgets |
-| **Bluetooth** | Experimental RFCOMM transport (opt-in) when LAN is unavailable |
+| **Bluetooth** | Experimental RFCOMM transport (opt-in). Linux uses BlueZ, macOS uses IOBluetooth (outgoing-only); the macOS path is validated on one Android phone so far. Tested with Android peers only. |
 | **Auto-reconnect** | Paired devices reconnect automatically after dropping |
 
 Discovery is dual-mode: **UDP broadcast** (port 1716) and **mDNS/Zeroconf** (`_kdeconnect._udp`), so `kcd` works on both simple home networks and restricted environments (corporate Wi-Fi, Docker, university networks) where broadcast packets are dropped.
+
+Bluetooth on macOS is validated against one Android phone (outgoing dials,
+in-process reconnects, daemon restarts); broader device coverage is still
+pending — see the
+[macOS Bluetooth test matrix](docs/review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md).
+LAN remains the fallback.
 
 > [!NOTE]
 > Broadcast is on demand: it runs during `kcd pair` (listen mode) and while a paired device is offline so it can find the host again, then stops. The UDP/mDNS **listener** and mDNS advertisement stay always-on, so paired devices reconnect automatically via remembered addresses at ~0% idle CPU.
@@ -220,6 +226,15 @@ kcd mpris previous
 
 The daemon reads `$XDG_CONFIG_HOME/kcd/kcd.toml` (typically `~/.config/kcd/kcd.toml`). All settings are optional — sensible defaults are applied automatically.
 
+CLI output uses subtle color on terminals (`--color auto|always|never`; `NO_COLOR` disables it, `CLICOLOR_FORCE` forces it), including `kcd --help`. Color never appears in JSON output, pipes, or copyable values such as device IDs and verification codes.
+
+To enable the experimental Bluetooth transport, set it in the config and restart the daemon (`systemctl --user restart kcd` on Linux). Configuration is not hot-reloaded:
+
+```toml
+[bluetooth]
+enabled = true
+```
+
 ```toml
 device_name = "my-desktop"
 device_type = "desktop"        # desktop | laptop | phone | tablet | tv
@@ -355,7 +370,7 @@ For the full catalog of event types, payload schemas, and watch filter options, 
 
 ## Security
 
-- **TLS on the LAN** — LAN traffic is encrypted. Plaintext is only used for the initial identity exchange before the TLS upgrade. The experimental Bluetooth transport relies on the BlueZ link encryption instead, with certificate pinning on top.
+- **TLS on the LAN** — LAN traffic is encrypted. Plaintext is only used for the initial identity exchange before the TLS upgrade. The experimental Bluetooth transport relies on the OS Bluetooth bond encryption (BlueZ on Linux, IOBluetooth on macOS) instead, with certificate pinning on top.
 - **Certificate fingerprinting** — trust is established by comparing the SHA-256 fingerprint of each peer's self-signed certificate during pairing. No CA required.
 - **Path sanitisation** — filenames received via the Share plugin are strictly sanitised to prevent path traversal attacks.
 - **Memory-safe transfers** — large file transfers stream directly to disk to prevent OOM conditions.
@@ -380,17 +395,52 @@ On networks that block broadcast packets (corporate Wi-Fi, Docker bridges, unive
 kcd connect 192.168.1.100
 ```
 
-Bluetooth is opt-in and experimental. Bond the phone with BlueZ first (use
-`bluetoothctl` or your desktop's Bluetooth settings), then either dial it or
+Bluetooth is opt-in and experimental, and tested only with Android peers. It
+needs two separate trust steps:
+
+1. **OS bond** — pair and trust the phone in the host's Bluetooth settings.
+   Linux: `bluetoothctl`; macOS: System Settings → Bluetooth. kcd never
+   creates or removes this bond.
+2. **KCD pairing** — exchange identities and pin certificate fingerprints
+   with `kcd pair --bluetooth`. The result is stored in `devices.json`.
+
+Both are required. Removing the OS bond breaks the transport even when kcd
+still lists the phone as paired; unpairing in kcd leaves the OS bond in place.
+On macOS the daemon process also needs Bluetooth permission, and whether a
+LaunchAgent can hold that grant is still unverified (see
+[Bluetooth on macOS](docs/MACOS_TESTING.md)).
+
+List the OS bonds and copy an address with `kcd devices --os-bonds` (add `--json`
+for scripting). The transport must be enabled first (set `[bluetooth] enabled = true`,
+then restart the daemon). Then dial it or
 pair over it:
 
 ```bash
+kcd devices --os-bonds                # OS-bonded devices and link state
 kcd connect AA:BB:CC:DD:EE:FF          # converted to a Bluetooth dial
 kcd pair --bluetooth AA:BB:CC:DD:EE:FF # connect, then pair
 ```
 
-LAN remains preferred by default (`bluetooth.prefer = "lan"`), with Bluetooth
-as the fallback. See `packaging/kcd.example.toml` for the full settings.
+The macOS Bluetooth backend is validated on one Android phone for outgoing
+dials, in-process reconnects, and daemon restarts. It is outgoing-only:
+phone-initiated RFCOMM is not accepted until the bond-before-data ordering
+is proven. The daemon retains the Bluetooth manager and platform owner
+watcher when profile registration fails, so a later service/owner return
+can resume paired reconnects without a restart. Controller power-state
+changes (Bluetooth off/on) are handled in-process; sleep/wake recovery is
+not yet verified. Before the first dial of each daemon start to a device,
+the bridge closes an inherited ACL link and opens its own, which also
+drops that phone's other Bluetooth profiles once (never after a controller
+power cycle, when no inherited link can exist). LAN remains preferred by
+default (`bluetooth.prefer = "lan"`), with Bluetooth as the fallback. See
+`packaging/kcd.example.toml` for the full settings and the
+[macOS Bluetooth test matrix](docs/review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md)
+for the checks that still need evidence.
+
+For dial-only macOS testing, leave `bluetooth.publish_incoming = false` (the
+default) to skip incoming SDP publication. Setting it to `true` does not bypass
+the native verification gate; `kcd doctor` reports the backend as outgoing-only
+while incoming support remains unverified.
 
 ---
 
@@ -408,7 +458,9 @@ as the fallback. See `packaging/kcd.example.toml` for the full settings.
 | MPRIS silently disabled | No D-Bus session bus | Expected: MPRIS logs a warning and continues |
 | Desktop notifications without icons | libnotify < 0.8 | Upgrade libnotify |
 | Paired device never auto-reconnects | No cached address and no sighting | `kcd connect <ip>` once to prime the last address |
-| Bluetooth device not found | No BlueZ bond, or adapter absent | Bond in `bluetoothctl`/desktop settings; check `kcd doctor` |
+| Bluetooth device not found (Linux) | No BlueZ bond, or adapter off/absent | Bond in `bluetoothctl`/desktop settings; check `kcd doctor` |
+| Bluetooth device not found (macOS) | Phone not bonded, Bluetooth off, or the daemon lacks permission | Bond in System Settings → Bluetooth, grant Bluetooth in Privacy & Security, then check `kcd doctor` and the [test matrix](docs/review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md) |
+| `kcd doctor` reports Bluetooth unsupported | The build or platform has no usable backend | Use LAN; see [Bluetooth on macOS](docs/MACOS_TESTING.md) |
 
 ---
 

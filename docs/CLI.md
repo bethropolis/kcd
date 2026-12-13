@@ -13,10 +13,15 @@ These flags apply to every command:
 | `--instance <name>` | — | Named isolated daemon instance (`$XDG_RUNTIME_DIR/kcd/<name>/kcd.sock`) |
 | `--config <path>` | `~/.config/kcd/kcd.toml` | Path to config file |
 | `--log-level <level>` | `info` | Log verbosity: `debug`, `info`, `warn`, `error`, `quiet` |
+| `--color <mode>` | `auto` | Colored output: `auto`, `always`, `never` |
 | `--help`, `-h` | — | Show help |
 | `--version`, `-v` | — | Show version, commit, and build date |
 
 `--instance`, `--config`, and `--log-level` can also be set via environment variables `KCD_INSTANCE`, `KCD_CONFIG`, and `KCD_LOG_LEVEL`.
+
+Color is decided per stream (stdout and stderr independently): `--color=always` forces it, `--color=never` disables it, and `auto` enables it only for a terminal when `TERM` is set and not `dumb`. `NO_COLOR` (any non-empty value) disables color and wins over everything except `--color=always`; `CLICOLOR_FORCE` (non-empty, not `0`) forces it on; `CLICOLOR=0` disables it. Piped or redirected output is never colored unless forced. Color applies only to a few status tokens (state words, check marks, `warning:`/`error:` prefixes) — never to JSON output, device IDs, addresses, or verification codes. `--color` is CLI-only; there is no config-file key.
+
+In `--help` output the style map is: section headers (`COMMANDS:`, `GLOBAL OPTIONS:`, …) bold yellow; the command path in `NAME:`/`USAGE:` lines bold; command, subcommand, and flag names cyan; `<placeholder>` and `[optional]` tokens yellow; `[$ENV_VAR]`, `(default: …)`, and example comments dim; descriptions plain. Every command's help ends with an `EXAMPLES:` block of copy-pasteable commands (placeholders like `<device-id>`, never real IDs or a `$` prompt).
 
 Flags must come before positional arguments (`kcd battery --json <device-id>`, not `kcd battery <device-id> --json`). Anything after the first positional is treated as an argument, so a trailing flag is silently ignored rather than rejected.
 
@@ -160,6 +165,8 @@ to `~/Downloads` — grant Full Disk Access or set `download_dir` elsewhere).
 Synthetic input on macOS additionally requires Accessibility permission for
 the context the daemon runs in. `sshfs` is checked only for an explicit
 SSHFS SFTP backend; the default native backend needs no extra mount tool.
+Bluetooth is reported as `Bluetooth (BlueZ)` or `Bluetooth (IOBluetooth)`; see
+[`kcd devices --os-bonds`](#devices) for the daemon-owned snapshot.
 
 ---
 
@@ -174,6 +181,30 @@ Show daemon runtime information.
 | Flag | Description |
 |---|---|
 | `--json` | Output raw JSON |
+
+**OS Bluetooth bonds**
+
+`kcd devices --os-bonds [--json]` prints the OS bond list from the daemon. Each
+row shows the normalized address, OS device name, whether the OS bond exists
+(`PAIRED`), and whether the OS link is currently connected (`CONNECTED`).
+`PAIRED` is the OS bond, not KCD pairing, so a phone with no KCD record yet still
+appears and its address can be used with `kcd connect`. The listing is
+on-demand and read-only: it does not scan, pair, or connect.
+
+```text
+ADDRESS            NAME      PAIRED  CONNECTED
+AA:BB:CC:DD:EE:FF  Pixel 9   yes     yes
+11:22:33:44:55:66  Tablet    yes     no
+```
+
+A disabled transport prints an explicit message instead of an empty table. When
+the daemon has no manager or the profile is not registered, the response carries
+a `note` and the command prints it; LAN remains active. `--json` returns
+`enabled`, `available`, `backend`, `powerOn`, `devices`, and an optional `note`,
+`error`, `lastDialError` or per-device `linkOwned`. It reads the daemon's
+hardware snapshot, so a running daemon is required, and `bluetooth_status` is not
+permitted on the read-only IPC socket because it includes OS-bonded names and
+addresses.
 
 **Example output**
 
@@ -237,6 +268,7 @@ kcd devices [--json]
 | `--connected` | Only show paired devices that are currently connected |
 | `--paired` | Only show paired devices, including offline ones (unpaired strangers are hidden; check the `CONNECTED` column for liveness) |
 | `--bluetooth` | Only show devices whose last successful transport was Bluetooth |
+| `--os-bonds` | List the OS Bluetooth bonds and transport state instead of KCD devices (see below); cannot be combined with `--watch` |
 
 **Example output**
 
@@ -279,6 +311,8 @@ kcd devices --json | jq '.[0] | {name, transport, bluetooth_address, battery: .b
 
 ---
 
+---
+
 ## Targeting a device
 
 Commands that act on a device take it as an optional positional argument:
@@ -304,14 +338,28 @@ mandatory, so the remaining arguments stay unambiguous.
 
 ## Bluetooth
 
-> **Experimental:** native Bluetooth is opt-in and can drop or reconnect on
-> some adapter/phone combinations. Keep LAN available as a fallback. For
+> **Experimental and only partly verified:** native Bluetooth is opt-in and can
+> drop or reconnect on some adapter/phone combinations. Linux uses BlueZ; the
+> macOS IOBluetooth path is implemented but has not been validated on native
+> hardware or a real Android phone. Keep LAN available as a fallback. For Linux
 > diagnostics, run the daemon with `--log-level debug` and capture `btmon` on
-> the host.
+> the host. The supported peer scope is Android only.
 
-kcd does not own the BlueZ bond. Pair and trust the phone with your desktop's
-Bluetooth settings or `bluetoothctl`, then enable the Bluetooth backend in the
-KDE Connect app:
+**OS bond and KCD pairing are different.** The OS bond is the Bluetooth-level
+trust managed by Linux (`bluetoothctl`) or macOS (System Settings → Bluetooth).
+It encrypts the link and lets RFCOMM open; kcd never creates or removes it. KCD
+pairing is the application-level step: the peers exchange identities and pin
+each other's certificate fingerprints, and the result is stored in
+`devices.json`. Bluetooth needs both. Unbonding the phone in the OS breaks the
+transport even when kcd still lists it as paired; unpairing in kcd leaves the
+OS bond in place. `kcd devices` shows the transport and last Bluetooth address
+of a KCD device; `kcd devices --os-bonds` enumerates the OS bonds themselves,
+including a phone that has no KCD record yet.
+
+### Linux (BlueZ)
+
+Pair and trust the phone with your desktop's Bluetooth settings or
+`bluetoothctl`, then enable the Bluetooth backend in the KDE Connect app:
 
 ```text
 bluetoothctl power on
@@ -321,6 +369,31 @@ bluetoothctl scan on
 bluetoothctl pair AA:BB:CC:DD:EE:FF
 bluetoothctl trust AA:BB:CC:DD:EE:FF
 ```
+
+### macOS (IOBluetooth)
+
+Bond the phone in **System Settings → Bluetooth**, then enable the transport.
+If macOS asks for Bluetooth access, allow the daemon process under **System
+Settings → Privacy & Security → Bluetooth**. Permission is granted to the
+process that calls IOBluetooth, so the existing LaunchAgent
+(`~/Library/LaunchAgents/io.github.bethropolis.kcd.plist`, installed by
+`scripts/install-macos.sh`) and a manually started `kcd daemon` are different
+launch contexts; whether the LaunchAgent can hold the grant is unverified. A
+denial must leave LAN working. Do not add a second plist or an app bundle to
+work around this without a recorded decision. See
+[macOS support](MACOS_SUPPORT.md#bluetooth-on-macos).
+
+The macOS backend itself is implemented but unverified; no native Mac/Android
+pass has been recorded. Treat the transport as experimental until the
+[macOS Bluetooth test matrix](review/macos-bluetooth-transport/MACOS_TEST_MATRIX.md)
+is filled in. It is **outgoing-only**: phone-initiated RFCOMM is not accepted
+until the bond-before-data ordering is proven. The daemon now retains the
+Bluetooth manager and its platform owner watcher when profile registration
+fails, so a later service/owner return can resume paired reconnects without a
+daemon restart. macOS power transitions (Bluetooth off/on, sleep/wake) may still
+require a restart until Phase 6 recovery is verified.
+
+### Connect and pair
 
 The daemon must run with `[bluetooth] enabled = true`. Connect and pair with
 the normal commands:
@@ -370,9 +443,10 @@ kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 
 > On the Android side, open KDE Connect → ⋮ → "Add device by IP address" and enter your PC's IP if the phone isn't finding the PC either.
 
-> **Bluetooth:** bond the phone with `bluetoothctl` first, then use the MAC
-> form. The daemon must run with `[bluetooth] enabled = true`. See
-> [Bluetooth](#bluetooth).
+> **Bluetooth:** bond the phone in the OS first (Linux `bluetoothctl`, macOS
+> System Settings → Bluetooth), then use the MAC form. On macOS, grant the
+> daemon Bluetooth permission if prompted. The daemon must run with
+> `[bluetooth] enabled = true`. See [`kcd devices --os-bonds`](#devices).
 
 > **Auto-reconnect:** paired devices reconnect automatically after a
 > connection drop. The daemon dials the last known IP with exponential
@@ -380,11 +454,12 @@ kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 > when the LAN dial fails. A LAN sighting replaces a Bluetooth session once it
 > is older than `reconnect.flap_threshold` (default 15s); set
 > `bluetooth.prefer = "bluetooth"` to keep the working Bluetooth link instead.
-> If BlueZ reports a stale already-connected profile, kcd resets it and retries
-> once. When Bluetooth is disabled or unavailable, it falls back to the last
+> On Linux, if the BlueZ backend reports a stale already-connected profile, kcd
+> resets it and retries once. When Bluetooth is disabled or unavailable, it
+> falls back to the last
 > LAN address and the UDP reconnect broadcast. For unexplained drops, run
-> `kcd --log-level debug daemon` and capture `btmon`; link-close logs include
-> the multiplexer cause. To stop reconnection, unpair the device.
+> `kcd --log-level debug daemon` and capture `btmon` on Linux; link-close logs
+> include the multiplexer cause. To stop reconnection, unpair the device.
 
 ---
 
@@ -568,13 +643,23 @@ plugin cannot receive a request.
 
 ## clipboard
 
-Push the local clipboard content to a device.
+Push the local clipboard content to a device. On success it prints the
+recipient's name: `Clipboard sent to <device-name>` for text, or
+`Clipboard image sent to <device-name> (clipboard-….png)` when the
+clipboard holds an image instead of text; the temp file is deleted after
+the transfer. An empty clipboard prints `Clipboard is empty; nothing sent`
+and sends nothing. `--watch` remains text-only. A file copied
+in Finder/a file manager sends its name as text, not the file itself.
 
 ```
-kcd clipboard [device-id]
+kcd clipboard [device]
 ```
 
-If `device-id` is omitted, `kcd` automatically targets the first paired and connected device.
+The device may be given as a device ID, a unique ID prefix, or its name
+(quote names with spaces, e.g. `kcd clipboard "itel RS4"`). If it is
+omitted, `kcd` targets the only paired and connected device, or offers a
+numbered picker on an interactive terminal when several are connected
+(non-terminal use errors instead).
 
 **Clipboard backend detection**
 

@@ -9,6 +9,7 @@ import (
 	"github.com/bethropolis/kcd/internal/plugins/connectivity"
 	"github.com/bethropolis/kcd/internal/plugins/remotesystemvolume"
 	"github.com/bethropolis/kcd/internal/plugins/telephony"
+	"github.com/bethropolis/kcd/internal/termcolor"
 )
 
 // truncate shortens free-form text to keep one event on one line.
@@ -121,56 +122,69 @@ func num(payload map[string]any, key string) (int, bool) {
 // formatEvent renders one event human-readable, newline included (or leading
 // carriage return for in-place progress), so callers print without adding one.
 func formatEvent(ev events.Event) string {
+	return formatEventStyled(ev, termcolor.Palette{})
+}
+
+// formatEventStyled renders one event like formatEvent, dimming only the
+// event-kind label after the device prefix, because the payload after it
+// carries codes and values the user may copy or grep.
+func formatEventStyled(ev events.Event, palette termcolor.Palette) string {
 	// A nil or non-map payload still renders for the types below that read
 	// nothing; the map assertion simply yields nil and lookups return "".
 	payload, _ := ev.Payload.(map[string]interface{})
 
+	// line joins the uncolored device prefix, the dimmed label, and the
+	// uncolored payload tail.
+	line := func(head, tail string) string {
+		return "[" + ev.DeviceID + "] " + palette.Paint(termcolor.StyleDim, head) + tail
+	}
+
 	switch ev.Type {
 	case events.TypeBatteryUpdate:
-		return fmt.Sprintf("[%s] battery: %v%% (charging: %v)\n", ev.DeviceID, payload["charge"], payload["charging"])
+		return line("battery:", fmt.Sprintf(" %v%% (charging: %v)\n", payload["charge"], payload["charging"]))
 
 	case events.TypeBatteryThreshold:
 		level := "full"
 		if e, ok := num(payload, "event"); ok && e == 1 {
 			level = "low"
 		}
-		return fmt.Sprintf("[%s] battery %s: %v%%%s\n", ev.DeviceID, level, payload["charge"], chargingSuffix(payload))
+		return line("battery "+level+":", fmt.Sprintf(" %v%%%s\n", payload["charge"], chargingSuffix(payload)))
 
 	case events.TypeNotification:
-		return fmt.Sprintf("[%s] notification: %s - %s\n", ev.DeviceID, payload["appName"], payload["title"])
+		return line("notification:", fmt.Sprintf(" %s - %s\n", payload["appName"], payload["title"]))
 
 	case events.TypeNotificationCanceled:
-		return fmt.Sprintf("[%s] notification cancelled: %s\n", ev.DeviceID, payload["id"])
+		return line("notification cancelled:", fmt.Sprintf(" %s\n", payload["id"]))
 
 	case events.TypeShareProgress:
-		return fmt.Sprintf("\r[%s] transfer: %s... %v/%v bytes", ev.DeviceID, payload["file"], payload["current"], payload["total"])
+		return "\r" + line("transfer:", fmt.Sprintf(" %s... %v/%v bytes", payload["file"], payload["current"], payload["total"]))
 
 	case events.TypeShareComplete:
-		return fmt.Sprintf("\n[%s] transfer complete: %s\n", ev.DeviceID, payload["file"])
+		return "\n" + line("transfer complete:", fmt.Sprintf(" %s\n", payload["file"]))
 
 	case events.TypeShareText:
-		return fmt.Sprintf("[%s] share text: %s\n", ev.DeviceID, payload["text"])
+		return line("share text:", fmt.Sprintf(" %s\n", payload["text"]))
 
 	case events.TypeShareURL:
-		return fmt.Sprintf("[%s] share url: %s\n", ev.DeviceID, payload["url"])
+		return line("share url:", fmt.Sprintf(" %s\n", payload["url"]))
 
 	case events.TypeSftpMount:
-		return fmt.Sprintf("[%s] SFTP credentials received: %s\n", ev.DeviceID, payload["uri"])
+		return line("SFTP credentials received:", fmt.Sprintf(" %s\n", payload["uri"]))
 
 	case events.TypeSftpMounted:
-		return fmt.Sprintf("[%s] SFTP mounted at %s%s\n", ev.DeviceID, payload["mountPoint"], volumeSuffix(payload))
+		return line("SFTP mounted at", fmt.Sprintf(" %s%s\n", payload["mountPoint"], volumeSuffix(payload)))
 
 	case events.TypeSftpUnmounted:
-		return fmt.Sprintf("[%s] SFTP unmounted (was %s)\n", ev.DeviceID, payload["mountPoint"])
+		return line("SFTP unmounted", fmt.Sprintf(" (was %s)\n", payload["mountPoint"]))
 
 	case events.TypePairRequested:
-		return fmt.Sprintf("[%s] pair request from %s (%s). code: %v\n", ev.DeviceID, payload["name"], payload["type"], payload["verificationKey"])
+		return line("pair request from", fmt.Sprintf(" %s (%s). code: %v\n", payload["name"], payload["type"], payload["verificationKey"]))
 
 	case events.TypePairAccepted:
-		return fmt.Sprintf("[%s] paired with %s\n", ev.DeviceID, payload["name"])
+		return line("paired with", fmt.Sprintf(" %s\n", payload["name"]))
 
 	case events.TypePairRejected:
-		return fmt.Sprintf("[%s] pair rejected or cancelled by %s\n", ev.DeviceID, payload["name"])
+		return line("pair rejected or cancelled by", fmt.Sprintf(" %s\n", payload["name"]))
 
 	case events.TypeMprisUpdate:
 		state := "⏹"
@@ -183,7 +197,7 @@ func formatEvent(ev events.Event) string {
 		title, _ := payload["title"].(string)
 		artist, _ := payload["artist"].(string)
 		var b strings.Builder
-		fmt.Fprintf(&b, "[%s] %s %s", ev.DeviceID, state, player)
+		fmt.Fprintf(&b, " %s", player)
 		if title != "" {
 			fmt.Fprintf(&b, " - %s", title)
 		}
@@ -191,16 +205,16 @@ func formatEvent(ev events.Event) string {
 			fmt.Fprintf(&b, " (%s)", artist)
 		}
 		b.WriteString("\n")
-		return b.String()
+		return line(state, b.String())
 
 	case events.TypeSMSIncoming:
-		return fmt.Sprintf("[%s] sms from %s: %s\n", ev.DeviceID, payload["sender"], oneLine(truncate(str(payload, "body"), 72)))
+		return line("sms from", fmt.Sprintf(" %s: %s\n", payload["sender"], oneLine(truncate(str(payload, "body"), 72))))
 
 	case events.TypeSMSAttachment:
-		return fmt.Sprintf("[%s] sms attachment saved: %s\n", ev.DeviceID, oneLine(truncate(str(payload, "filename"), 48)))
+		return line("sms attachment saved:", fmt.Sprintf(" %s\n", oneLine(truncate(str(payload, "filename"), 48))))
 
 	case events.TypePingReceived:
-		return fmt.Sprintf("[%s] ping: %s\n", ev.DeviceID, oneLine(truncate(str(payload, "message"), 60)))
+		return line("ping:", fmt.Sprintf(" %s\n", oneLine(truncate(str(payload, "message"), 60))))
 
 	case events.TypeConnectivityUpdate:
 		var body connectivity.ConnectivityBody
@@ -211,7 +225,7 @@ func formatEvent(ev events.Event) string {
 		if len(lines) == 0 {
 			break
 		}
-		return fmt.Sprintf("[%s] connectivity: %s\n", ev.DeviceID, strings.Join(lines, ", "))
+		return line("connectivity:", fmt.Sprintf(" %s\n", strings.Join(lines, ", ")))
 
 	case events.TypeTelephonyRinging, events.TypeTelephonyTalking, events.TypeTelephonyMissed, events.TypeTelephonyCanceled:
 		var body telephony.TelephonyBody
@@ -222,15 +236,15 @@ func formatEvent(ev events.Event) string {
 		// the terminal line and the popup read the same way.
 		caller := callerLabel(&body)
 		if caller == "" {
-			return fmt.Sprintf("[%s] %s\n", ev.DeviceID, telephonyLabel(ev.Type))
+			return line(telephonyLabel(ev.Type), "\n")
 		}
-		return fmt.Sprintf("[%s] %s: %s\n", ev.DeviceID, telephonyLabel(ev.Type), caller)
+		return line(telephonyLabel(ev.Type)+":", fmt.Sprintf(" %s\n", caller))
 
 	case events.TypeVolumeUpdate:
 		// Two publishers share this type: the systemvolume plugin reports a
 		// single stream, remotesystemvolume can report a whole sink list.
 		if _, ok := payload["sinks"]; ok {
-			return fmt.Sprintf("[%s] volume: %s\n", ev.DeviceID, sinkSummary(payload["sinks"]))
+			return line("volume:", fmt.Sprintf(" %s\n", sinkSummary(payload["sinks"])))
 		}
 		name := str(payload, "name")
 		if name == "" {
@@ -238,29 +252,29 @@ func formatEvent(ev events.Event) string {
 		}
 		name = oneLine(truncate(name, 40))
 		if m, ok := payload["muted"].(bool); ok && m {
-			return fmt.Sprintf("[%s] volume: %s (muted)\n", ev.DeviceID, name)
+			return line("volume:", fmt.Sprintf(" %s (muted)\n", name))
 		}
 		if volume, ok := payload["volume"]; ok {
-			return fmt.Sprintf("[%s] volume: %s %v%%\n", ev.DeviceID, name, volume)
+			return line("volume:", fmt.Sprintf(" %s %v%%\n", name, volume))
 		}
 		if _, ok := payload["muted"]; ok {
-			return fmt.Sprintf("[%s] volume: %s (unmuted)\n", ev.DeviceID, name)
+			return line("volume:", fmt.Sprintf(" %s (unmuted)\n", name))
 		}
-		return fmt.Sprintf("[%s] volume: %s updated\n", ev.DeviceID, name)
+		return line("volume:", fmt.Sprintf(" %s updated\n", name))
 
 	case events.TypeRunCommandOutput:
-		return fmt.Sprintf("[%s] runcommand %s: %s\n", ev.DeviceID, runCommandLabel(payload), runCommandDetail(payload))
+		return line("runcommand", fmt.Sprintf(" %s: %s\n", runCommandLabel(payload), runCommandDetail(payload)))
 
 	case events.TypeContactsUpdated:
 		if str(payload, "phase") == "vcards" {
 			stored, _ := num(payload, "stored")
 			skipped, _ := num(payload, "skipped")
 			if skipped == 0 {
-				return fmt.Sprintf("[%s] contacts: %d saved\n", ev.DeviceID, stored)
+				return line("contacts:", fmt.Sprintf(" %d saved\n", stored))
 			}
-			return fmt.Sprintf("[%s] contacts: %d saved, %d skipped\n", ev.DeviceID, stored, skipped)
+			return line("contacts:", fmt.Sprintf(" %d saved, %d skipped\n", stored, skipped))
 		}
-		return fmt.Sprintf("[%s] contacts: %s\n", ev.DeviceID, contactDelta(payload))
+		return line("contacts:", fmt.Sprintf(" %s\n", contactDelta(payload)))
 
 	// device.connected / device.added keep the bare type token as the first
 	// field so anything grepping for it still matches; the detail follows.
@@ -276,22 +290,22 @@ func formatEvent(ev events.Event) string {
 		if name == "" {
 			break
 		}
-		return fmt.Sprintf("[%s] device.added: %s\n", ev.DeviceID, oneLine(truncate(name, 40)))
+		return line("device.added:", fmt.Sprintf(" %s\n", oneLine(truncate(name, 40))))
 
 	case events.TypeDeviceConnected:
 		name, typeName := str(payload, "name"), str(payload, "type")
 		if name == "" && typeName == "" {
 			break
 		}
-		return fmt.Sprintf("[%s] device.connected: %s (%s)\n", ev.DeviceID, oneLine(truncate(name, 32)), typeName)
+		return line("device.connected:", fmt.Sprintf(" %s (%s)\n", oneLine(truncate(name, 32)), typeName))
 
 	default:
 		// state.snapshot is written straight to the socket by IPC; rendering
 		// it would flood the terminal. The rest here carry no payload.
-		return fmt.Sprintf("[%s] %s\n", ev.DeviceID, ev.Type)
+		return line(string(ev.Type), "\n")
 	}
 
-	return fmt.Sprintf("[%s] %s\n", ev.DeviceID, ev.Type)
+	return line(string(ev.Type), "\n")
 }
 
 // callerLabel prefers a contact name and falls back to the raw number, the way

@@ -21,6 +21,7 @@ const (
 	CmdRunExec              = "run_exec"
 	CmdShare                = "share"
 	CmdConnect              = "connect"
+	CmdBluetoothStatus      = "bluetooth_status"
 	CmdBroadcastStart       = "broadcast_start"
 	CmdBroadcastStop        = "broadcast_stop"
 	CmdWatch                = "watch"
@@ -67,6 +68,52 @@ type ConnectPayload struct {
 // It is empty for the asynchronous IP path.
 type ConnectResult struct {
 	DeviceID string `json:"deviceId,omitempty"`
+}
+
+// BluetoothStatusDevice is one OS-bonded Bluetooth device. Paired is the OS
+// bond; it is separate from KDE Connect pairing.
+type BluetoothStatusDevice struct {
+	Address   string `json:"address"`
+	Name      string `json:"name,omitempty"`
+	Paired    bool   `json:"paired"`
+	Connected bool   `json:"connected"`
+	// LinkOwned is optional and additive: when present (true) the daemon
+	// opened the ACL link (or successfully dialled over it) rather than
+	// inheriting a link opened by another client. Omitted when false, which
+	// is the case on backends that do not track link ownership.
+	LinkOwned bool `json:"linkOwned,omitempty"`
+}
+
+// BluetoothStatusResponse is the daemon-owned Bluetooth transport snapshot.
+// Note explains a disabled or unavailable transport without turning an
+// expected state into an IPC failure.
+type BluetoothStatusResponse struct {
+	Enabled   bool                    `json:"enabled"`
+	Available bool                    `json:"available"`
+	Backend   string                  `json:"backend,omitempty"`
+	PowerOn   bool                    `json:"powerOn"`
+	Devices   []BluetoothStatusDevice `json:"devices"`
+	Note      string                  `json:"note,omitempty"`
+	Error     string                  `json:"error,omitempty"`
+	// LastDialError is optional and additive: a class label for the most
+	// recent failed Bluetooth dial (for example "timeout" or "not_paired"),
+	// never raw error text. Omitted when no dial has failed since the last
+	// successful one.
+	LastDialError string `json:"lastDialError,omitempty"`
+}
+
+// ClipboardPushResponse is the data of a clipboard_push reply on success:
+// Kind is "text" for a text push, "image" when an image was sent (File is
+// its base name), and "none" when the clipboard was empty and nothing was
+// sent. DeviceID and DeviceName are optional additive fields populated by
+// current daemons so clients (KCDBar/CLI) can name the recipient without a
+// second devices lookup; older daemons may omit them, and text pushes on
+// older daemons omit data entirely.
+type ClipboardPushResponse struct {
+	Kind       string `json:"kind"`
+	File       string `json:"file,omitempty"`
+	DeviceID   string `json:"deviceId,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
 }
 
 // Request is sent from the client to the local daemon.

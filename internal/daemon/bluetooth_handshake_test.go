@@ -285,3 +285,151 @@ func TestHandleBluetoothConnectionRejectsMissingCertificate(t *testing.T) {
 		t.Fatalf("handshake error = %v, want missing certificate", err)
 	}
 }
+
+// useBluetoothHandshakeSettle shortens the production settle for one test.
+// Tests using it must not run in parallel with other handshake tests.
+func useBluetoothHandshakeSettle(t *testing.T, d time.Duration) {
+	t.Helper()
+	orig := bluetoothHandshakeFailureSettleDuration
+	bluetoothHandshakeFailureSettleDuration = d
+	t.Cleanup(func() { bluetoothHandshakeFailureSettleDuration = orig })
+}
+
+func newBluetoothHandshakeEnv(t *testing.T, id string) *transportEnv {
+	t.Helper()
+	return &transportEnv{
+		bluetoothIdentity: bluetoothIdentityFor(t, id),
+		devices:           device.NewRegistry(nil),
+		plugins:           plugin.NewRegistry(log.Nop()),
+		localID:           id,
+		cfg:               config.Defaults(),
+		logger:            log.Nop(),
+	}
+}
+
+// readOurIdentity consumes the server's identity packet, which proves its
+// write completed over the synchronous pipe.
+func readOurIdentity(t *testing.T, conn *transport.Conn) {
+	t.Helper()
+	pkt, err := conn.ReadPacket()
+	if err != nil {
+		t.Fatal(err)
+	}
+	protocol.ReleasePacket(pkt)
+}
+
+func TestHandleBluetoothConnectionCancelledCtxAfterWriteSettles(t *testing.T) {
+	settle := 300 * time.Millisecond
+	useBluetoothHandshakeSettle(t, settle)
+
+	serverID := strings.Repeat("a", 32)
+	peerID := strings.Repeat("b", 32)
+	env := newBluetoothHandshakeEnv(t, serverID)
+
+	serverRaw, clientRaw := net.Pipe()
+	defer serverRaw.Close()
+	defer clientRaw.Close()
+	serverConn := transport.NewBluetoothConn(serverRaw, "", nil)
+	clientConn := transport.NewBluetoothConn(clientRaw, "", nil)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- env.HandleBluetoothConnection(ctx, serverConn, "", false) }()
+
+	readOurIdentity(t, clientConn)
+	cancelAt := time.Now()
+	cancel()
+
+	// The peer's (valid) identity is delayed until after cancellation.
+	if err := clientConn.WritePacket(bluetoothIdentityFor(t, peerID)); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("handshake error = %v, want context.Canceled", err)
+		}
+		elapsed := time.Since(cancelAt)
+		if elapsed < settle {
+			t.Fatalf("returned after %v, want at least the %s settle", elapsed, settle)
+		}
+		if elapsed > settle+2*time.Second {
+			t.Fatalf("returned after %v, want within settle (%s) plus slack", elapsed, settle)
+		}
+	case <-time.After(settle + 5*time.Second):
+		t.Fatal("handshake did not return after cancellation")
+	}
+}
+
+func TestHandleBluetoothConnectionReadErrorAfterWriteSettles(t *testing.T) {
+	settle := 300 * time.Millisecond
+	useBluetoothHandshakeSettle(t, settle)
+
+	id := strings.Repeat("a", 32)
+	env := newBluetoothHandshakeEnv(t, id)
+
+	serverRaw, clientRaw := net.Pipe()
+	defer serverRaw.Close()
+	serverConn := transport.NewBluetoothConn(serverRaw, "", nil)
+	clientConn := transport.NewBluetoothConn(clientRaw, "", nil)
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- env.HandleBluetoothConnection(ctx, serverConn, "", false) }()
+
+	readOurIdentity(t, clientConn)
+	closedAt := time.Now()
+	if err := clientRaw.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Fatal("handshake succeeded after peer closed during read")
+		}
+		elapsed := time.Since(closedAt)
+		if elapsed < settle {
+			t.Fatalf("returned after %v, want at least the %s settle", elapsed, settle)
+		}
+		if elapsed > settle+2*time.Second {
+			t.Fatalf("returned after %v, want within settle (%s) plus slack", elapsed, settle)
+		}
+	case <-time.After(settle + 5*time.Second):
+		t.Fatal("handshake did not return after peer closed")
+	}
+}
+
+func TestHandleBluetoothConnectionSuccessSkipsSettle(t *testing.T) {
+	settle := 1500 * time.Millisecond
+	useBluetoothHandshakeSettle(t, settle)
+
+	serverID := strings.Repeat("a", 32)
+	clientID := strings.Repeat("b", 32)
+	serverEnv := newBluetoothHandshakeEnv(t, serverID)
+	clientEnv := newBluetoothHandshakeEnv(t, clientID)
+
+	serverRaw, clientRaw := net.Pipe()
+	serverConn := transport.NewBluetoothConn(serverRaw, "AA:BB:CC:DD:EE:FF", nil)
+	clientConn := transport.NewBluetoothConn(clientRaw, "11:22:33:44:55:66", nil)
+	defer serverConn.Close()
+	defer clientConn.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	errs := make(chan error, 2)
+	start := time.Now()
+	go func() { errs <- serverEnv.HandleBluetoothConnection(ctx, serverConn, "", false) }()
+	go func() { errs <- clientEnv.HandleBluetoothConnection(ctx, clientConn, "", false) }()
+	for range 2 {
+		if err := <-errs; err != nil {
+			t.Fatalf("handshake: %v", err)
+		}
+	}
+	if elapsed := time.Since(start); elapsed >= settle {
+		t.Fatalf("successful handshake took %v, want it to skip the %s settle", elapsed, settle)
+	}
+}

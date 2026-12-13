@@ -51,6 +51,9 @@ complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -l log-level -d 'Log level' -r \
     -a 'debug\tVerbose info\twarn\tWarnings only\terror\tErrors only\tquiet\tSilent'
+complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
+    -l color -d 'Colored output' -r \
+    -a 'auto\tAutomatic\talways\tAlways color\tnever\tNever color'
 
 # ---------------------------------------------------------------------------
 # Top-level subcommands

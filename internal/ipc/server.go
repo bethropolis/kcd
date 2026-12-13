@@ -23,6 +23,9 @@ type Server struct {
 	handler  *Handler
 	logger   log.Logger
 	readOnly bool
+	// readDeadline, when positive, overrides ipcReadDeadline for the first
+	// request line; it exists so tests can shorten that wait.
+	readDeadline time.Duration
 
 	lockFile   *os.File
 	socketInfo os.FileInfo
@@ -41,6 +44,13 @@ const (
 	ipcKeepAliveDeadline = 5 * time.Minute
 	maxIPCLine           = 1 << 20
 )
+
+func (s *Server) requestReadDeadline() time.Duration {
+	if s.readDeadline > 0 {
+		return s.readDeadline
+	}
+	return ipcReadDeadline
+}
 
 var errIPCLineTooLong = errors.New("ipc request exceeds max line size")
 
@@ -119,7 +129,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 		}
 	}()
 	reader := bufio.NewReader(conn)
-	_ = conn.SetReadDeadline(time.Now().Add(ipcReadDeadline))
+	_ = conn.SetReadDeadline(time.Now().Add(s.requestReadDeadline()))
 	line, err := readIPCLine(reader)
 	if err != nil {
 		if errors.Is(err, errIPCLineTooLong) {

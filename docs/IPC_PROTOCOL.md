@@ -284,6 +284,66 @@ Send a ping packet to a device.
 
 ### 3.2 Plugin Commands (registered via `handler.Register`)
 
+#### `bluetooth_status`
+
+Return the daemon-owned Bluetooth transport snapshot. The daemon owns platform
+state because on macOS Bluetooth permission belongs to the daemon process, not
+to a CLI or client process. The command is an on-demand read: it never scans,
+starts a timer, or publishes an event.
+
+**Request payload:** none
+
+**Response data:** `BluetoothStatusResponse`
+
+```json
+{
+  "ok": true,
+  "data": {
+    "enabled": true,
+    "available": true,
+    "backend": "BlueZ",
+    "powerOn": true,
+    "devices": [
+      {
+        "address": "AA:BB:CC:DD:EE:FF",
+        "name": "Pixel 9",
+        "paired": true,
+        "connected": true
+      }
+    ]
+  }
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `enabled` | bool | Mirrors `[bluetooth] enabled` |
+| `available` | bool | Whether the platform profile is currently registered |
+| `backend` | string | `"BlueZ"`, `"IOBluetooth"`, or `"unsupported"` |
+| `powerOn` | bool | Measured controller power, never inferred from config |
+| `devices` | array | OS-bonded devices, sorted by address |
+| `note` | string (optional) | Why a disabled or unavailable transport has no devices |
+| `error` | string (optional) | Transport error detail when one is available |
+| `lastDialError` | string (optional, additive) | Class label of the most recent failed Bluetooth dial, e.g. `"timeout"`, `"not_paired"`, `"not_power_on"`, `"link_refresh"`, `"ambiguous_service"`, `"unsupported"`, `"closed"`, `"canceled"`, or `"failed"`. Omitted when no dial has failed since the last successful one. Never raw error text, so it contains no addresses or error messages |
+
+Each `devices` entry has `address`, `name`, `paired`, and `connected`. `paired`
+is the OS Bluetooth bond; it is separate from KDE Connect pairing and does not
+mean the peer is trusted by kcd. `connected` is the OS link state, not a KCD
+session. A device may also carry `linkOwned` (bool, optional, additive): when
+present and true, the daemon opened the ACL link (or successfully dialled over
+it) rather than inheriting a link opened by another client. It is omitted when
+false, which is current behaviour on backends that do not track link ownership
+(including Linux). Both optional fields are additive: older clients ignore
+them, and their absence has the same meaning as before this revision.
+
+A disabled transport, or an enabled transport with no manager, returns
+`ok: true` with `enabled`/`available` set accordingly, an explanatory `note`,
+and `devices: []`; it is not an IPC failure. A platform query failure returns
+`not_supported` (unsupported backend) or `internal` with a cleaned message.
+`bluetooth_status` is **not** available on the read-only socket because the
+device list contains OS-bonded names and addresses; read-only clients should use
+the existing `devices` transport fields for KCD devices.
+
 #### `connect`
 
 Connect to a device by IP address, or by Bluetooth address when the optional
@@ -432,7 +492,7 @@ emits a cached `connectivity.update` on subscribe so clients never boot blind.
 
 #### `clipboard_push`
 
-Push the local clipboard content to a device.
+Push the local clipboard content (text or image) to a device.
 
 **Request payload:**
 
@@ -440,9 +500,25 @@ Push the local clipboard content to a device.
 {"deviceId": "a1b2c3d4e5f6_..."}
 ```
 
-The daemon reads the local clipboard via `wl-paste` or `xclip` and sends it.
+The daemon detects the clipboard type first. Text is sent as before
+(`kdeconnect.clipboard` packet). An image-only clipboard is written to a
+private temp file (streamed, 64 MiB cap) and sent as a file transfer
+(`kdeconnect.share.request`); the temp file is deleted when the transfer
+finishes. If the share plugin is disabled, the push fails with code
+`plugin_disabled` and no file is sent. An empty clipboard is not an
+error: the push succeeds with `kind: "none"` and nothing is sent.
+`--watch` remains text-only. Note: a file copied in a file
+manager puts its name on the clipboard as text — the name is sent, not
+the file.
 
-**Response data:** none
+**Response data:** always present on success, and includes the optional
+additive `deviceId`/`deviceName` of the recipient so clients can name it
+without a second devices lookup. For text:
+`{"kind": "text", "deviceId": "...", "deviceName": "..."}`. For an image:
+`{"kind": "image", "file": "clipboard-20261213-153045.png", "deviceId": "...", "deviceName": "..."}`
+(`file` is a base name only). For an empty clipboard:
+`{"kind": "none", "deviceId": "...", "deviceName": "..."}`. Older daemons
+omit the data entirely for text pushes and omit `deviceId`/`deviceName`.
 
 #### `share`
 

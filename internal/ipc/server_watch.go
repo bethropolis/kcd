@@ -2,6 +2,7 @@ package ipc
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"time"
 
@@ -11,6 +12,11 @@ import (
 
 func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 	defer conn.Close()
+
+	// Clear the request-line deadline: a watch client sends nothing more,
+	// so it would fire spuriously and look like a dead peer to the reader
+	// goroutine below.
+	_ = conn.SetReadDeadline(time.Time{})
 
 	var p WatchPayload
 	if len(payload) > 0 {
@@ -75,15 +81,29 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 	defer sub.Close()
 
 	// Watch clients send nothing after subscribing, so any read completion
-	// (EOF, error, or an unexpected byte) means the peer is gone. Closing
-	// the subscriber ends the range loop below (closing the conn alone
-	// would not: nothing writes until the next event); without this a
-	// killed client leaks its subscriber indefinitely at idle, and
-	// HasSubscribers keeps work (SMS arming, media polling) running for
-	// nobody. The deferred sub.Close() then no-ops.
+	// (EOF, error, or an unexpected byte) means the peer is gone. A timeout
+	// is the exception: no peer data arrived, an expired deadline is not a
+	// dead peer. Closing the subscriber ends the range loop below (closing
+	// the conn alone would not: nothing writes until the next event);
+	// without this a killed client leaks its subscriber indefinitely at
+	// idle, and HasSubscribers keeps work (SMS arming, media polling)
+	// running for nobody. The deferred sub.Close() then no-ops.
 	go func() {
 		buf := make([]byte, 1)
-		_, _ = conn.Read(buf)
+		for {
+			n, err := conn.Read(buf)
+			if n > 0 {
+				break
+			}
+			var netErr net.Error
+			if errors.As(err, &netErr) && netErr.Timeout() {
+				// Clearing makes the next Read block instead of
+				// returning the same expired deadline forever.
+				_ = conn.SetReadDeadline(time.Time{})
+				continue
+			}
+			break
+		}
 		sub.Close()
 		_ = conn.Close()
 	}()

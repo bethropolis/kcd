@@ -7,7 +7,7 @@ import (
 
 func TestBluetoothDefaultsAndValidation(t *testing.T) {
 	cfg := Defaults()
-	want := BluetoothConfig{Enabled: false, SettleDelay: "500ms", ConnectTimeout: "15s", Prefer: "lan", LANFallbackAfter: "20s"}
+	want := BluetoothConfig{Enabled: false, PublishIncoming: false, SettleDelay: "500ms", ConnectTimeout: "15s", Prefer: "lan", LANFallbackAfter: "20s"}
 	if cfg.Bluetooth != want {
 		t.Fatalf("bluetooth defaults = %+v, want %+v", cfg.Bluetooth, want)
 	}
