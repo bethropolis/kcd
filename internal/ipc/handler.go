@@ -1,7 +1,6 @@
 package ipc
 
 import (
-	"encoding/json"
 	"sort"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -15,7 +14,6 @@ type Handler struct {
 	plugins *plugin.Registry
 	bus     *events.Bus
 	routes  map[string]func(Request) Response
-	prompts *PromptManager
 }
 
 // NewHandler creates a new IPC command handler.
@@ -25,9 +23,7 @@ func NewHandler(devices *device.Registry, plugins *plugin.Registry, bus *events.
 		plugins: plugins,
 		bus:     bus,
 		routes:  make(map[string]func(Request) Response),
-		prompts: NewPromptManager(bus),
 	}
-	h.routes[CmdPromptRespond] = h.handlePromptRespond
 	return h
 }
 
@@ -52,15 +48,4 @@ func (h *Handler) HandleRequest(req Request) Response {
 		return fn(req)
 	}
 	return Err(CodeUnknownCommand, "unknown command", map[string]string{"command": req.Command})
-}
-
-func (h *Handler) handlePromptRespond(req Request) Response {
-	var response PromptRespondPayload
-	if err := json.Unmarshal(req.Payload, &response); err != nil || response.PromptID == "" || response.Choice == "" {
-		return Err(CodeInvalidPayload, "invalid prompt response", nil)
-	}
-	if h.prompts == nil || !h.prompts.Respond(response.PromptID, response.Choice) {
-		return Err(CodeDeviceNotFound, "prompt not found", map[string]string{"promptId": response.PromptID})
-	}
-	return Response{OK: true}
 }

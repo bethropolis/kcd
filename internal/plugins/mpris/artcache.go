@@ -11,9 +11,11 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/bethropolis/kcd/internal/log"
 )
@@ -152,6 +154,7 @@ func (c *ArtCache) Resolve(rawURL string) string {
 	}
 	path = "file://" + matches[0]
 	c.mu.Lock()
+	c.boundResolvedLocked()
 	c.resolved[rawURL] = path
 	c.mu.Unlock()
 	return path
@@ -189,28 +192,96 @@ func (c *ArtCache) Commit(rawURL, tmpPath string) (string, error) {
 		return "", fmt.Errorf("artcache: decode failed: %w", err)
 	}
 
-	// Written in place inside the cache dir: no cross-device rename involved.
 	dst, err := c.safePath(c.Key(rawURL), ".jpg")
 	if err != nil {
 		return "", err
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0600)
+	// Encode to a temp file in the cache dir, sync, then rename: readers
+	// resolving this art must never observe a truncated JPEG mid-write.
+	out, err := os.CreateTemp(c.dir, ".commit-*")
 	if err != nil {
 		return "", err
 	}
+	tmpName := out.Name()
+	cleanup := func() {
+		_ = out.Close()
+		_ = os.Remove(tmpName)
+	}
 	if err := jpeg.Encode(out, img, &jpeg.Options{Quality: 85}); err != nil {
-		out.Close()
-		os.Remove(dst)
+		cleanup()
 		return "", fmt.Errorf("artcache: re-encode failed: %w", err)
 	}
+	if err := out.Sync(); err != nil {
+		cleanup()
+		return "", fmt.Errorf("artcache: sync failed: %w", err)
+	}
 	if err := out.Close(); err != nil {
-		os.Remove(dst)
+		_ = os.Remove(tmpName)
 		return "", fmt.Errorf("artcache: close failed: %w", err)
 	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		_ = os.Remove(tmpName)
+		return "", fmt.Errorf("artcache: commit failed: %w", err)
+	}
+
+	c.enforceCap()
 
 	fileURL := "file://" + dst
 	c.mu.Lock()
+	c.boundResolvedLocked()
 	c.resolved[rawURL] = fileURL
 	c.mu.Unlock()
 	return fileURL, nil
+}
+
+// boundResolvedLocked caps the in-memory resolution map. Entries are
+// re-resolvable from disk, so clearing wholesale is safe. Caller holds mu.
+func (c *ArtCache) boundResolvedLocked() {
+	if len(c.resolved) > 2*maxArtCacheFiles {
+		clear(c.resolved)
+	}
+}
+
+// enforceCap deletes oldest cached files (and their resolved entries)
+// until the cache holds at most maxArtCacheFiles files. Called at commit
+// time, not only at startup, so a long-lived daemon cannot grow past it.
+func (c *ArtCache) enforceCap() {
+	entries, err := os.ReadDir(c.dir)
+	if err != nil || len(entries) <= maxArtCacheFiles {
+		return
+	}
+	type cachedArt struct {
+		path    string
+		modTime time.Time
+	}
+	var files []cachedArt
+	for _, entry := range entries {
+		if entry.IsDir() {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			continue
+		}
+		files = append(files, cachedArt{path: filepath.Join(c.dir, entry.Name()), modTime: info.ModTime()})
+	}
+	slices.SortFunc(files, func(a, b cachedArt) int {
+		return a.modTime.Compare(b.modTime) // oldest first
+	})
+	deleted := make(map[string]bool)
+	for i := 0; len(files)-i > maxArtCacheFiles && i < len(files); i++ {
+		if err := os.Remove(files[i].path); err == nil {
+			deleted[files[i].path] = true
+		}
+	}
+	if len(deleted) == 0 {
+		return
+	}
+	c.mu.Lock()
+	for rawURL, fileURL := range c.resolved {
+		if deleted[strings.TrimPrefix(fileURL, "file://")] {
+			delete(c.resolved, rawURL)
+		}
+	}
+	c.mu.Unlock()
 }

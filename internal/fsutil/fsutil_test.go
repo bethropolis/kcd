@@ -45,6 +45,53 @@ func TestSanitizeFilenameCustomFallback(t *testing.T) {
 	}
 }
 
+func TestSanitizeFilenameSpaceDotOrder(t *testing.T) {
+	cases := map[string]string{
+		" .hidden":    "hidden",
+		". hidden":    "hidden",
+		"  ..file  ":  "file",
+		" . .hidden ": "hidden",
+	}
+	for input, want := range cases {
+		if got := SanitizeFilename(input); got != want {
+			t.Errorf("SanitizeFilename(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
+func TestSanitizeFilenameFallbackIsSanitized(t *testing.T) {
+	if got := SanitizeFilename("", "../evil/name.txt"); got != "name.txt" {
+		t.Errorf("traversal fallback = %q, want %q", got, "name.txt")
+	}
+	if got := SanitizeFilename("", "..."); got != DefaultFallbackFilename {
+		t.Errorf("dot-only fallback = %q, want %q", got, DefaultFallbackFilename)
+	}
+	if got := SanitizeFilename("", " .hidden"); got != "hidden" {
+		t.Errorf("dot fallback = %q, want %q", got, "hidden")
+	}
+}
+
+func TestCreateUniqueLongNameCollisionFitsLimit(t *testing.T) {
+	dir := t.TempDir()
+	long := strings.Repeat("a", MaxFilenameBytes-len(".txt")) + ".txt"
+	f1, _, err := CreateUnique(dir, long)
+	if err != nil {
+		t.Fatalf("CreateUnique first: %v", err)
+	}
+	defer f1.Close()
+	f2, path2, err := CreateUnique(dir, long)
+	if err != nil {
+		t.Fatalf("CreateUnique collision: %v", err)
+	}
+	defer f2.Close()
+	if got := len(filepath.Base(path2)); got > MaxFilenameBytes {
+		t.Fatalf("collision name = %d bytes, want <= %d", got, MaxFilenameBytes)
+	}
+	if !strings.HasSuffix(path2, "_1.txt") {
+		t.Fatalf("collision path = %q, want _1.txt suffix", path2)
+	}
+}
+
 func TestSanitizeFilenameLengthCap(t *testing.T) {
 	longName := strings.Repeat("a", 300) + ".txt"
 	sanitized := SanitizeFilename(longName)

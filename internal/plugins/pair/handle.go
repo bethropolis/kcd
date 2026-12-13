@@ -7,7 +7,6 @@ import (
 
 	"github.com/bethropolis/kcd/internal/cert"
 	"github.com/bethropolis/kcd/internal/device"
-	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
@@ -94,7 +93,7 @@ func (p *PairPlugin) startIncomingRequest(dev *device.Device) {
 	}
 
 	p.changeState(dev, device.StatePairRequestedByPeer)
-	p.emit(events.TypePairRequested, dev, vKey)
+	p.emitPairRequested(dev, vKey, "incoming")
 }
 
 func (p *PairPlugin) handleUnpairRequest(_ context.Context, dev *device.Device) error {
@@ -125,7 +124,6 @@ func (p *PairPlugin) handleUnpairRequest(_ context.Context, dev *device.Device) 
 		p.logger.Debug("ignoring unpair request for unpaired device", log.String("device_id", dev.ID()))
 	}
 
-	// Clean up stored timestamp
 	p.mu.Lock()
 	delete(p.pairingTimestamp, dev.ID())
 	p.mu.Unlock()

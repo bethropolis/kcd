@@ -50,7 +50,7 @@ func (s *policySender) Send(pkt *protocol.Packet) error {
 			log.String("type", pkt.Type),
 		)
 		protocol.ReleasePacket(pkt)
-		return nil
+		return fmt.Errorf("%w: outbound packet for disabled plugin %s", device.ErrDropped, s.pluginName)
 	}
 	return s.Peer.Send(pkt)
 }
@@ -139,6 +139,15 @@ func (r *Registry) SetDevicePluginPolicy(policy func(string, string) bool) {
 	r.mu.Unlock()
 }
 
+// DevicePluginEnabled reports whether a plugin is enabled for a device
+// under the installed policy (nil policy allows everything).
+func (r *Registry) DevicePluginEnabled(deviceID, pluginName string) bool {
+	r.mu.RLock()
+	policy := r.devicePluginEnabled
+	r.mu.RUnlock()
+	return policy == nil || policy(deviceID, pluginName)
+}
+
 // NewRegistry creates a new plugin registry.
 func NewRegistry(logger log.Logger) *Registry {
 	return &Registry{
@@ -171,74 +180,6 @@ func (r *Registry) Register(p Plugin) {
 	}
 
 	r.logger.Debug("registered plugin", log.String("plugin", p.Name()))
-}
-
-// Dispatch routes an incoming packet to the appropriate plugin. True means
-// processed in time and safe to recycle; false means a timed-out handler
-// may still hold it — the caller must NOT recycle.
-func (r *Registry) Dispatch(ctx context.Context, dev device.Peer, pkt *protocol.Packet) bool {
-	r.mu.RLock()
-	p, ok := r.plugins[pkt.Type]
-	r.mu.RUnlock()
-
-	if !ok {
-		// No plugin registered for this type — safely ignore
-		r.logger.Debug("unhandled packet type", log.String("type", pkt.Type))
-		return true
-	}
-	r.mu.RLock()
-	allowed := r.devicePluginEnabled == nil || r.devicePluginEnabled(dev.ID(), p.Name())
-	r.mu.RUnlock()
-	if !allowed {
-		r.logger.Debug("plugin disabled for device", log.String("plugin", p.Name()), log.String("device_id", dev.ID()))
-		return true
-	}
-
-	timeout := p.Timeout()
-	if timeout == 0 {
-		timeout = defaultDispatchTimeout // Fallback default
-	}
-
-	// Handle runs in a goroutine with recovery inside it: panics must land
-	// in done, or the select below blocks forever.
-
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	pluginDev := r.senderFor(p, dev)
-
-	done := make(chan error, 1)
-	go func() {
-		defer func() {
-			if err := recover(); err != nil {
-				r.logger.Error("plugin panic recovered",
-					log.String("plugin", p.Name()),
-					log.String("packet_type", pkt.Type),
-					log.Any("error", err),
-				)
-				done <- nil // unblock select
-			}
-		}()
-		done <- p.Handle(ctx, pluginDev, pkt)
-	}()
-
-	select {
-	case err := <-done:
-		if err != nil {
-			r.logger.Error("plugin handle error",
-				log.String("plugin", p.Name()),
-				log.String("packet_type", pkt.Type),
-				log.Error(err),
-			)
-		}
-		return true // Completed in time; safe to recycle
-	case <-ctx.Done():
-		r.logger.Warn("plugin handle timeout",
-			log.String("plugin", p.Name()),
-			log.String("packet_type", pkt.Type),
-			log.Duration("timeout", timeout),
-		)
-		return false // Timed out; DO NOT recycle — goroutine still holds packet
-	}
 }
 
 // Capabilities returns the aggregated incoming and outgoing capabilities
@@ -290,7 +231,6 @@ func (r *Registry) senderFor(p Plugin, dev device.Peer) device.Peer {
 	}
 }
 
-// GetByName returns a registered plugin by its Name().
 // Close releases resources held by plugins that implement io.Closer. It is a
 // shutdown hook, not a deregistration: the registry stays usable for direct
 // lookups but no plugin watcher or timer should fire after it returns.
@@ -308,6 +248,7 @@ func (r *Registry) Close() {
 	}
 }
 
+// GetByName returns a registered plugin by its Name().
 func (r *Registry) GetByName(name string) (Plugin, bool) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

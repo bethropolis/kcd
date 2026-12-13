@@ -13,7 +13,6 @@ import (
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/protocol"
-	"github.com/bethropolis/kcd/internal/sysexec"
 	"github.com/bethropolis/kcd/internal/testutil"
 )
 
@@ -106,7 +105,7 @@ func lockPacket(t *testing.T, typ string, body any) *protocol.Packet {
 // A peer's state report and an incomplete request must never run a local action.
 func TestHandleIgnoresStatePackets(t *testing.T) {
 	runner := &recordingRunner{calls: make(chan string, 1)}
-	p := NewLockDevicePlugin(config.LockDeviceConfig{AllowRemoteUnlock: true}, nil, log.Nop(), sysexec.New(runner))
+	p := newLinuxPlugin(config.LockDeviceConfig{AllowRemoteUnlock: true}, runner)
 	dev := &captureSender{}
 	ctx := context.Background()
 
@@ -155,7 +154,7 @@ func TestHandlePublishesPeerLockState(t *testing.T) {
 // Explicit lock requests still drive the local session.
 func TestHandleActsOnLockRequest(t *testing.T) {
 	runner := &recordingRunner{calls: make(chan string, 2)}
-	p := NewLockDevicePlugin(config.LockDeviceConfig{AllowRemoteUnlock: true}, nil, log.Nop(), sysexec.New(runner))
+	p := newLinuxPlugin(config.LockDeviceConfig{AllowRemoteUnlock: true}, runner)
 	dev := testutil.NewFakeSender("device")
 	ctx := context.Background()
 

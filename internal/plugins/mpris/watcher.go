@@ -38,9 +38,21 @@ func (p *MPRISPlugin) runDBusWatcher(ctx context.Context) error {
 	}
 	defer conn.Close()
 
+	// Install the watcher's connection as the plugin's connection: state
+	// reads and actions elsewhere use p.dbus, so after a bus restart they
+	// must follow the watcher onto the new connection instead of reading
+	// through the dead original forever.
+	p.mu.Lock()
+	oldConn := p.dbus
+	p.dbus = conn
+	p.mu.Unlock()
+	if oldConn != nil && oldConn != conn {
+		_ = oldConn.Close()
+	}
+
 	uniqueToDisplay := make(map[string]string)
 
-	entries, err := listPlayersDBus(p.dbus)
+	entries, err := listPlayersDBus(conn)
 	if err != nil {
 		// Not fatal: the watcher keeps running so players appearing later are
 		// still picked up. Logged, since silence would present as empty tracker.
@@ -89,20 +101,41 @@ func (p *MPRISPlugin) runDBusWatcher(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-p.reconcileCh:
-			p.reconcilePlayers(conn, uniqueToDisplay)
+			p.safeReconcile(conn, uniqueToDisplay)
 		case sig := <-ch:
 			if sig == nil {
 				continue
 			}
-
-			switch classifySignal(sig.Name) {
-			case signalKindNameOwnerChanged:
-				p.handleNameOwnerChanged(sig, conn, uniqueToDisplay)
-			case signalKindSeeked:
-				p.handleSeeked(sig, uniqueToDisplay)
-			case signalKindPropertiesChanged:
-				p.handlePropertiesChanged(sig, uniqueToDisplay)
-			}
+			p.safeHandleSignal(sig, conn, uniqueToDisplay)
 		}
+	}
+}
+
+// safeReconcile and safeHandleSignal are defense in depth: variant
+// extraction is comma-ok, but a panicking handler on this goroutine (which
+// has no dispatcher recovery) would kill the daemon over one bad player.
+func (p *MPRISPlugin) safeReconcile(conn *dbus.Conn, uniqueToDisplay map[string]string) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			p.logger.Error("mpris: reconcile panic recovered", log.Any("error", recovered))
+		}
+	}()
+	p.reconcilePlayers(conn, uniqueToDisplay)
+}
+
+func (p *MPRISPlugin) safeHandleSignal(sig *dbus.Signal, conn *dbus.Conn, uniqueToDisplay map[string]string) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			p.logger.Error("mpris: signal handler panic recovered",
+				log.Any("error", recovered), log.String("signal", sig.Name))
+		}
+	}()
+	switch classifySignal(sig.Name) {
+	case signalKindNameOwnerChanged:
+		p.handleNameOwnerChanged(sig, conn, uniqueToDisplay)
+	case signalKindSeeked:
+		p.handleSeeked(sig, uniqueToDisplay)
+	case signalKindPropertiesChanged:
+		p.handlePropertiesChanged(sig, uniqueToDisplay)
 	}
 }

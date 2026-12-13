@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"sync"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/cert"
@@ -17,19 +18,54 @@ import (
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
-func (p *SharePlugin) SendFile(ctx context.Context, dev device.Peer, filePath string) error {
+// SendOption customizes SendFile.
+type SendOption func(*sendOptions)
+
+type sendOptions struct {
+	onDone func()
+}
+
+// WithOnDone registers a cleanup called exactly once when the transfer is
+// finished: on every pre-transfer error path and when the transfer
+// goroutine exits. Post-spawn error paths (invitation build/send) rely on
+// the goroutine, which the error path closes, so the callback still fires
+// exactly once.
+func WithOnDone(f func()) SendOption {
+	return func(o *sendOptions) { o.onDone = f }
+}
+
+func (p *SharePlugin) SendFile(ctx context.Context, dev device.Peer, filePath string, opts ...SendOption) error {
+	var o sendOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
+	var doneOnce sync.Once
+	done := func() {
+		doneOnce.Do(func() {
+			if o.onDone != nil {
+				o.onDone()
+			}
+		})
+	}
+	// Pre-goroutine failures never start a transfer; the callback owns
+	// cleanup there. After the goroutine starts, only it calls done.
+	fail := func(err error) error {
+		done()
+		return err
+	}
+
 	f, err := os.Open(filePath)
 	if err != nil {
-		return fmt.Errorf("share: open file: %w", err)
+		return fail(fmt.Errorf("share: open file: %w", err))
 	}
 	stat, err := f.Stat()
 	f.Close() // Close immediately; AcceptAndSend opens it again exactly when the phone connects.
 	if err != nil {
-		return fmt.Errorf("share: stat file: %w", err)
+		return fail(fmt.Errorf("share: stat file: %w", err))
 	}
 
 	if stat.IsDir() {
-		return fmt.Errorf("share: directory transfer is not supported")
+		return fail(fmt.Errorf("share: directory transfer is not supported"))
 	}
 
 	var sender transport.PayloadSender
@@ -38,12 +74,12 @@ func (p *SharePlugin) SendFile(ctx context.Context, dev device.Peer, filePath st
 	if peer, ok := device.AsPayloadPeer(dev); ok {
 		sender, err = peer.PreparePayloadSend(ctx, filePath, stat.Size())
 		if err != nil {
-			return err
+			return fail(err)
 		}
 	} else {
 		legacyListener, legacyPort, err = transport.ListenSidechannel(ctx, p.cfg.PortMin, p.cfg.PortMax)
 		if err != nil {
-			return err
+			return fail(err)
 		}
 	}
 
@@ -57,6 +93,7 @@ func (p *SharePlugin) SendFile(ctx context.Context, dev device.Peer, filePath st
 	// Handle the transfer in the background so IPC returns instantly.
 	go func() {
 		defer debug.FreeOSMemory()
+		defer done()
 
 		var err error
 		if sender != nil {

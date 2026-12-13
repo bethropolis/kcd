@@ -20,7 +20,6 @@ func (p *SystemVolumePlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		return err
 	}
 
-	// Phone is requesting the list of audio sinks.
 	if body.RequestSinks {
 		go p.sendSinkList(dev)
 		return nil
@@ -37,6 +36,20 @@ func (p *SystemVolumePlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		if body.Name == "" {
 			body.Name = "@DEFAULT_AUDIO_SINK@"
 		}
+		// Only the default sink is addressable through this backend.
+		// Silently applying a named-sink request to the default sink
+		// would change the wrong output; refuse honestly instead.
+		switch body.Name {
+		case "", "default", "@DEFAULT_SINK@", "@DEFAULT_AUDIO_SINK@":
+		default:
+			p.logger.Warn("systemvolume: unsupported sink name, only the default sink is available",
+				log.String("sink", body.Name))
+			return
+		}
+		if body.Volume != nil {
+			clamped := min(max(*body.Volume, 0), 100)
+			body.Volume = &clamped
+		}
 		var err error
 		switch {
 		case body.Volume != nil && body.Muted != nil:
@@ -50,7 +63,11 @@ func (p *SystemVolumePlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 			p.logger.Warn("systemvolume: failed to set volume", log.Error(err))
 			return
 		}
-		sinks := p.getSinks()
+		sinks, err := p.getSinks()
+		if err != nil {
+			p.logger.Warn("systemvolume: failed to read sinks after set", log.Error(err))
+			return
+		}
 		if p.bus != nil && len(sinks) > 0 {
 			p.bus.Publish(events.TypeVolumeUpdate, dev.ID(), map[string]any{"name": sinks[0].Name, "volume": sinks[0].Volume, "muted": sinks[0].Muted})
 		}
@@ -61,7 +78,12 @@ func (p *SystemVolumePlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 }
 
 func (p *SystemVolumePlugin) sendSinkList(dev device.Peer) {
-	p.sendSinks(dev, p.getSinks())
+	sinks, err := p.getSinks()
+	if err != nil {
+		p.logger.Warn("systemvolume: failed to read sinks", log.Error(err))
+		return
+	}
+	p.sendSinks(dev, sinks)
 }
 
 func (p *SystemVolumePlugin) sendSinks(dev device.Peer, sinks []SinkInfo) {

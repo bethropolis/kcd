@@ -65,6 +65,15 @@ func (p *MPRISPlugin) SendAction(dev device.Peer, player, action string, seek, s
 	if err := dev.Send(pkt); err != nil {
 		return err
 	}
+	if setPosition != nil {
+		// A remote seek request does not guarantee the phone will push a fresh
+		// position immediately; ask for one so watch clients can re-anchor their
+		// timeline without waiting for the periodic state poll.
+		if err := p.requestPlayerStatus(dev, player); err != nil {
+			p.logger.Warn("mpris: state refresh after seek failed",
+				log.String("device_id", dev.ID()), log.String("player", player), log.Error(err))
+		}
+	}
 	return nil
 }
 
@@ -174,23 +183,6 @@ func (p *MPRISPlugin) resolveArtURL(raw string) string {
 		return resolved
 	}
 	return raw
-}
-
-// ActivePlayers returns the list of player names from all remote device states.
-func (p *MPRISPlugin) ActivePlayers() []string {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	seen := make(map[string]struct{})
-	for _, state := range p.remoteStates {
-		if state != nil && state.Player != "" {
-			seen[state.Player] = struct{}{}
-		}
-	}
-	players := make([]string, 0, len(seen))
-	for name := range seen {
-		players = append(players, name)
-	}
-	return players
 }
 
 func (p *MPRISPlugin) requestPlayerListOnce(dev device.Peer) {

@@ -9,8 +9,6 @@ import (
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
-// --- SMS sending -----------------------------------------------------------
-
 func (p *SMSPlugin) SendSMS(dev device.Peer, phoneNumber, message string, subID ...int64) error {
 	// v2 schema: the phone reads only messageBody with addresses as recipients
 	// (phoneNumber is legacy fallback); without them it sends a blank SMS.
@@ -29,8 +27,6 @@ func (p *SMSPlugin) SendSMS(dev device.Peer, phoneNumber, message string, subID 
 	}
 	return dev.Send(pkt)
 }
-
-// --- Conversation browsing ------------------------------------------------
 
 // RequestConversations asks the phone for a summary of all conversations;
 // bodyless means {} (never null — see contacts.RequestSync for why).
@@ -68,7 +64,14 @@ func (p *SMSPlugin) RequestConversation(dev device.Peer, threadID int64, rangeSt
 // Optional threadID is tracked to enrich the subsequent sms.attachment event.
 func (p *SMSPlugin) RequestAttachment(dev device.Peer, partID int64, uniqueIdentifier string, threadID ...int64) error {
 	if len(threadID) > 0 && threadID[0] > 0 {
-		p.attachmentThreads.Store(uniqueIdentifier, threadID[0])
+		now := time.Now()
+		p.attachmentThreads.Range(func(key, value any) bool {
+			if tracked, ok := value.(trackedAttachment); ok && now.Sub(tracked.requestedAt) > attachmentThreadTTL {
+				p.attachmentThreads.Delete(key)
+			}
+			return true
+		})
+		p.attachmentThreads.Store(uniqueIdentifier, trackedAttachment{threadID: threadID[0], requestedAt: now})
 	}
 	body := map[string]any{
 		"part_id":           partID,
@@ -80,8 +83,6 @@ func (p *SMSPlugin) RequestAttachment(dev device.Peer, partID int64, uniqueIdent
 	}
 	return dev.Send(pkt)
 }
-
-// --- Arming ------------------------------------------------------------------
 
 // armed reports whether the phone should be streaming SMS: it suppresses
 // every push until asked once, so this gate defaults off and cannot unlatch.
@@ -101,12 +102,10 @@ func (p *SMSPlugin) syncArming() {
 
 	p.mu.Lock()
 	targets := make([]device.Peer, 0, len(p.devices))
-	now := time.Now()
 	for id, dev := range p.devices {
 		if _, ok := p.armedAt[id]; ok {
 			continue
 		}
-		p.armedAt[id] = now
 		targets = append(targets, dev)
 	}
 	p.mu.Unlock()
@@ -124,10 +123,15 @@ func (p *SMSPlugin) syncArming() {
 				continue
 			}
 			if err := p.RequestConversations(dev); err != nil {
+				// Not marked armed: the next syncArming pass retries
+				// instead of never arming this connection again.
 				p.logger.Warn("sms: failed to arm push", log.Error(err),
 					log.String("device_id", dev.ID()))
 				continue
 			}
+			p.mu.Lock()
+			p.armedAt[dev.ID()] = time.Now()
+			p.mu.Unlock()
 			p.logger.Debug("sms: armed push", log.String("device_id", dev.ID()))
 		}
 	}()

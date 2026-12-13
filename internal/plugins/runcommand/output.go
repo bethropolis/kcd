@@ -124,7 +124,6 @@ func (s *outputStream) take() (stdout, stderr []string, dropped bool) {
 	return stdout, stderr, dropped
 }
 
-// send emits one commandOutput packet.
 func (s *outputStream) send(stdout, stderr []string, dropped bool) {
 	if len(stdout) == 0 {
 		stdout = []string{}

@@ -72,7 +72,7 @@ Never violate these. If a change would break one, stop and reconsider the approa
 | `internal/daemon/` | `daemon.Run` wiring, `plugins.go` (registration), `ipc_routes_<area>.go` (IPC handlers), `transport*.go` (listen, dial, handshake, reconnect) |
 | `internal/protocol/` | Packet framing, pool, identity, `FlexBool`, constants |
 | `internal/transport/` | TLS connection wrapper, side-channel dial, idle-timeout conn, plaintext identity, transport-neutral payload link |
-| `internal/bluetooth/` | BlueZ Profile1 RFCOMM transport, multiplexer v1, scan/pair agents, mux payload channels |
+| `internal/bluetooth/` | Shared Manager/mux/link logic with platform backends (BlueZ on Linux, IOBluetooth on macOS); multiplexer v1, scan/pair agents |
 | `internal/discovery/` | UDP broadcast and listener, mDNS advertise and browse, broadcaster ownership controller |
 | `internal/device/` | `Device` (state, send channel, read and write loops), `Registry`, `devices.json` load and save |
 | `internal/cert/` | Cert generation and loading, TLS config, fingerprints, pairing verification key |
@@ -185,7 +185,7 @@ grep -rn "^func New[A-Za-z]*Plugin(" internal/plugins/
 - `events.Bus` is a non-blocking fan-out with a 256-event replay ring (`EventsSince`). Plugins publish; IPC watchers and internal subscribers receive.
 - `bus.Subscribe(capacity, filters...)`: capacity comes **first** (`0` means the default of 64; `events.WatchSubscriberCap` (256) is for watch streams). Always `defer sub.Close()`.
 - A full subscriber channel **drops** events (with a warning). Publishing never blocks.
-- An empty filter means every event *except* the opt-in types (`events.OptInOnly()`: `sms.incoming`, `sms.attachment`, `prompt`). Those must be named explicitly: SMS subscriptions make the phone push every message, and prompts are a consent decision.
+- An empty filter means every event *except* the opt-in types (`events.OptInOnly()`). Those must be named explicitly: SMS subscriptions make the phone push every message, prompts are a consent decision, and the content types (`notification`, `telephony.*`, `runcommand.output`, `share.text`/`share.url`, `pair.requested`) carry private bodies/codes that must not reach unfiltered — including read-only — watchers.
 - `bus.HasSubscribers(type)`, `bus.HasExplicitSubscribers(type)` and `OnSubscriberChange` let plugins run work only while someone is actually listening. Use them to keep idle cost at zero.
 - **Never publish secrets** (SFTP passwords, clipboard text, message bodies) on the bus: payloads stay in the replay ring, and non-opt-in events reach `ipc.readonly_socket` clients.
 
@@ -223,7 +223,7 @@ persisted to `devices.json` (`ID`, `Name`, `Type`, `State`, `CertFP`,
 
 ## Comment Policy
 
-**Explain why, never what.** A comment whose deletion loses no information should be deleted.
+**Explain why, never what.** Comments belong on the function or declaration they describe, and only when they are useful: a comment whose deletion loses no information is a defect and should be deleted. Inline comments are only for a Required reason that lives at that exact spot; free-floating commentary blocks, section banners and narrated walkthroughs are not wanted.
 
 **Required:**
 - Security rationale: what an attacker gains without a validation, and why an input is rejected.
@@ -323,7 +323,7 @@ a check passed without running it.
 | Config | `$XDG_CONFIG_HOME/kcd/kcd.toml` (`~/.config/kcd/kcd.toml`), overridable with `--config` / `KCD_CONFIG` |
 | TLS cert / key | `~/.config/kcd/cert.pem`, `~/.config/kcd/key.pem` |
 | Paired devices | `$XDG_STATE_HOME/kcd/devices.json` (`~/.local/state/kcd/devices.json`) |
-| IPC socket | `$XDG_RUNTIME_DIR/kcd/kcd.sock`, in a `kcd/` subdirectory, not directly in the runtime dir |
+| IPC socket | `$XDG_RUNTIME_DIR/kcd/kcd.sock`, in a `kcd/` subdirectory, not directly in the runtime dir (macOS default: `~/Library/Caches/kcd-run/kcd/kcd.sock`) |
 | Downloads | `~/Downloads/kcd/` (`download_dir`) |
 | Album art cache | `$XDG_CACHE_HOME/kcd/art/` |
 | SFTP mount points | `$XDG_RUNTIME_DIR/kcd/mnt/` (`$XDG_STATE_HOME/kcd/mnt` without a user session). Never under a bulk-deletable user folder, because `rm -rf` descends into a live mount |
@@ -334,6 +334,8 @@ a check passed without running it.
 | Area | Status |
 |---|---|
 | **Un-arming the phone** | Not possible. Android's `haveMessagesBeenRequested` is set by any `sms.request*` packet and nothing clears it, so the phone pushes every new message for the life of the connection. kcd's only lever is consent: unfiltered subscribers never receive the opt-in SMS types, so an incidental `kcd watch` doesn't arm the phone. Once armed, ending it requires disabling the plugin on the phone. |
+| **macOS device verification** | Pairing and broad plugin interoperability with a KDE Connect phone are not fully verified; do not report the macOS milestone as fully validated until those checks pass. |
+| **macOS desktop features** | Apple Music.app control and call pause/resume need live Automation permission and phone verification; other Mac players and digitizer remain unsupported. Native SFTP mounting has been verified read-only on an iTel RS4; macOS writes remain opt-in pending device tests. Remote input and Presenter have partial live confirmation; scroll, keyboard, Retina alignment, and conditional screen lock still need device-level checks. |
 | **Bluetooth transport** | Opt-in and experimental (`[bluetooth] enabled = true`). It relies on the OS-level BlueZ bond, has no TLS, and SFTP is unsupported over RFCOMM. Keep LAN as the fallback. |
 
 ## References

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/testutil"
@@ -152,19 +153,16 @@ func TestSyncRoundTrip(t *testing.T) {
 	if len(list) != 2 {
 		t.Fatalf("expected 2 contacts, got %d", len(list))
 	}
-	// Sorted by name.
 	if list[0].Name != "Alice" || list[1].Name != "Bob" {
 		t.Errorf("bad sort/content: %+v", list)
 	}
 	if len(list[0].Phones) != 1 || list[0].Phones[0] != "111" {
 		t.Errorf("phones wrong: %+v", list[0])
 	}
-	// Timestamps preserved from the uids round (string and int forms).
 	if list[0].Timestamp != 100 || list[1].Timestamp != 200 {
 		t.Errorf("timestamps wrong: %+v", list)
 	}
 
-	// Files on disk, 0600.
 	for _, uid := range []string{"u1", "u2"} {
 		path, err := contactPath(filepath.Join(p.baseDir, "dev1"), uid)
 		if err != nil {
@@ -211,6 +209,32 @@ func TestSyncDiff(t *testing.T) {
 	}
 }
 
+// A skipped/failed vCard fetch leaves Fetched=false with the timestamp
+// already recorded; the next sync must retry even though the stamp matches.
+func TestSyncRefetchesUnfetchedAfterSkippedVCard(t *testing.T) {
+	p := testPlugin(t)
+	dev := testutil.NewFakeSender("dev1")
+
+	uidsBody, _ := json.Marshal(map[string]any{"uids": []string{"u1"}, "u1": "100"})
+	p.handleUIDsResponse(dev, uidsBody)
+	if len(dev.Sent()) != 1 {
+		t.Fatalf("first sync must request vcard, sent=%d", len(dev.Sent()))
+	}
+
+	// Phone replies without the vCard body for u1: skipped, never fetched.
+	skippedBody, _ := json.Marshal(map[string]any{"uids": []string{"u1"}})
+	p.handleVCardsResponse("dev1", skippedBody)
+	if list := p.List("dev1"); len(list) != 0 {
+		t.Fatalf("unfetched contact listed: %+v", list)
+	}
+
+	dev.ResetSent()
+	p.handleUIDsResponse(dev, uidsBody)
+	if len(dev.Sent()) != 1 {
+		t.Errorf("unfetched contact must be refetched on next sync, sent=%d", len(dev.Sent()))
+	}
+}
+
 // Stale entries are deleted on non-empty responses, never on empty ones.
 func TestSyncDeleteGuard(t *testing.T) {
 	p := testPlugin(t)
@@ -227,14 +251,12 @@ func TestSyncDeleteGuard(t *testing.T) {
 		t.Fatal("seed failed")
 	}
 
-	// Empty response must not wipe.
 	empty, _ := json.Marshal(map[string]any{"uids": []string{}})
 	p.handleUIDsResponse(dev, empty)
 	if len(p.List("dev1")) != 1 {
 		t.Error("empty uids response must not delete cache")
 	}
 
-	// Non-empty response without u1 deletes it.
 	without, _ := json.Marshal(map[string]any{"uids": []string{"u2"}, "u2": "2"})
 	p.handleUIDsResponse(dev, without)
 	for _, ct := range p.List("dev1") {
@@ -305,5 +327,47 @@ func TestParseVCardQuotedPrintable(t *testing.T) {
 	name, _, _ = parseVCard(vcard)
 	if name != "a=b" {
 		t.Errorf("plain name = %q, want %q", name, "a=b")
+	}
+}
+
+func TestCleanDisplayValueTruncatesAtUTF8Boundary(t *testing.T) {
+	got := cleanDisplayValue(strings.Repeat("😀", 100))
+	if len(got) > maxDisplayLen {
+		t.Fatalf("display value length %d exceeds cap %d", len(got), maxDisplayLen)
+	}
+	if !utf8.ValidString(got) {
+		t.Fatalf("display value truncated mid-rune: %q", got)
+	}
+}
+
+func TestTruncateDisplayUTF8KeepsRuneBoundary(t *testing.T) {
+	if got := truncateDisplayUTF8("a🙂b", 4); got != "a" {
+		t.Fatalf("truncateDisplayUTF8 = %q, want a", got)
+	}
+	if got := truncateDisplayUTF8("a🙂b", 5); got != "a🙂" {
+		t.Fatalf("truncateDisplayUTF8 = %q, want a🙂", got)
+	}
+}
+
+func TestSaveIndexRoundTripLeavesNoTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	idx := map[string]indexEntry{
+		"uid-1": {Name: "Ada", Phones: []string{"123"}, Fetched: true},
+	}
+	if err := saveIndex(dir, idx); err != nil {
+		t.Fatal(err)
+	}
+	loaded := loadIndex(dir)
+	if got := loaded["uid-1"].Name; got != "Ada" {
+		t.Fatalf("loaded name = %q, want Ada", got)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.HasPrefix(entry.Name(), ".index-") {
+			t.Fatalf("temporary index file left behind: %s", entry.Name())
+		}
 	}
 }

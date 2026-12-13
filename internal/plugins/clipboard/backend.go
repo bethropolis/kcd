@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -17,13 +18,34 @@ import (
 // probeBackend picks the clipboard backend, preferring the Wayland socket:
 // DISPLAY alone would silently copy to the X clipboard apps never see.
 func probeBackend() (clipboardBackend, string) {
+	return probeBackendFor(runtime.GOOS)
+}
+
+func probeBackendFor(goos string) (clipboardBackend, string) {
+	if goos == "darwin" {
+		if _, err := exec.LookPath("pbcopy"); err == nil {
+			if _, err := exec.LookPath("pbpaste"); err == nil {
+				return backendDarwin, ""
+			}
+		}
+		return backendUnknown, ""
+	}
 	rtDir := os.Getenv("XDG_RUNTIME_DIR")
 
-	// Wayland: trust WAYLAND_DISPLAY only if its socket actually exists,
-	// otherwise scan the runtime dir for any live wayland-* socket.
+	// Wayland needs both tools (reads via wl-paste, writes via wl-copy)
+	// and a real socket: trust WAYLAND_DISPLAY only if its socket exists,
+	// otherwise scan the runtime dir for any live wayland-* socket. A
+	// stale env pointing at another session's display would copy there.
+	waylandTools := func() bool {
+		if _, err := exec.LookPath("wl-paste"); err != nil {
+			return false
+		}
+		_, err := exec.LookPath("wl-copy")
+		return err == nil
+	}
 	if disp := os.Getenv("WAYLAND_DISPLAY"); disp != "" && rtDir != "" {
-		if _, err := os.Stat(filepath.Join(rtDir, disp)); err == nil {
-			if _, err := exec.LookPath("wl-paste"); err == nil {
+		if info, err := os.Stat(filepath.Join(rtDir, disp)); err == nil && info.Mode()&os.ModeSocket != 0 {
+			if waylandTools() {
 				return backendWayland, disp
 			}
 		}
@@ -32,8 +54,8 @@ func probeBackend() (clipboardBackend, string) {
 		if entries, err := os.ReadDir(rtDir); err == nil {
 			for _, e := range entries {
 				name := e.Name()
-				if !e.IsDir() && strings.HasPrefix(name, "wayland-") {
-					if _, err := exec.LookPath("wl-paste"); err == nil {
+				if e.Type()&os.ModeSocket != 0 && strings.HasPrefix(name, "wayland-") {
+					if waylandTools() {
 						return backendWayland, name
 					}
 				}
@@ -41,7 +63,6 @@ func probeBackend() (clipboardBackend, string) {
 		}
 	}
 
-	// X11 fallback.
 	if os.Getenv("DISPLAY") != "" {
 		if _, err := exec.LookPath("xclip"); err == nil {
 			return backendX11, ""
@@ -64,8 +85,23 @@ func (p *ClipboardPlugin) getBackend() (clipboardBackend, string) {
 		p.wlDisplay = disp
 		p.logger.Debug("clipboard: backend detected",
 			log.Int("backend", int(backend)), log.String("wl_display", disp))
+	} else if !p.warnedUnknown {
+		// Copies are dropped while unknown; say so at Warn once instead of
+		// silently losing phone clipboard changes at Debug level.
+		p.warnedUnknown = true
+		p.logger.Warn("clipboard: no clipboard backend found (need wl-copy+wl-paste, xclip, or pbcopy/pbpaste); clipboard sync unavailable")
 	}
 	return backend, disp
+}
+
+// invalidateBackend drops the cached backend after a tool failure (other
+// than empty-selection), so the next operation re-probes instead of
+// retrying a broken tool forever.
+func (p *ClipboardPlugin) invalidateBackend() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.backend = backendUnknown
+	p.wlDisplay = ""
 }
 
 // clipboardCmd builds the tool command with WAYLAND_DISPLAY injected; it
@@ -78,13 +114,26 @@ func (p *ClipboardPlugin) clipboardCmd(name string, args ...string) *exec.Cmd {
 	if _, disp := p.getBackend(); disp != "" {
 		cmd.Env = append(os.Environ(), "WAYLAND_DISPLAY="+disp)
 	}
+	if backend, _ := p.getBackend(); backend == backendDarwin {
+		if cmd.Env == nil {
+			cmd.Env = os.Environ()
+		}
+		cmd.Env = append(cmd.Env, "LC_CTYPE=UTF-8")
+	}
 	return cmd
 }
 
 // runClipboard runs a clipboard subprocess bounded by timeout, wrapping the
 // tool's stderr into failures so the real reason surfaces, not "exit status N".
 func (p *ClipboardPlugin) runClipboard(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
-	tctx, cancel := context.WithTimeout(ctx, clipboardTimeout)
+	return p.runClipboardTool(ctx, cmd, clipboardTimeout, true)
+}
+
+// runClipboardTool is runClipboard with a caller timeout and optional
+// backend invalidation. Image probes pass invalidate=false: a failed image
+// tool must not tear down the text backend.
+func (p *ClipboardPlugin) runClipboardTool(ctx context.Context, cmd *exec.Cmd, timeout time.Duration, invalidate bool) ([]byte, error) {
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	timed := exec.CommandContext(tctx, cmd.Path, cmd.Args[1:]...)
@@ -93,12 +142,15 @@ func (p *ClipboardPlugin) runClipboard(ctx context.Context, cmd *exec.Cmd) ([]by
 	timed.Stdin = nil
 
 	var stderr bytes.Buffer
-	timed.Stderr = &stderr
+	timed.Stderr = &cappedWriter{w: &stderr, remaining: 4096}
 
 	out, err := timed.Output()
 	if err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			err = fmt.Errorf("%w: %s", err, msg)
+		}
+		if invalidate && !isNoSelection(err) {
+			p.invalidateBackend()
 		}
 	}
 	return out, err
@@ -116,7 +168,13 @@ func (p *ClipboardPlugin) runCopy(ctx context.Context, cmd *exec.Cmd, stdin io.R
 	timed.Stdin = stdin
 	timed.Stdout = nil
 	timed.Stderr = nil
-	return timed.Run()
+	if err := timed.Run(); err != nil {
+		if !isNoSelection(err) {
+			p.invalidateBackend()
+		}
+		return err
+	}
+	return nil
 }
 
 // capKillDelay bounds how long Wait may block after killing the child: a

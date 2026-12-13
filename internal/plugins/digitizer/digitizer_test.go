@@ -62,7 +62,6 @@ func TestDigitizerSessionLifecycle(t *testing.T) {
 	p := NewDigitizerPlugin(bus, log.Nop(), mockCreator)
 	peer := &fakePeer{id: "peer1", name: "Tablet"}
 
-	// 1. Packets ignored without active session
 	digBody, _ := json.Marshal(DigitizerBody{Tool: "Pen"})
 	err := p.Handle(context.Background(), peer, &protocol.Packet{
 		Type: "kdeconnect.digitizer",
@@ -75,7 +74,6 @@ func TestDigitizerSessionLifecycle(t *testing.T) {
 		t.Fatalf("expected no tablet created without session start")
 	}
 
-	// 2. Start session
 	startBody, _ := json.Marshal(SessionBody{
 		Action: "start",
 		Width:  1920,
@@ -101,7 +99,6 @@ func TestDigitizerSessionLifecycle(t *testing.T) {
 		t.Fatalf("expected active=true, got %v", payload["active"])
 	}
 
-	// 3. Send digitizer event
 	active := true
 	x, y := 100.0, 200.0
 	pressure := 0.75
@@ -133,7 +130,6 @@ func TestDigitizerSessionLifecycle(t *testing.T) {
 		t.Fatalf("unexpected event data: %+v", ev)
 	}
 
-	// 4. End session
 	endBody, _ := json.Marshal(SessionBody{Action: "end"})
 	err = p.Handle(context.Background(), peer, &protocol.Packet{
 		Type: "kdeconnect.digitizer.session",
@@ -185,5 +181,43 @@ func TestDigitizerDisconnectEndsSession(t *testing.T) {
 
 	if !closed {
 		t.Fatalf("expected tablet closed on disconnect")
+	}
+}
+
+func TestDigitizerSessionCreationRacingDisconnectIsDropped(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	tab := &mockTablet{}
+	creator := func(w, h int32) (TabletDevice, error) {
+		entered <- struct{}{}
+		<-release
+		return tab, nil
+	}
+	p := NewDigitizerPlugin(events.NewBus(log.Nop()), log.Nop(), creator)
+	peer := &fakePeer{id: "dev1", name: "Phone"}
+
+	body, _ := json.Marshal(SessionBody{Action: "start", Width: 800, Height: 600})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = p.Handle(context.Background(), peer, &protocol.Packet{Type: "kdeconnect.digitizer.session", Body: body})
+	}()
+
+	<-entered
+	p.OnDisconnect(peer)
+	close(release)
+	<-done
+
+	p.mu.Lock()
+	_, present := p.sessions["dev1"]
+	p.mu.Unlock()
+	if present {
+		t.Fatal("superseded session was inserted after disconnect")
+	}
+	tab.mu.Lock()
+	closed := tab.closed
+	tab.mu.Unlock()
+	if !closed {
+		t.Fatal("superseded tablet was not closed")
 	}
 }

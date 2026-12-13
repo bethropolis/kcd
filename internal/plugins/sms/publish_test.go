@@ -38,8 +38,7 @@ func TestNamingSMSDeliversAndArms(t *testing.T) {
 	dev := &syncCaptureSender{}
 	p.OnConnect(dev)
 
-	// Unfiltered: matches everything, which is the shape a bare watch used to
-	// have. It must not deliver SMS.
+	// Unfiltered matches everything and must not deliver SMS.
 	unfiltered := bus.Subscribe(1)
 	pushOneMessage(t, p)
 	select {

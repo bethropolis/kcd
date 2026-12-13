@@ -30,7 +30,6 @@ func TestSharePlugin_SideChannelRoundTrip(t *testing.T) {
 		t.Fatalf("failed to write source: %v", err)
 	}
 
-	// Generate TLS config for testing
 	tlsCert, err := cert.GenerateSelfSigned("test_device_share")
 	if err != nil {
 		t.Fatalf("failed to generate cert: %v", err)
@@ -50,7 +49,6 @@ func TestSharePlugin_SideChannelRoundTrip(t *testing.T) {
 	}
 	fp := cert.Fingerprint(leaf)
 
-	// 1. Start Sender
 	cfg := config.ShareConfig{}
 	cfg.Defaults()
 	ln, port, err := transport.ListenSidechannel(ctx, cfg.PortMin, cfg.PortMax)
@@ -62,7 +60,6 @@ func TestSharePlugin_SideChannelRoundTrip(t *testing.T) {
 		serverDone <- transport.AcceptAndSend(ln, sourcePath, tlsConfig, "test_device_share", fp, 2*time.Second, func(c, t int64) {}, logger, cfg.PortMin, cfg.PortMax)
 	}()
 
-	// 2. Run Receiver (dial loopback)
 	err = ReceiveSideChannel(ctx, net.ParseIP("127.0.0.1"), port, int64(len(content)), destPath, tlsConfig, fp, nil, logger)
 	if err != nil {
 		t.Fatalf("ReceiveSideChannel failed: %v", err)
@@ -79,7 +76,6 @@ func TestSharePlugin_SideChannelRoundTrip(t *testing.T) {
 		t.Fatal("timed out waiting for side-channel server to finish")
 	}
 
-	// 3. Verify
 	got, err := os.ReadFile(destPath)
 	if err != nil {
 		t.Fatalf("failed to read dest: %v", err)
@@ -248,5 +244,49 @@ func TestHandleShareUpdate(t *testing.T) {
 	}
 	if err := p.Handle(context.Background(), dev, pkt); err != nil {
 		t.Fatalf("Handle update failed: %v", err)
+	}
+}
+
+func TestShareReceiveSemaphoreRejectsWhenFull(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.ShareConfig{}
+	cfg.Defaults()
+	p := NewSharePlugin(dir, cfg, nil, nil, log.Nop())
+	for range maxConcurrentShareReceives {
+		p.receiveSem <- struct{}{}
+	}
+	dev := testutil.NewFakeSender("dev1")
+	dev.IP = net.ParseIP("192.168.1.42")
+
+	pkt, err := protocol.NewPacket("kdeconnect.share.request", ShareBody{Filename: "x.bin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkt.PayloadSize = 10
+	pkt.PayloadTransferInfo = &protocol.TransferInfo{Port: 9999}
+
+	err = p.Handle(context.Background(), dev, pkt)
+	if err == nil || !strings.Contains(err.Error(), "too many concurrent receives") {
+		t.Fatalf("Handle with full semaphore = %v, want concurrency rejection", err)
+	}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("rejected receive left placeholder files: %v", entries)
+	}
+}
+
+func TestShareDisconnectCancelsTrackedReceives(t *testing.T) {
+	p := NewSharePlugin(t.TempDir(), config.ShareConfig{}, nil, nil, log.Nop())
+	ctx, cancel := context.WithCancel(context.Background())
+	_ = p.trackReceive("dev1", cancel)
+	dev := testutil.NewFakeSender("dev1")
+	p.OnDisconnect(dev)
+	select {
+	case <-ctx.Done():
+	default:
+		t.Fatal("receive context not cancelled on disconnect")
 	}
 }

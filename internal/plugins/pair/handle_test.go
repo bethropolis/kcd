@@ -43,8 +43,32 @@ func TestPairedPairRequestRequiresConfirmation(t *testing.T) {
 		if event.Type != events.TypePairRequested || event.DeviceID != dev.ID() {
 			t.Fatalf("unexpected event: %+v", event)
 		}
+		payload, ok := event.Payload.(map[string]interface{})
+		if !ok || payload["direction"] != "incoming" {
+			t.Fatalf("pair request direction = %#v, want incoming", event.Payload)
+		}
 	default:
 		t.Fatal("incoming confirmation request did not publish pair.requested")
+	}
+}
+
+func TestOutgoingPairRequestEventIncludesDirectionAndCode(t *testing.T) {
+	logger := log.Nop()
+	bus := events.NewBus(logger)
+	sub := bus.Subscribe(1, events.TypePairRequested)
+	defer sub.Close()
+	dev := device.NewDevice("phone", "Phone", "phone", logger)
+	pl := NewPairPlugin(device.NewRegistry(bus), nil, config.Defaults().Pairing, nil, bus, logger)
+
+	pl.emitPairRequested(dev, "123 456", "outgoing")
+	select {
+	case event := <-sub.C:
+		payload, ok := event.Payload.(map[string]interface{})
+		if !ok || payload["direction"] != "outgoing" || payload["verificationKey"] != "123 456" {
+			t.Fatalf("outgoing pair request payload = %#v", event.Payload)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("outgoing pair request event was not published")
 	}
 }
 

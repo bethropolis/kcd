@@ -15,6 +15,7 @@ const (
 	backendUnknown clipboardBackend = iota
 	backendWayland
 	backendX11
+	backendDarwin
 )
 
 // ClipboardPlugin handles clipboard sync both directions.
@@ -29,6 +30,7 @@ type ClipboardPlugin struct {
 	logger            log.Logger
 	backend           clipboardBackend
 	wlDisplay         string // WAYLAND_DISPLAY value for spawned subprocesses
+	warnedUnknown     bool
 	probe             func() (clipboardBackend, string)
 	mu                sync.Mutex
 	lastContent       string // last content received from phone (inbound)

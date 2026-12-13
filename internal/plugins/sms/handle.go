@@ -7,14 +7,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/bethropolis/kcd/internal/desktop/notify"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/protocol"
-	"github.com/bethropolis/kcd/internal/sysexec"
 )
-
-// --- Handle ----------------------------------------------------------------
 
 func (p *SMSPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.Packet) error {
 	switch pkt.Type {
@@ -63,7 +61,7 @@ func (p *SMSPlugin) handleMessages(_ context.Context, dev device.Peer, pkt *prot
 			continue
 		}
 
-		msg := msg // capture
+		msg := msg
 
 		sender := ""
 		if len(msg.Addresses) > 0 {
@@ -107,12 +105,13 @@ func (p *SMSPlugin) handleMessages(_ context.Context, dev device.Peer, pkt *prot
 				msgText = msgText[:120] + "…"
 			}
 			title := fmt.Sprintf("SMS from %s", sender)
-			sysexec.RunAsync(p.logger, "notify-send",
-				"-a", p.notifications.AppName(),
-				"-i", "dialog-information",
-				title,
-				msgText,
-			)
+			notify.RunAsync(p.logger, nil, notify.Message{
+				AppName: p.notifications.AppName(),
+				Icon:    "dialog-information",
+				UseIcon: true,
+				Title:   title,
+				Body:    msgText,
+			})
 		}
 	}
 

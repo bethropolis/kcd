@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"sort"
 	"strings"
 	"time"
@@ -17,23 +18,18 @@ import (
 
 // Config holds all daemon configuration.
 type Config struct {
-	ConfigVersion int       `toml:"config_version"`
-	DeviceID      string    `toml:"device_id"`
-	DeviceName    string    `toml:"device_name"`
-	DeviceType    string    `toml:"device_type"` // "desktop", "laptop", "phone", "tablet"
-	CertFile      string    `toml:"cert_file"`
-	KeyFile       string    `toml:"key_file"`
-	SocketPath    string    `toml:"socket_path"`
-	StateDir      string    `toml:"state_dir" json:"-"`
-	CacheDir      string    `toml:"cache_dir" json:"-"`
-	RuntimeDir    string    `toml:"runtime_dir" json:"-"`
-	IPC           IPCConfig `toml:"ipc" json:"-"`
-	DownloadDir   string    `toml:"download_dir"`
-	TCPPort       int       `toml:"tcp_port"`
-	// EnableBroadcast was removed — broadcast starts automatically with `kcd pair` (listen mode)
-	LogLevel string `toml:"log_level"` // "debug", "info", "warn", "error" (or "quiet")
-	// AutoAcceptPairing was removed in favor of `kcd pair` (listen mode).
-	// Old config values are silently ignored by the TOML parser.
+	DeviceID    string    `toml:"device_id"`
+	DeviceName  string    `toml:"device_name"`
+	DeviceType  string    `toml:"device_type"` // "desktop", "laptop", "phone", "tablet"
+	CertFile    string    `toml:"cert_file"`
+	KeyFile     string    `toml:"key_file"`
+	SocketPath  string    `toml:"socket_path"`
+	StateDir    string    `toml:"state_dir" json:"-"`
+	IPC         IPCConfig `toml:"ipc" json:"-"`
+	DownloadDir string    `toml:"download_dir"`
+	TCPPort     int       `toml:"tcp_port"`
+	// Removed keys are silently ignored by the TOML parser, so old files keep loading.
+	LogLevel            string                       `toml:"log_level"` // "debug", "info", "warn", "error" (or "quiet")
 	Network             NetworkConfig                `toml:"network"`
 	Reconnect           ReconnectConfig              `toml:"reconnect"`
 	Discovery           DiscoveryConfig              `toml:"discovery"`
@@ -47,7 +43,6 @@ type Config struct {
 	Backends            BackendsConfig               `toml:"backends" json:"-"`
 	Devices             map[string]DeviceConfig      `toml:"devices" json:"-"`
 	Notifications       NotificationConfig           `toml:"notifications"`
-	Popups              PopupsConfig                 `toml:"popups" json:"-"`
 	Battery             BatteryConfig                `toml:"battery"`
 	MPRIS               MPRISConfig                  `toml:"mpris"`
 	Notification        NotificationPluginConfig     `toml:"notification_plugin"`
@@ -58,6 +53,7 @@ type Config struct {
 	Clipboard           ClipboardConfig              `toml:"clipboard"`
 	Pairing             PairingConfig                `toml:"pairing"`
 	Mousepad            MousepadConfig               `toml:"mousepad"`
+	Presenter           PresenterConfig              `toml:"presenter"`
 	SMS                 SMSConfig                    `toml:"sms"`
 	PruneStaleThreshold string                       `toml:"prune_stale_threshold"` // auto-remove stale unpaired devices; Go duration, "0" = disable
 
@@ -81,15 +77,12 @@ func Defaults() *Config {
 	}
 
 	c := &Config{}
-	c.ConfigVersion = 1
 	c.DeviceName = hostname
 	c.DeviceType = "desktop"
 	c.CertFile = configPath("cert.pem", false)
 	c.KeyFile = configPath("key.pem", false)
 	c.SocketPath = DefaultSocketPath()
 	c.StateDir = StateDir()
-	c.CacheDir = DefaultCacheDir()
-	c.RuntimeDir = DefaultRuntimeDir()
 	c.DownloadDir = filepath.Join(home, "Downloads", "kcd")
 	c.TCPPort = protocol.DefaultTCPPort
 	c.LogLevel = "info"
@@ -108,12 +101,12 @@ func Defaults() *Config {
 	c.Battery.Defaults()
 	c.MPRIS = MPRISConfig{PollWhilePlaying: true, PositionInterval: "2s"}
 	c.Notification.Defaults()
-	c.Popups.Defaults()
 	c.Share.Defaults()
 	c.SFTP.Defaults()
 	c.Ping.Defaults()
 	c.Pairing.Defaults()
 	c.Mousepad.Defaults()
+	c.Presenter.Defaults()
 	c.Clipboard.Defaults()
 	c.SMS.Defaults()
 	c.PruneStaleThreshold = "15m"
@@ -174,6 +167,18 @@ func Load(path string) (*Config, error) {
 	cfg.normalizeDurationAliases()
 	cfg.expandPaths()
 
+	// Legacy accept="ask" values predate prompt removal. They behaved as
+	// auto-accept, so migrate them here instead of letting validation
+	// refuse to start an upgraded daemon over a config that used to work.
+	if cfg.Share.Accept == "ask" {
+		cfg.Share.Accept = "auto"
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: share.accept \"ask\" is no longer supported (prompts removed); using \"auto\" — set \"always\" or \"never\" to silence this", path))
+	}
+	if cfg.Pairing.AcceptRequests == "ask" {
+		cfg.Pairing.AcceptRequests = "auto"
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: pairing.accept_requests \"ask\" is no longer supported (prompts removed); using \"auto\" — set \"auto\" or \"never\" to silence this", path))
+	}
+
 	if data, err := os.ReadFile(deviceIDPath(path)); err == nil {
 		fileID := strings.TrimSpace(string(data))
 		if cfg.DeviceID == "" {
@@ -229,7 +234,9 @@ func (c *Config) normalizeDurationAliases() {
 
 func configFiles(path string) []string {
 	var files []string
-	if path == DefaultConfigPath() {
+	// System-wide drop-ins are a Linux packaging concept; on macOS /etc is
+	// private/etc and must not be read unconditionally.
+	if path == DefaultConfigPath() && runtime.GOOS == "linux" {
 		files = append(files, "/etc/kcd/kcd.toml")
 		files = append(files, tomlFiles("/etc/kcd/kcd.toml.d")...)
 	}
@@ -253,10 +260,43 @@ func tomlFiles(dir string) []string {
 	return files
 }
 
+// legacyRemovedKey reports keys deleted in earlier releases that existing
+// config files may still carry. Upgraded configs must keep loading
+// silently: warning on every CLI invocation for a key the user cannot
+// act on without diffing release notes is upgrade noise, not signal.
+func legacyRemovedKey(name string) bool {
+	switch name {
+	case "config_version", "cache_dir", "runtime_dir",
+		"backends.lock_command", "backends.unlock_command",
+		"backends.clipboard_get", "backends.clipboard_set",
+		"backends.volume", "backends.sound_command", "backends.sound_file":
+		return true
+	}
+	if name == "popups" || strings.HasPrefix(name, "popups.") {
+		return true
+	}
+	if name == "ask_fallback" || strings.HasSuffix(name, ".ask_fallback") {
+		return true
+	}
+	if strings.HasPrefix(name, "devices.") {
+		parts := strings.Split(name, ".")
+		if len(parts) >= 3 {
+			switch parts[2] {
+			case "alias", "download_dir", "notifications", "commands":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func unknownKeyWarnings(path string, keys []toml.Key) []string {
 	warnings := make([]string, 0, len(keys))
 	for _, key := range keys {
 		name := strings.Join(key, ".")
+		if legacyRemovedKey(name) {
+			continue
+		}
 		warning := fmt.Sprintf("%s: unknown config key %q", path, name)
 		if suggestion := nearestConfigKey(name); suggestion != "" {
 			warning += fmt.Sprintf("; did you mean %q?", suggestion)

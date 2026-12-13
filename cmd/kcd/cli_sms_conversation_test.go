@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -12,6 +11,7 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/testutil"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -26,7 +26,7 @@ type convStub struct {
 func startConvStub(t *testing.T) *convStub {
 	t.Helper()
 
-	sock := filepath.Join(t.TempDir(), "sms.sock")
+	sock := testutil.ShortTempDir(t) + "/sms.sock"
 	logger := log.NewTest(t)
 	stub := &convStub{}
 

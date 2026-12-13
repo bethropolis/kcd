@@ -163,18 +163,42 @@ When a device is discovered via UDP/mDNS, the daemon dials out to the device's T
 ### Bluetooth transport (`internal/bluetooth`)
 
 Bluetooth is an experimental, opt-in second transport (`[bluetooth] enabled =
-true`) built on BlueZ's `org.bluez.Profile1` D-Bus API. It is not yet
-release-grade: some adapter/phone combinations drop RFCOMM links, and the
-reconnect path can race BlueZ's "already connected" profile state. Keep LAN
-enabled as the fallback: when Bluetooth is disabled or unavailable, a device
-whose last transport was Bluetooth falls back to its last LAN address and to
-the UDP reconnect broadcast. kcd registers the KDE Connect RFCOMM
-service UUID (`185f3df4-3268-4e3f-9fca-d4d5059915bd`) for both incoming and
-outgoing connections. The phone must be paired at the OS level; use
-`bluetoothctl` or the desktop's Bluetooth settings for the bond, then
-`kcd connect <mac>` or `kcd pair --bluetooth <mac>` for the transport and
-KDE Connect pairing. The daemon owns the profile connection, and kcd's
-certificate pinning is an additional application-level check.
+true`). Linux uses BlueZ's `org.bluez.Profile1` D-Bus API; macOS uses
+IOBluetooth. The macOS backend is validated outgoing against one Android
+phone — own SDP over L2CAP, mux handshake, in-process reconnect,
+daemon restart via inherited-link refresh — so keep treating it as
+experimental pending broader device coverage.
+Linux is also not release-grade: some adapter/phone combinations drop RFCOMM
+links, and the reconnect path can race BlueZ's "already connected" profile
+state. Keep LAN enabled as the fallback: when Bluetooth is disabled or
+unavailable, a device whose last transport was Bluetooth falls back to its last
+LAN address and to the UDP reconnect broadcast. Linux BlueZ registers the KDE
+Connect RFCOMM service UUID (`185f3df4-3268-4e3f-9fca-d4d5059915bd`) for both
+incoming and outgoing connections; the macOS backend is outgoing-only until the
+incoming bond-before-data ordering is proven. macOS controller power on/off
+is handled in-process via `IOBluetoothHostControllerPoweredOn/OffNotification`
+on the default notification centre (pending dials fail with `ErrNotPowerOn`
+and the manager's availability handler resumes reconnects on power-on);
+sleep/wake has no verified source wired yet. A fresh macOS client's first
+dial refreshes an inherited ACL link (closing it so the dial opens its own),
+which drops the phone's other profiles once. The phone must be
+paired at the OS level: use
+`bluetoothctl` on Linux or System Settings → Bluetooth on macOS. The OS bond is
+separate from KCD pairing. The bond encrypts the link and lets RFCOMM open; KCD
+pairing exchanges identities and certificate pins and is stored in
+`devices.json`. Bluetooth needs both. Use `kcd connect <mac>` or
+`kcd pair --bluetooth <mac>` for the transport and KDE Connect pairing. The
+daemon owns the profile connection, and kcd's certificate pinning is an
+additional application-level check.
+
+Platform code is selected at build time (`bluez_linux.go`, `platform_darwin.go`,
+`platform_other.go`); the manager, mux, links, address helpers, and payload
+channel are shared. On macOS, Bluetooth permission (TCC) belongs to the process
+that calls IOBluetooth, not to the CLI or to KCDBar. The daemon's existing
+LaunchAgent (`packaging/io.github.bethropolis.kcd.plist`) is a bare launchd job
+and cannot carry `Info.plist` usage strings; whether it can hold the grant is
+unverified, and a `kcd daemon` started from Terminal is a different identity.
+A denial or unsupported backend must be logged without breaking LAN startup.
 
 The RFCOMM stream is multiplexed using KDE Connect's protocol v1: a 19-byte
 header (type, big-endian length, 16-byte UUID), a version frame, and
@@ -191,12 +215,12 @@ identity first after a short settle delay; the dialing side reads it first.
 The link's confidentiality depends on the Bluetooth pairing/encryption, so
 treat an unpaired or untrusted adapter as an untrusted network.
 
-Outgoing profile connects are serialized per address. If BlueZ reports
-`br-connection-already-connected`, kcd calls `DisconnectProfile`, waits briefly
-for the stale profile to clear, and retries once. Link teardown logs the address,
-direction, lifetime and multiplexer close cause; run with `--log-level debug`
-and capture `btmon` when diagnosing drops. Reconnect is immediate on the first
-attempt and backs off after failures.
+Outgoing profile connects are serialized per address. On Linux, if BlueZ
+reports `br-connection-already-connected`, kcd calls `DisconnectProfile`, waits
+briefly for the stale profile to clear, and retries once. Link teardown logs
+the address, direction, lifetime and multiplexer close cause; on Linux run with
+`--log-level debug` and capture `btmon` when diagnosing drops. Reconnect is
+immediate on the first attempt and backs off after failures.
 
 SFTP is not supported over the native Bluetooth transport: the phone's SFTP
 server address is not reachable from the RFCOMM link. Payload plugins (share,
@@ -318,9 +342,9 @@ Hand-rolled `exec.CommandContext` stays only where the seam is
 inexpressive — do not "migrate" these without replacing the missing
 capability:
 
-- **stdin piping**: share clipboard `wl-copy`/`xclip`, sftp `sshfs` (password on stdin).
+- **stdin piping**: share clipboard `wl-copy`/`xclip`/`pbcopy`, sftp `sshfs` (password on stdin).
 - **`Start()`-without-`Wait` detach**: sftp auto-open of the mount (waiting would block on the file manager).
-- **custom `Env` / `WaitDelay`**: clipboard runners (Wayland env injection, anti-`wl-copy`-fork hang, `/dev/null` fds so `Wait()` isn't pinned).
+- **custom `Env` / `WaitDelay`**: clipboard runners (Wayland and macOS UTF-8 environment injection, anti-`wl-copy`-fork hang, `/dev/null` fds so `Wait()` isn't pinned).
 - **injectable constructor**: notification `newExec` field (tests stub `notify-send`).
 - **stdout purity + stored IDs**: notification send/close (`--print-id` output becomes the next `-r` replace ID).
 - **long-lived streaming child**: `wl-paste --watch` supervisor loop in the CLI.
@@ -330,7 +354,7 @@ an explicit timeout — `context.Background()` with no deadline is a
 goroutine leak when the child wedges.
 
 Clipboard text sharing uses `internal/desktop/clipboard`; `systemvolume` and
-`findthisdevice` share the pactl/wpctl backend in `internal/desktop/audio`.
+`findthisdevice` share the platform audio backend in `internal/desktop/audio`.
 Plugins depend on these neutral packages, never on each other.
 
 ### Implemented plugins
@@ -340,34 +364,37 @@ Plugins depend on these neutral packages, never on each other.
 | `battery` | `kdeconnect.battery` | Requests battery on connect; handles `thresholdEvent` (low/full) with `notify-send` + `battery.threshold` event; requires `bus` and `logger` in constructor |
 | `clipboard` | `kdeconnect.clipboard`, `kdeconnect.clipboard.connect` | Requests phone clipboard on connect via `kdeconnect.clipboard.connect`; echo-back prevention via separate `lastPushedContent` field; `lastTimestamp` and `lastContent` protected by same mutex |
 | `findmyphone` | `kdeconnect.findmyphone.request` | Runs `paplay` or `aplay` |
-| `lockdevice` | `kdeconnect.lock.request` | Calls `loginctl lock/unlock-session` |
-| `mousepad` | `kdeconnect.mousepad.request` | `ydotool` (Wayland) / `xdotool` (X11) |
-| `mpris` | `kdeconnect.mpris.request`, `kdeconnect.mpris` | Native D-Bus via `godbus`; controls any MPRIS2 player. Discovers players via D-Bus `NameOwnerChanged` signals. Receives phone NowPlaying via `kdeconnect.mpris` (requires Android notification access). Requests use `kdeconnect.mpris.request`; the phone answers with `kdeconnect.mpris`. Connect-time discovery retries a bounded three times until a player list or state arrives, because Android drops an early request with no reply. Android omits `playbackStatus`, so the plugin derives `Playing`/`Paused` from `isPlaying` and metadata. On disconnect the last remote state is retained for a 30-second grace period with `stale:true`, then cleared; a fresh update clears the flag. `CanonicalAction` maps the documented lowercase names to the phone's casing. A relative `Seek` is resolved against the tracked position and sent as `SetPosition`, which is what phones implement — and which errors when there is no tracked position, rather than silently seeking by a field the phone ignores. |
+| `lockdevice` | `kdeconnect.lock.request` | Linux uses `loginctl`; macOS uses `pmset displaysleepnow`. Unqueryable lock state (macOS, `loginctl` failure) sends no state packet rather than a false "unlocked" |
+| `mousepad` | `kdeconnect.mousepad.request` | `ydotool` (Wayland) / `xdotool` (X11) on Linux; native Core Graphics events on macOS |
+| `mpris` | `kdeconnect.mpris.request`, `kdeconnect.mpris` | D-Bus MPRIS2 discovery/control on Linux and other session-bus desktops; macOS exposes a running Music.app through JavaScript for Automation. Native D-Bus via `godbus`; controls any MPRIS2 player. Discovers players via D-Bus `NameOwnerChanged` signals. Receives phone NowPlaying via `kdeconnect.mpris` (requires Android notification access). Requests use `kdeconnect.mpris.request`; the phone answers with `kdeconnect.mpris`. Connect-time discovery retries a bounded three times until a player list or state arrives, because Android drops an early request with no reply. Android omits `playbackStatus`, so the plugin derives `Playing`/`Paused` from `isPlaying` and metadata. On disconnect the last remote state is retained for a 30-second grace period with `stale:true`, then cleared; a fresh update clears the flag. `CanonicalAction` maps the documented lowercase names to the phone's casing. A relative `Seek` is resolved against the tracked position and sent as `SetPosition`, which is what phones implement — and which errors when there is no tracked position, rather than silently seeking by a field the phone ignores. |
 | `notification` | `kdeconnect.notification` | Downloads icon payload over TLS side-channel; per-app filter via `SetFilters()`; `notify-send --help` probe for `--print-id` support; `tlsConfig` + `logger` required in constructor |
 | `pair` | `kdeconnect.pair` | Manages the pairing handshake and certificate fingerprint verification |
 | `ping` | `kdeconnect.ping` | Fires `ping.received`; can be sent outbound |
 | `runcommand` | `kdeconnect.runcommand`, `kdeconnect.runcommand.output` | Executes commands from the `[commands]` config table; results stream to the phone's output card via `runcommand.output` (`commandStarted` → batched `commandOutput` → `commandFinished`, all sharing one 32-bit id). A capped notification is still sent as a fallback. A 15s bound per execution; `{"stop":true}` from the phone cancels it, as does disconnect. Execution output is also published as `runcommand.output` bus events so `kcd watch` can follow it: lifecycle events are unconditional, but per-batch output is gated on `HasSubscribers`, so a chatty command does not flood the bus when nobody is listening. |
 | `sms` | `kdeconnect.sms.messages`, `kdeconnect.sms.attachment_file` | Sends `kdeconnect.sms.request`, `kdeconnect.sms.request_conversations`, `kdeconnect.sms.request_conversation`, `kdeconnect.sms.request_attachment` |
-| `sftp` | `kdeconnect.sftp` | Remote filesystem browsing via sshfs with multi-path support, kernel mount tracking, and safe unmount cleanup. See [SFTP mounts](#sftp-mounts). |
+| `sftp` | `kdeconnect.sftp` | Remote filesystem browsing via SSH/SFTP with SSHFS mounting on Linux or native WebDAV mounting on macOS, kernel mount tracking, and safe unmount cleanup. See [SFTP mounts](#sftp-mounts). |
 | `share` | `kdeconnect.share.request` | Streaming file receive + URL/text handling; fires progress events; bounded by `share.max_file_size` |
 | `systemvolume` | `kdeconnect.systemvolume` | Accepts `bus`; publishes `volume.update` on volume/mute changes |
 | `telephony` | `kdeconnect.telephony` | Fires `telephony.ringing`, `.missed`, `.canceled` |
 | `connectivity` | `kdeconnect.connectivity_report` | Fires `connectivity.update` |
 | `contacts` | `kdeconnect.contacts.response_uids_timestamps`, `kdeconnect.contacts.response_vcards` | Synchronizes contact list and vCard details on demand |
 | `findthisdevice` | `kdeconnect.findthisdevice.request` | Plays alarm sound on the local machine when requested by the phone |
-| `presenter` | `kdeconnect.presenter` | Slide navigation and pointer control (Wayland `ydotool` / X11 `xdotool`) |
+| `presenter` | `kdeconnect.presenter` | Slide navigation and pointer control (Wayland `ydotool` / X11 `xdotool` on Linux; native Core Graphics on macOS) |
 | `remotesystemvolume` | `kdeconnect.systemvolume.request` | Controls audio sink volumes and mute state on remote peer via IPC or CLI |
-| `digitizer` | `kdeconnect.digitizer`, `kdeconnect.digitizer.session` | Emulates a virtual drawing tablet via Linux uinput |
+| `digitizer` | `kdeconnect.digitizer`, `kdeconnect.digitizer.session` | Emulates a virtual drawing tablet via Linux uinput; not registered on macOS |
 
 ### SFTP mounts
 
-The `sftp` plugin coordinates remote filesystem access using `sshfs`:
+The `sftp` plugin coordinates remote filesystem access using SSH/SFTP. Linux
+mounts with `sshfs`; macOS serves a loopback WebDAV bridge through NetFS:
 - **Mount root:** Mounts at the remote server root to avoid chroot double-path issues; parses `multiPaths`, `pathNames`, and error messages.
-- **Idempotency & tracking:** Mounting is idempotent; `mountWithBody` reuses existing active mounts. Tracked mounts in `mountPoints` are cleaned up only after `fusermount`/`fusermount3` releases them. Unresponsive mounts retry with lazy unmount (`-u -z`).
-- **Source of truth:** `/proc/mounts` is the kernel source of truth. `MountedPath` checks the configured mount directory and legacy fallback paths, allowing daemon restarts to discover and clean up active mounts.
-- **Mount directory:** Defaults to `$XDG_RUNTIME_DIR/kcd/mnt` (a tmpfs user runtime dir) to prevent recursive file operations (backups, disk cleaners) from descending into remote phone storage. Configured paths under bulk-deletable directories emit a warning.
-- **Read-only protection:** Read-only mode passes `-o ro` to `sshfs`, letting the kernel enforce write protection locally before requests touch the remote phone.
-- **Shutdown:** On daemon shutdown, `daemon.Run` calls `UnmountAll` with a bounded budget to prevent orphaned mounts on exit.
+- **Idempotency & tracking:** Mounting is idempotent and reuses existing active mounts. Linux cleanup verifies `fusermount`/`fusermount3` releases the mount and retries unresponsive mounts with lazy unmount (`-u -z`); macOS uses bounded `umount` with a guarded `diskutil unmount force` fallback.
+- **Source of truth:** the kernel mount table is the source of truth for SSHFS. Linux uses `/proc/mounts`; Darwin uses `unix.Getfsstat`. `MountedPath` adopts an SSHFS mount left by an earlier daemon session. A native WebDAV mount is different: it is only usable while this process's loopback server and SSH session are alive, so `MountedPath` does not adopt a kernel entry without a live `nativeMounts` session.
+- **Host-key trust:** the native backend pins the phone's SSH host key per paired device ID in `$XDG_STATE_HOME/kcd/sftp_host_keys.json` (versioned, mode 0600, atomic temp-file/rename with directory fsync). The first key is enrolled only for a paired device whose SFTP credentials arrived from that device. Later dials, reconnects and mounts reject a different key with a clear error and never overwrite the saved pin. Missing, corrupt or unwritable state fails the handshake closed. Explicit unpair (local or phone-initiated) removes the pin; a failed mount or ordinary disconnect does not. A phone reinstall/key rotation therefore requires an explicit unpair and pair again.
+- **Native restart cleanup:** native WebDAV credentials and the SSH session are process-local, so a daemon restart cannot resume a mount. Startup `CleanupStaleNativeMounts` releases only this instance's kcd-owned `/Volumes/<name>-kcdinst-<instance>-kcd-<16hex>.localhost` WebDAV mounts (legacy names without a token belong to the default instance), with a normal unmount only, re-checks the kernel table, and reports released versus still-mounted mounts; it runs off the startup path so readiness never waits on a wedged mount. It is idempotent. On reconnect, a mount that survived cleanup is logged as not live, and mounting requests fresh credentials after releasing every kcd-owned mount for that device (normal, then forced), including one left under an older display name.
+- **Mount directory:** Defaults to `$XDG_RUNTIME_DIR/kcd/mnt` (a tmpfs user runtime dir) to prevent recursive file operations (backups, disk cleaners) from descending into remote phone storage. Configured paths under bulk-deletable directories emit a warning. Native macOS mounts live under `/Volumes`, not this directory.
+- **Read-only protection:** Linux retains its prior writable default; macOS defaults to read-only pending phone write tests. SSHFS passes `-o ro` when configured read-only; the macOS WebDAV filesystem rejects remote mutations while keeping Finder metadata in memory. When writes are enabled, WebDAV uploads stage to temporary files and atomically replace destinations only after successful transfer.
+- **Shutdown:** On daemon shutdown, `daemon.Run` calls `UnmountAll` with a bounded budget to prevent orphaned mounts on exit. Native disconnect and unpair paths release the mount and close the WebDAV server, listener and SSH session.
 
 ---
 
@@ -473,7 +500,7 @@ kcd clipboard [id]                 — push local clipboard to phone
 kcd sftp request <id>              — request SFTP credentials
 kcd sftp info <id>                 — show cached credentials and volumes
 kcd sftp volumes <id>              — list storage roots (multiPaths)
-kcd sftp mount <id>                — mount via sshfs
+kcd sftp mount <id>                — mount via the configured backend (SSHFS on Linux; native WebDAV on macOS by default)
 kcd sftp unmount <id>              — unmount a previous mount
 kcd run list <id>                  — list remote commands
 kcd run exec <id> <key>            — execute a remote command
@@ -501,7 +528,7 @@ kcd watch [--events=...] [--json]  — stream live events
 4. Load state (`initStateManager`): acquire the state lock for the load, read `devices.json` with migrations, prune stale unpaired devices, then start the save loop.
 5. Create the plugin registry (`plugin.NewRegistry`), register plugins (`setupPlugins`: **pair first**, then each one enabled in `cfg.Plugins`), and start event hooks (`hooks.New(...).Start(ctx)`).
 6. Bind the TCP listener (`bindTCPListener`, which may fall back inside `1716–1764` and update `cfg.TCPPort`), then build the identity packet from `plugins.Capabilities()`.
-7. Start the optional Bluetooth transport (BlueZ Profile1) with a certificate-bearing identity.
+7. Start the optional Bluetooth transport (BlueZ Profile1 on Linux, IOBluetooth on macOS, typed unsupported elsewhere) with a certificate-bearing identity. A missing adapter, missing BlueZ, unsupported platform, or denied macOS permission is logged and LAN continues.
 8. Create the broadcaster controller, watch network changes (netlink on Linux), start the mDNS advertisement (always on), and start the reconnect-broadcast sync on connect/disconnect events.
 9. Create the IPC handler (`ipc.NewHandler`), register pairing and plugin routes, set the pair-dial hook, and start the primary IPC server plus the optional `ipc.readonly_socket` server.
 10. Start the transport (`runTransport`: UDP listener, discovery, TCP accept loop), then start Bluetooth reconnects for paired devices left offline by a restart.

@@ -3,16 +3,17 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 
-	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/protocol"
+	"github.com/bethropolis/kcd/internal/termcolor"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -88,7 +89,6 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 			return pairDevice(cl, cmd.Args().First())
 		}
 
-		// Listen mode — wait for any incoming pair request
 		fmt.Println("Listening for pair requests… (Ctrl+C to cancel)")
 
 		if cmd.Bool("yes") && cmd.String("expected-fingerprint") == "" && !cmd.Bool("known-only") {
@@ -100,14 +100,14 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 		// that was never recorded in the state file is never auto-accepted.
 		var known map[string]bool
 		if cmd.Bool("known-only") {
-			known = loadKnownDeviceIDs()
+			known = loadKnownDeviceIDs(cmd)
 		}
 
 		if err := cl.BroadcastStart(); err != nil {
 			return fmt.Errorf("failed to start broadcast: %w", err)
 		}
+		palette := termcolor.For(os.Stdout)
 
-		// Stop broadcast on Ctrl+C or normal exit
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
 		defer func() {
@@ -137,7 +137,7 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 				return nil
 			case r := <-resultCh:
 				if r.err != nil {
-					if strings.Contains(r.err.Error(), "timed out") {
+					if errors.Is(r.err, client.ErrTimeout) {
 						fmt.Println("No pair requests yet, still listening… (Ctrl+C to cancel)")
 						continue
 					}
@@ -150,10 +150,9 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 					fmt.Printf("  Verification code: %s\n", r.result.VerificationKey)
 				}
 
-				// Headless / auto-accept flag
 				if cmd.Bool("yes") {
 					if err := checkPairCandidate(cmd.String("expected-fingerprint"), cmd.Bool("known-only"), r.result, known); err != nil {
-						fmt.Printf("Refusing candidate: %s\n", err)
+						fmt.Print(formatRefusingCandidateLine(palette, err))
 						_ = cl.Unpair(r.result.DeviceID)
 						fmt.Println("Still listening… (Ctrl+C to cancel)")
 						continue
@@ -161,11 +160,10 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 					if _, err := cl.Pair(r.result.DeviceID); err != nil {
 						return fmt.Errorf("failed to accept pairing: %w", err)
 					}
-					fmt.Printf("Paired with %s (%s)\n", protocol.DisplayName(r.result.DeviceName), r.result.DeviceID)
+					fmt.Print(formatPairedWithLine(palette, r.result.DeviceName, r.result.DeviceID))
 					return nil
 				}
 
-				// Interactive prompt (default: reject)
 				fmt.Print("\nAccept pairing? [y/N]: ")
 				var response string
 				fmt.Scanln(&response)
@@ -173,19 +171,18 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 				response = strings.TrimSpace(strings.ToLower(response))
 				if response == "y" || response == "yes" {
 					if err := checkPairCandidate(cmd.String("expected-fingerprint"), cmd.Bool("known-only"), r.result, known); err != nil {
-						fmt.Printf("Refusing candidate: %s\n", err)
+						fmt.Print(formatRefusingCandidateLine(palette, err))
 						_ = cl.Unpair(r.result.DeviceID)
 						return nil
 					}
 					if _, err := cl.Pair(r.result.DeviceID); err != nil {
 						return fmt.Errorf("failed to accept pairing: %w", err)
 					}
-					fmt.Printf("Paired with %s (%s)\n", protocol.DisplayName(r.result.DeviceName), r.result.DeviceID)
+					fmt.Print(formatPairedWithLine(palette, r.result.DeviceName, r.result.DeviceID))
 					return nil
 				}
 
-				// User declined
-				fmt.Println("Rejected pairing request")
+				fmt.Print(formatRejectedPairingLine(palette))
 				_ = cl.Unpair(r.result.DeviceID)
 				return nil
 			}
@@ -193,8 +190,21 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 	},
 }
 
-// checkAdvertiseOnly rejects flag combinations that contradict the mode's
-// one guarantee: it never accepts, so --yes and device IDs are refused.
+// formatPairedWithLine colors only "Paired" so the device name and ID stay copy-clean.
+func formatPairedWithLine(palette termcolor.Palette, name, id string) string {
+	return fmt.Sprintf("%s with %s (%s)\n", palette.Paint(termcolor.StyleGreen, "Paired"), protocol.DisplayName(name), id)
+}
+
+// formatRefusingCandidateLine colors only "Refusing" so the refusal reason stays plain.
+func formatRefusingCandidateLine(palette termcolor.Palette, err error) string {
+	return fmt.Sprintf("%s candidate: %s\n", palette.Paint(termcolor.StyleRed, "Refusing"), err)
+}
+
+// formatRejectedPairingLine colors only "Rejected" on the refusal line.
+func formatRejectedPairingLine(palette termcolor.Palette) string {
+	return fmt.Sprintf("%s pairing request\n", palette.Paint(termcolor.StyleRed, "Rejected"))
+}
+
 // pairDevice sends a pair request to an already-known device and reports the
 // verification code when the peer supplies one.
 func pairDevice(cl *client.Client, targetID string) error {
@@ -210,6 +220,8 @@ func pairDevice(cl *client.Client, targetID string) error {
 	return nil
 }
 
+// checkAdvertiseOnly rejects flag combinations that contradict the mode's
+// one guarantee: it never accepts, so --yes and device IDs are refused.
 func checkAdvertiseOnly(cmd *cli.Command) error {
 	if cmd.NArg() >= 1 {
 		return fmt.Errorf("pair: --advertise-only takes no device ID")
@@ -294,10 +306,15 @@ func normalizeFingerprint(fp string) string {
 }
 
 // loadKnownDeviceIDs returns the set of device IDs recorded in the daemon's
-// persisted state file. Missing or unreadable state means nothing is known.
-func loadKnownDeviceIDs() map[string]bool {
+// persisted state file for the selected config. Missing or unreadable
+// state means nothing is known.
+func loadKnownDeviceIDs(cmd *cli.Command) map[string]bool {
 	known := make(map[string]bool)
-	infos, err := device.LoadDevices(config.StatePath())
+	cfg, err := loadConfig(cmd)
+	if err != nil {
+		return known
+	}
+	infos, err := device.LoadDevices(cfg.StatePath())
 	if err != nil {
 		return known
 	}

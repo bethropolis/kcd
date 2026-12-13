@@ -4,12 +4,18 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/plugins/sftp"
 )
+
+// sftpUnmountRequestBudget bounds the IPC response, not the release itself.
+// The release keeps running so a busy mount is still cleaned up; the caller
+// must be told promptly when the filesystem is wedged.
+const sftpUnmountRequestBudget = 15 * time.Second
 
 // readOnlyFor resolves a per-request override against the default; the field
 // is a pointer so absent never flips a read-only default back to writable.
@@ -27,26 +33,22 @@ func resolveVolume(arg string, volumes []ipc.StorageVolumeResponse) string {
 		return ""
 	}
 
-	// Try index first.
 	if idx, err := strconv.Atoi(arg); err == nil && idx >= 0 && idx < len(volumes) {
 		return volumes[idx].Path
 	}
 
-	// Try name match (case-insensitive).
 	for _, v := range volumes {
 		if strings.EqualFold(v.Name, arg) {
 			return v.Path
 		}
 	}
 
-	// Try path match (exact).
 	for _, v := range volumes {
 		if v.Path == arg {
 			return v.Path
 		}
 	}
 
-	// Try path match (case-insensitive).
 	for _, v := range volumes {
 		if strings.EqualFold(v.Path, arg) {
 			return v.Path
@@ -99,7 +101,9 @@ func registerSftpRoutes(handler *ipc.Handler, devices *device.Registry, plugins 
 	handler.Register(ipc.CmdSftpUnmount, func(req ipc.Request) ipc.Response {
 		var p ipc.DevicePayload
 		return pluginRoute(req, &p, plugins, "SFTP", func(sftpPl *sftp.SftpPlugin) ipc.Response {
-			if err := sftpPl.Unmount(p.DeviceID); err != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), sftpUnmountRequestBudget)
+			defer cancel()
+			if err := sftpPl.UnmountContext(ctx, p.DeviceID); err != nil {
 				return ipc.Response{OK: false, Error: err.Error()}
 			}
 			return ipc.Response{OK: true}

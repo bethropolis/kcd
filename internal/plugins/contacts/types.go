@@ -59,4 +59,10 @@ type ContactsPlugin struct {
 	// mu serializes sync processing across devices. Syncs are rare;
 	// one lock avoids per-device lock bookkeeping.
 	mu sync.Mutex
+
+	// inFlight tracks devices with a sync handler goroutine running, so
+	// response floods coalesce (drop-if-busy) instead of piling goroutines
+	// on mu, each retaining a full packet copy.
+	inFlightMu sync.Mutex
+	inFlight   map[string]bool
 }

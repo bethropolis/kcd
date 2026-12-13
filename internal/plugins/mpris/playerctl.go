@@ -20,14 +20,23 @@ func dbusCall(obj dbus.BusObject, method string, args ...interface{}) *dbus.Call
 func (p *MPRISPlugin) handleAction(player, action string, seek, setPos *int64, volume *int, shuffle *bool, loopStatus string) {
 	pl := p.resolvePlayer(player)
 	if pl == nil {
+		if p.nativeMedia != nil && player == "Music" {
+			p.handleNativeAction(player, action, seek, setPos, volume, shuffle, loopStatus)
+			return
+		}
 		p.logger.Warn("mpris: cannot resolve player", log.String("player", player))
 		return
 	}
-	if p.dbus == nil {
+	if pl.busName == "" && p.nativeMedia != nil {
+		p.handleNativeAction(pl.displayName, action, seek, setPos, volume, shuffle, loopStatus)
+		return
+	}
+	conn := p.dbusConn()
+	if conn == nil {
 		p.logger.Warn("mpris: dbus unavailable", log.String("player", player))
 		return
 	}
-	obj := p.dbus.Object(pl.busName, "/org/mpris/MediaPlayer2")
+	obj := conn.Object(pl.busName, "/org/mpris/MediaPlayer2")
 
 	switch action {
 	case "Play", "Pause", "PlayPause", "Next", "Previous", "Stop":
@@ -74,6 +83,19 @@ func (p *MPRISPlugin) handleAction(player, action string, seek, setPos *int64, v
 	}
 
 	if state, err := p.playerState(player); err == nil {
+		p.broadcast(state)
+	}
+}
+
+func (p *MPRISPlugin) handleNativeAction(player, action string, seek, setPos *int64, volume *int, shuffle *bool, loopStatus string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := p.nativeMedia.Action(ctx, player, action, seek, setPos, volume, shuffle, loopStatus); err != nil {
+		p.logger.Warn("mpris: native action failed", log.String("player", player), log.Error(err))
+		return
+	}
+	if state, err := p.nativeMedia.State(ctx, player); err == nil {
+		p.storeLocalState(player, state)
 		p.broadcast(state)
 	}
 }

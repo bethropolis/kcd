@@ -5,6 +5,7 @@ import (
 	"mime/quotedprintable"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // uidSafeChars restricts phone-provided contact UIDs (Android LOOKUP_KEYs)
@@ -54,9 +55,23 @@ func cleanDisplayValue(s string) string {
 	}, s)
 	s = strings.TrimSpace(s)
 	if len(s) > maxDisplayLen {
-		s = s[:maxDisplayLen]
+		s = truncateDisplayUTF8(s, maxDisplayLen)
 	}
 	return s
+}
+
+// truncateDisplayUTF8 avoids emitting an incomplete rune at the display cap.
+func truncateDisplayUTF8(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
 }
 
 // parseVCard extracts display fields from vCard 3.0 text: unfold lines, drop

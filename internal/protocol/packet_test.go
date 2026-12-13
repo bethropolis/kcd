@@ -32,7 +32,6 @@ func TestReadPacket_Valid(t *testing.T) {
 }
 
 func TestReadPacket_Truncated(t *testing.T) {
-	// Missing newline
 	input := `{"id":123,"type":"test","body":{"foo":"bar"}}`
 	r := bufio.NewReader(strings.NewReader(input))
 
@@ -43,7 +42,6 @@ func TestReadPacket_Truncated(t *testing.T) {
 }
 
 func TestReadPacket_Oversized(t *testing.T) {
-	// Create a line just larger than MaxPacketSize
 	input := `{"id":1, "type":"big", "body":"` + strings.Repeat("A", MaxPacketSize) + `"}` + "\n"
 	r := bufio.NewReader(strings.NewReader(input))
 
@@ -196,6 +194,51 @@ func TestReadPacket_LargeContactsSync(t *testing.T) {
 	}
 	if body.UIDs[0] != uids[0] || body.UIDs[uidCount-1] != uids[uidCount-1] {
 		t.Error("uid content mismatch — first chunk likely clobbered")
+	}
+}
+
+func TestReadPacketMalformedIsSentinel(t *testing.T) {
+	for _, input := range []string{"not json\n", "\n", `{"id":}` + "\n"} {
+		r := bufio.NewReader(strings.NewReader(input))
+		if _, err := ReadPacket(r); !errors.Is(err, ErrMalformedPacket) {
+			t.Errorf("input %q: err = %v, want ErrMalformedPacket", input, err)
+		}
+	}
+	// The malformed line is consumed: the next packet still reads cleanly.
+	r := bufio.NewReader(strings.NewReader("garbage\n" + `{"id":7,"type":"test","body":{}}` + "\n"))
+	if _, err := ReadPacket(r); !errors.Is(err, ErrMalformedPacket) {
+		t.Fatalf("first read err = %v, want ErrMalformedPacket", err)
+	}
+	pkt, err := ReadPacket(r)
+	if err != nil {
+		t.Fatalf("second read failed: %v", err)
+	}
+	defer ReleasePacket(pkt)
+	if pkt.ID != 7 || pkt.Type != "test" {
+		t.Errorf("second packet = %+v, want id 7 type test", pkt)
+	}
+}
+
+func TestReadPacketOversizedDiscardBudget(t *testing.T) {
+	// Within budget: oversized line is discarded, connection resyncs.
+	within := strings.Repeat("a", 3000) + "\n" + `{"id":9,"type":"test","body":{}}` + "\n"
+	r := bufio.NewReader(strings.NewReader(within))
+	if _, err := ReadPacketBounded(r, 1024); !errors.Is(err, ErrPacketTooLarge) {
+		t.Fatalf("within-budget err = %v, want ErrPacketTooLarge", err)
+	}
+	pkt, err := ReadPacketBounded(r, 1024)
+	if err != nil {
+		t.Fatalf("resync read failed: %v", err)
+	}
+	ReleasePacket(pkt)
+
+	// Over budget (max 1024 → budget 4096): newline-less garbage must fail
+	// with a non-sentinel error so the caller disconnects instead of
+	// discarding at network speed forever.
+	over := strings.Repeat("a", 64*1024) + "\n"
+	r = bufio.NewReader(strings.NewReader(over))
+	if _, err := ReadPacketBounded(r, 1024); err == nil || errors.Is(err, ErrPacketTooLarge) {
+		t.Fatalf("over-budget err = %v, want non-ErrPacketTooLarge disconnect error", err)
 	}
 }
 

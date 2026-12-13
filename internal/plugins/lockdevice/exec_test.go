@@ -33,9 +33,15 @@ func (*recordingRunner) RunInput(context.Context, string, string, ...string) ([]
 }
 func (*recordingRunner) LookPath(string) (string, error) { return "", errors.New("unused") }
 
+func newLinuxPlugin(cfg config.LockDeviceConfig, runner *recordingRunner) *LockDevicePlugin {
+	p := NewLockDevicePlugin(cfg, nil, log.Nop(), sysexec.New(runner))
+	p.goos = "linux"
+	return p
+}
+
 func TestInjectedRunnerReceivesLockAndUnlock(t *testing.T) {
 	runner := &recordingRunner{calls: make(chan string, 2)}
-	p := NewLockDevicePlugin(config.LockDeviceConfig{AllowRemoteUnlock: true}, nil, log.Nop(), sysexec.New(runner))
+	p := newLinuxPlugin(config.LockDeviceConfig{AllowRemoteUnlock: true}, runner)
 	dev := testutil.NewFakeSender("device")
 	locked := true
 	if err := p.Handle(context.Background(), dev, lockPacket(t, "kdeconnect.lock.request", inboundLockRequest{SetLocked: &locked})); err != nil {
@@ -66,7 +72,7 @@ func TestInjectedRunnerReceivesLockAndUnlock(t *testing.T) {
 
 func TestMissingSetLockedDoesNotUnlock(t *testing.T) {
 	runner := &recordingRunner{calls: make(chan string, 1)}
-	p := NewLockDevicePlugin(config.LockDeviceConfig{}, nil, log.Nop(), sysexec.New(runner))
+	p := newLinuxPlugin(config.LockDeviceConfig{}, runner)
 	dev := &captureSender{}
 	if err := p.Handle(context.Background(), dev, lockPacket(t, "kdeconnect.lock.request", struct{}{})); err != nil {
 		t.Fatal(err)
@@ -80,7 +86,7 @@ func TestMissingSetLockedDoesNotUnlock(t *testing.T) {
 
 func TestRemoteUnlockRequiresExplicitOptIn(t *testing.T) {
 	runner := &recordingRunner{calls: make(chan string, 2)}
-	p := NewLockDevicePlugin(config.LockDeviceConfig{}, nil, log.Nop(), sysexec.New(runner))
+	p := newLinuxPlugin(config.LockDeviceConfig{}, runner)
 	dev := testutil.NewFakeSender("device")
 	locked := true
 	if err := p.Handle(context.Background(), dev, lockPacket(t, "kdeconnect.lock.request", inboundLockRequest{SetLocked: &locked})); err != nil {
@@ -107,7 +113,7 @@ func TestRemoteUnlockRequiresExplicitOptIn(t *testing.T) {
 
 func TestSetLockedActionPublishesState(t *testing.T) {
 	runner := &recordingRunner{calls: make(chan string, 1), locked: true}
-	p := NewLockDevicePlugin(config.LockDeviceConfig{}, nil, log.Nop(), sysexec.New(runner))
+	p := newLinuxPlugin(config.LockDeviceConfig{}, runner)
 	dev := testutil.NewFakeSender("device")
 	locked := true
 	if err := p.Handle(context.Background(), dev, lockPacket(t, "kdeconnect.lock.request", inboundLockRequest{SetLocked: &locked})); err != nil {
@@ -121,13 +127,14 @@ func TestSetLockedActionPublishesState(t *testing.T) {
 	pkt := dev.WaitFor("kdeconnect.lock", time.Second)
 	if pkt == nil {
 		t.Fatal("lock action did not publish state")
-	}
-	var body map[string]any
-	if err := json.Unmarshal(pkt.Body, &body); err != nil {
-		t.Fatal(err)
-	}
-	if body["isLocked"] != true {
-		t.Fatalf("reported state = %v, want true after locking", body["isLocked"])
+	} else {
+		var body map[string]any
+		if err := json.Unmarshal(pkt.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if body["isLocked"] != true {
+			t.Fatalf("reported state = %v, want true after locking", body["isLocked"])
+		}
 	}
 }
 
@@ -141,12 +148,50 @@ func TestStateRequestRepliesWithExplicitUnlockedState(t *testing.T) {
 	pkt := dev.WaitFor("kdeconnect.lock", time.Second)
 	if pkt == nil {
 		t.Fatal("state request received no reply")
+	} else {
+		var body map[string]any
+		if err := json.Unmarshal(pkt.Body, &body); err != nil {
+			t.Fatal(err)
+		}
+		if value, ok := body["isLocked"]; !ok || value != false {
+			t.Fatalf("state reply = %s, want isLocked:false", pkt.Body)
+		}
 	}
-	var body map[string]any
-	if err := json.Unmarshal(pkt.Body, &body); err != nil {
+}
+
+type failingOutputRunner struct{}
+
+func (failingOutputRunner) Run(context.Context, string, ...string) ([]byte, error) { return nil, nil }
+func (failingOutputRunner) Output(context.Context, string, ...string) ([]byte, error) {
+	return nil, errors.New("loginctl unavailable")
+}
+func (failingOutputRunner) RunInput(context.Context, string, string, ...string) ([]byte, error) {
+	return nil, nil
+}
+func (failingOutputRunner) LookPath(string) (string, error) { return "", errors.New("unused") }
+
+func TestStateRequestSendsNothingWhenStateUnknown(t *testing.T) {
+	p := NewLockDevicePlugin(config.LockDeviceConfig{}, nil, log.Nop(), sysexec.New(failingOutputRunner{}))
+	p.goos = "linux"
+	dev := testutil.NewFakeSender("device")
+	requested := true
+	if err := p.Handle(context.Background(), dev, lockPacket(t, "kdeconnect.lock.request", inboundLockRequest{RequestLocked: &requested})); err != nil {
 		t.Fatal(err)
 	}
-	if value, ok := body["isLocked"]; !ok || value != false {
-		t.Fatalf("state reply = %s, want isLocked:false", pkt.Body)
+	if pkt := dev.WaitFor("kdeconnect.lock", 300*time.Millisecond); pkt != nil {
+		t.Fatalf("unknown state reported as %s, want no packet", pkt.Body)
+	}
+}
+
+func TestDarwinStateRequestSendsNothing(t *testing.T) {
+	p := NewLockDevicePlugin(config.LockDeviceConfig{}, nil, log.Nop(), sysexec.New(&recordingRunner{}))
+	p.goos = "darwin"
+	dev := testutil.NewFakeSender("device")
+	requested := true
+	if err := p.Handle(context.Background(), dev, lockPacket(t, "kdeconnect.lock.request", inboundLockRequest{RequestLocked: &requested})); err != nil {
+		t.Fatal(err)
+	}
+	if pkt := dev.WaitFor("kdeconnect.lock", 300*time.Millisecond); pkt != nil {
+		t.Fatalf("darwin state request reported %s, want no packet", pkt.Body)
 	}
 }

@@ -13,40 +13,37 @@ and documented intentional protocol deviations.
 | `kdeconnect.identity` | ✓ | ✓ | Core | LAN: pre-TLS discovery and post-TLS capability exchange. Bluetooth: identity carries the certificate PEM because there is no TLS. |
 | `kdeconnect.pair` | ✓ | ✓ | `pair` | SHA-256 certificate fingerprint verification and pairing requests. |
 | `kdeconnect.ping` | ✓ | ✓ | `ping` | Ping connectivity check and notification display. |
-| `kdeconnect.battery` | ✓ | ✗ | `battery` | Battery charge and charging status updates from phone. |
-| `kdeconnect.battery.request` | ✗ | ✓ | `battery` | Requests current battery status from remote peer. |
+| `kdeconnect.battery` | ✓ | ✓ | `battery` | Battery charge and charging status updates from phone; local state is reported back on request. |
+| `kdeconnect.battery.request` | ✓ | ✗ | `battery` | Peer requests this machine's current battery status. |
 | `kdeconnect.clipboard` | ✓ | ✓ | `clipboard` | Bi-directional clipboard synchronisation. |
 | `kdeconnect.clipboard.connect` | ✓ | ✓ | `clipboard` | Requests remote clipboard state immediately upon connection. |
-| `kdeconnect.clipboard.file` | ✓ | ✓ | `clipboard` | File-backed clipboard transfers over the transport payload channel (TLS side-channel on LAN, mux channel on Bluetooth). |
+| `kdeconnect.clipboard.file` | ✓ | ✗ | `clipboard` | File-backed clipboard transfers over the transport payload channel (TLS side-channel on LAN, mux channel on Bluetooth). |
 | `kdeconnect.connectivity_report` | ✓ | ✗ | `connectivity` | Cellular signal strength and network type reporting. |
-| `kdeconnect.connectivity_report.request` | ✗ | ✓ | `connectivity` | Requests remote network connectivity status. |
-| `kdeconnect.contacts.request_uids_timestamps` | ✗ | ✓ | `contacts` | Requests list of contact IDs and modification timestamps. |
 | `kdeconnect.contacts.request_all_uids_timestamps` | ✗ | ✓ | `contacts` | Legacy full UID timestamp request format. |
 | `kdeconnect.contacts.response_uids_timestamps` | ✓ | ✗ | `contacts` | Receives contact IDs and timestamps. |
 | `kdeconnect.contacts.request_vcards_by_uid` | ✗ | ✓ | `contacts` | Requests vCards for specified contact IDs. |
 | `kdeconnect.contacts.response_vcards` | ✓ | ✗ | `contacts` | Receives requested vCard contact details. |
 | `kdeconnect.digitizer` | ✓ | ✗ | `digitizer` | Receives drawing tablet point and pressure events. |
 | `kdeconnect.digitizer.session` | ✓ | ✗ | `digitizer` | Receives drawing tablet session start/end signals. |
-| `kdeconnect.findmyphone.request` | ✗ | ✓ | `findmyphone` | Requests phone to ring loudly to locate it. |
-| `kdeconnect.findthisdevice.request` | ✓ | ✗ | `findthisdevice` | Triggers local desktop audio alert when requested by phone. |
-| `kdeconnect.lock` | ✓ | ✗ | `lockdevice` | Reports desktop lock status (`isLocked`). |
+| `kdeconnect.findmyphone.request` | ✓ | ✓ | `findmyphone`/`findthisdevice` | Outbound: ask the phone to ring. Inbound: phone asks this machine to play its alarm sound. |
+| `kdeconnect.lock` | ✓ | ✓ | `lockdevice` | Reports desktop lock status (`isLocked`) in both directions. |
 | `kdeconnect.lock.request` | ✓ | ✓ | `lockdevice` | Inbound and outbound session lock/unlock commands. |
 | `kdeconnect.mousepad.request` | ✓ | ✗ | `mousepad` | Mouse movement, clicks, scrolling, and keyboard input emulation. |
 | `kdeconnect.mousepad.keyboardstate` | ✗ | ✓ | `mousepad` | Reports current keyboard modifier and lock state. |
 | `kdeconnect.mpris` | ✓ | ✓ | `mpris` | Media player metadata, playback state, and volume updates. |
 | `kdeconnect.mpris.request` | ✓ | ✓ | `mpris` | Media control actions (play, pause, next, prev, seek, volume). |
-| `kdeconnect.notification` | ✓ | ✓ | `notification` | Inbound phone notifications; outbound desktop notifications. |
+| `kdeconnect.notification` | ✓ | ✓ | `notification`/`runcommand` | Inbound phone notifications; outbound only as runcommand's output-fallback notification. Reply/request/action variants are the rows below. |
 | `kdeconnect.notification.request` | ✗ | ✓ | `notification` | Requests active notification list from phone. |
 | `kdeconnect.notification.reply` | ✗ | ✓ | `notification` | Sends replies to remote notification action threads. |
 | `kdeconnect.notification.action` | ✗ | ✓ | `notification` | Triggers predefined action on remote notification. |
 | `kdeconnect.presenter` | ✓ | ✗ | `presenter` | Pointer movement and slide navigation for presentations. |
 | `kdeconnect.runcommand` | ✓ | ✓ | `runcommand` | Advertises configured commands to phone; receives remote commands. |
-| `kdeconnect.runcommand.request` | ✓ | ✓ | `runcommand` | Requests command list or execution of a remote command. |
-| `kdeconnect.runcommand.output` | ✓ | ✓ | `runcommand` | Streams command stdout/stderr output batches and exit code. |
+| `kdeconnect.runcommand.request` | ✓ | ✗ | `runcommand` | Phone requests command list or execution of a remote command. |
+| `kdeconnect.runcommand.output` | ✗ | ✓ | `runcommand` | Streams command stdout/stderr output batches and exit code to the phone. |
 | `kdeconnect.sftp` | ✓ | ✗ | `sftp` | Receives SFTP mount credentials and multi-path storage roots. Rejected over Bluetooth because the phone-provided IP/port is not reachable on that transport. |
 | `kdeconnect.sftp.request` | ✗ | ✓ | `sftp` | Requests phone to start SFTP server. |
 | `kdeconnect.share.request` | ✓ | ✓ | `share` | Streams file transfers and shares plain text or URLs. |
-| `kdeconnect.share.request.update` | ✗ | ✓ | `share` | Optional file transfer progress updates. |
+| `kdeconnect.share.request.update` | ✓ | ✗ | `share` | Optional file transfer progress updates from the peer (currently a no-op). |
 | `kdeconnect.sms.messages` | ✓ | ✗ | `sms` | Receives batches of SMS/MMS messages and conversation threads. |
 | `kdeconnect.sms.request` | ✗ | ✓ | `sms` | Sends an outbound SMS message via the phone. |
 | `kdeconnect.sms.request_conversations` | ✗ | ✓ | `sms` | Requests list of message conversation threads. |

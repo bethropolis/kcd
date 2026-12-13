@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -31,11 +32,17 @@ func TestGoldenConfigs(t *testing.T) {
 			if cfg.DeviceName != "legacy-workstation" {
 				cfg.DeviceName = "5f0df2c93f64"
 			}
+			cfg.Share.OpenCommand = "xdg-open"
+			cfg.SFTP.OpenCommand = "xdg-open"
 			actual, err := json.MarshalIndent(cfg, "", "  ")
 			if err != nil {
 				t.Fatal(err)
 			}
-			snapshot := strings.TrimSuffix(fixture, ".toml") + ".json"
+			snapshot := strings.TrimSuffix(fixture, ".toml")
+			if runtime.GOOS == "darwin" {
+				snapshot += ".darwin"
+			}
+			snapshot += ".json"
 			if os.Getenv("UPDATE_CONFIG_GOLDEN") == "1" {
 				if err := os.WriteFile(snapshot, append(actual, '\n'), 0600); err != nil {
 					t.Fatal(err)

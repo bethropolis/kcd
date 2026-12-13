@@ -14,6 +14,52 @@ import (
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
+func TestRegistryGetOrCreateSingleInstance(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	sub := bus.Subscribe(8, events.TypeDeviceAdded)
+	defer sub.Close()
+	reg := NewRegistry(bus)
+	logger := log.NewTest(t)
+
+	const workers = 16
+	results := make([]*Device, workers)
+	created := make([]bool, workers)
+	done := make(chan struct{})
+	for i := range workers {
+		go func(i int) {
+			defer func() { done <- struct{}{} }()
+			results[i], created[i] = reg.GetOrCreate("dev1", func() *Device {
+				return NewDevice("dev1", "Phone", "phone", logger)
+			})
+		}(i)
+	}
+	for range workers {
+		<-done
+	}
+	createdCount := 0
+	for i := range workers {
+		if results[i] != results[0] {
+			t.Fatalf("worker %d got a different Device instance", i)
+		}
+		if created[i] {
+			createdCount++
+		}
+	}
+	if createdCount != 1 {
+		t.Fatalf("created count = %d, want exactly 1", createdCount)
+	}
+	select {
+	case <-sub.C:
+	default:
+		t.Fatal("device.added not published for created device")
+	}
+	select {
+	case <-sub.C:
+		t.Fatal("duplicate device.added published")
+	default:
+	}
+}
+
 func TestRegistry_Deduplicate(t *testing.T) {
 	reg := NewRegistry(nil)
 	logger := log.NewTest(t)
@@ -34,9 +80,9 @@ func TestRegistry_Deduplicate(t *testing.T) {
 	}
 }
 
-// device.added used to publish only the device name, which left a client with
-// nothing but the event envelope and forced it to invent a state and connected
-// flag. The payload has to be the full view.
+// device.added must publish the full device view: a name-only payload leaves
+// a client with nothing but the event envelope and forces it to invent a
+// state and connected flag.
 func TestRegistry_AddPublishesDeviceInfo(t *testing.T) {
 	bus := events.NewBus(log.Nop())
 	sub := bus.Subscribe(0, events.TypeDeviceAdded)
@@ -114,7 +160,6 @@ func TestDevice_ConnectionAge(t *testing.T) {
 		t.Fatalf("expected 0 for never-connected device, got %v", got)
 	}
 
-	// Connect with a pipe-based TLS connection (no handshake required).
 	left, right := net.Pipe()
 	conn := transport.NewConn(tls.Client(left, &tls.Config{InsecureSkipVerify: true}))
 
@@ -327,8 +372,6 @@ func TestDevice_ReplaceOnNewAuth(t *testing.T) {
 	d.Connect(ctx, a, nil,
 		func(*Device) { connects.Add(1) },
 		func(*Device, uint64) { disconnects.Add(1) })
-	// Second session while one is live: replaces the dead socket
-	// immediately (matching LanDeviceLink::reset).
 	b, rightB := pipeConn(t)
 	d.Connect(ctx, b, nil,
 		func(*Device) { connects.Add(1) },
@@ -338,20 +381,18 @@ func TestDevice_ReplaceOnNewAuth(t *testing.T) {
 		t.Fatal("device must stay connected after replace")
 	}
 
-	// Old peer must see EOF — old socket was closed.
 	_ = rightA.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	if _, err := rightA.Read(make([]byte, 1)); err == nil {
 		t.Fatal("old connection must be closed on replace")
 	}
 	_ = rightA.Close()
 
-	// No disconnect event for the superseded session.
 	time.Sleep(50 * time.Millisecond)
 	if disconnects.Load() != 0 {
 		t.Fatalf("superseded disconnect must not fire onDisconnect, got %d", disconnects.Load())
 	}
 
-	// Writer must serve the new session.
+	d.SetState(StatePaired)
 	pkt, err := protocol.NewPacket("kdeconnect.ping", map[string]any{})
 	if err != nil {
 		t.Fatalf("build ping packet: %v", err)
@@ -380,7 +421,6 @@ func TestDevice_SupersededDisconnectSilent(t *testing.T) {
 	b, rightB := pipeConn(t)
 	d.Connect(ctx, b, nil, nil, func(*Device, uint64) { disconnects.Add(1) })
 
-	// The first session was already superseded; its peer closing is silent.
 	_ = rightA.Close()
 	time.Sleep(80 * time.Millisecond)
 	if disconnects.Load() != 0 {
@@ -390,7 +430,6 @@ func TestDevice_SupersededDisconnectSilent(t *testing.T) {
 		t.Fatal("replacement session must remain connected")
 	}
 
-	// Closing the current session fires the single disconnect.
 	_ = rightB.Close()
 	waitCounter(t, &disconnects, 1)
 	waitConnected(t, d, false)
@@ -413,14 +452,13 @@ func TestDevice_ReplaceClosesOld(t *testing.T) {
 	defer rightC.Close()
 	d.Connect(ctx, c, nil, nil, nil)
 
-	// Each replace closes the previous socket; oldest peer sees EOF.
 	_ = rightA.SetReadDeadline(time.Now().Add(500 * time.Millisecond))
 	if _, err := rightA.Read(make([]byte, 1)); err == nil {
 		t.Fatal("oldest connection must be closed on replace")
 	}
 	_ = rightA.Close()
 
-	// Writer must serve the newest session.
+	d.SetState(StatePaired)
 	pkt, err := protocol.NewPacket("kdeconnect.ping", map[string]any{})
 	if err != nil {
 		t.Fatalf("build ping packet: %v", err)
@@ -453,7 +491,6 @@ func TestDevice_CooldownWindow(t *testing.T) {
 		t.Fatal("device must be in cooldown right after connect")
 	}
 
-	// White-box time travel past the window.
 	d.mu.Lock()
 	d.lastConnect = time.Now().Add(-(reconnectCooldown + time.Second))
 	d.mu.Unlock()
@@ -476,11 +513,9 @@ func TestDevice_NoteSightingRoamConfirm(t *testing.T) {
 	if !d.NoteSighting(other) {
 		t.Fatal("repeated sighting at a new address must confirm a roam")
 	}
-	// Wobble back: home address never confirms.
 	if d.NoteSighting(net.ParseIP("192.168.1.10")) {
 		t.Fatal("sighting at the known address must not confirm a roam")
 	}
-	// Alternation never confirms either.
 	if d.NoteSighting(other) {
 		t.Fatal("wobble must not confirm a roam")
 	}
@@ -510,4 +545,33 @@ func TestConnectRunsOnConnectAfterSessionInstalled(t *testing.T) {
 		t.Fatal("onConnect did not run")
 	}
 	dev.Disconnect()
+}
+
+func TestDeviceConnectedEventIncludesConnectedSince(t *testing.T) {
+	bus := events.NewBus(log.Nop())
+	sub := bus.Subscribe(0, events.TypeDeviceConnected)
+	defer sub.Close()
+	conn, peer := pipeConn(t)
+	defer peer.Close()
+
+	d := NewDevice("phone", "Phone", "phone", log.Nop())
+	d.SetBus(bus)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.Connect(ctx, conn, nil, nil, nil)
+	defer d.Disconnect()
+
+	select {
+	case event := <-sub.C:
+		payload, ok := event.Payload.(map[string]interface{})
+		if !ok {
+			t.Fatalf("connected payload is %T, want map", event.Payload)
+		}
+		connectedSince, ok := payload["connectedSince"].(int64)
+		if !ok || connectedSince == 0 {
+			t.Fatalf("connectedSince = %#v, want a nonzero Unix nanosecond timestamp", payload["connectedSince"])
+		}
+	case <-time.After(time.Second):
+		t.Fatal("device.connected event was not published")
+	}
 }

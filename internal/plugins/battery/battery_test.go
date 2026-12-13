@@ -2,6 +2,7 @@ package battery
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 
@@ -130,25 +131,14 @@ func TestBatteryPlugin_Handle_RequestResponds(t *testing.T) {
 	dev := device.NewDevice("dev1", "Test Phone", "phone", logger)
 
 	pkt, _ := protocol.NewPacket("kdeconnect.battery.request", map[string]bool{"request": true})
-	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+	// Disconnected test device: a battery-present host now surfaces the
+	// honest ErrNotConnected from Send; a battery-less host skips sending.
+	if err := p.Handle(context.Background(), dev, pkt); err != nil && !errors.Is(err, device.ErrNotConnected) {
 		t.Fatalf("Handle returned error: %v", err)
 	}
 	// No assertion on the response — it depends on whether this machine has
-	// a battery. The important thing is that Handle doesn't crash or return
-	// an error. The send is best-effort.
-}
-
-func TestLocalBatteryRead(t *testing.T) {
-	charge, charging, err := readLocalBattery()
-	if err != nil {
-		// Desktops often have no battery — this is non-fatal.
-		t.Logf("no local battery (expected on desktops): %v", err)
-		return
-	}
-	if charge < 0 || charge > 100 {
-		t.Errorf("battery charge out of range: %d", charge)
-	}
-	t.Logf("local battery: %d%% (charging=%v)", charge, charging)
+	// a battery. The important thing is that Handle doesn't crash. The
+	// send is best-effort.
 }
 
 func TestBatteryPlugin_Handle_NoThreshold_NoEvent(t *testing.T) {
@@ -170,7 +160,6 @@ func TestBatteryPlugin_Handle_NoThreshold_NoEvent(t *testing.T) {
 	case <-sub.C:
 		t.Error("unexpected battery.threshold event for thresholdNone")
 	case <-time.After(200 * time.Millisecond):
-		// correct — no event
 	}
 }
 
@@ -183,7 +172,7 @@ func TestBatteryPlugin_Handle_RequestDoesNotClobberCharge(t *testing.T) {
 	// Stock peers ask for our state with request:true inside a regular
 	// battery packet. It must be answered, never stored as a 0% update.
 	pkt, _ := protocol.NewPacket("kdeconnect.battery", map[string]any{"request": true})
-	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+	if err := p.Handle(context.Background(), dev, pkt); err != nil && !errors.Is(err, device.ErrNotConnected) {
 		t.Fatalf("Handle returned error: %v", err)
 	}
 	if charge, charging := dev.GetBattery(); charge != 85 || !charging {

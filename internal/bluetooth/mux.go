@@ -634,7 +634,6 @@ func (m *Mux) handleOpen(id ChannelID) error {
 			continue
 		}
 		// Defensive cleanup for waiters registered by an older code path.
-		// WaitChannel now rejects a second waiter for the same UUID.
 		select {
 		case wait <- nil:
 		default:

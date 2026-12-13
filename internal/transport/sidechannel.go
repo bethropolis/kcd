@@ -23,6 +23,14 @@ type SidechannelOptions struct {
 	MaxPayloadSize int64
 	PortMin        int
 	PortMax        int
+	// AllowUnpinned permits dialing/accepting with no pinned fingerprint.
+	// It exists for tests and explicit legacy cases only; production
+	// callers leave it unset so an empty pin fails closed.
+	AllowUnpinned bool
+}
+
+func allowUnpinned(options []SidechannelOptions) bool {
+	return len(options) > 0 && options[0].AllowUnpinned
 }
 
 // defaultSetupTimeout bounds side-channel establishment (TCP dial + TLS
@@ -41,6 +49,9 @@ func DialSidechannel(ctx context.Context, ip net.IP, port int, tlsConfig *tls.Co
 	opts := SidechannelOptions{}
 	if len(options) > 0 {
 		opts = options[0]
+	}
+	if expectedFP == "" && !opts.AllowUnpinned {
+		return nil, fmt.Errorf("side-channel: no pinned peer fingerprint, refusing unverified dial")
 	}
 	if opts.Timeout <= 0 {
 		opts.Timeout = defaultSetupTimeout
@@ -64,7 +75,7 @@ func DialSidechannel(ctx context.Context, ip net.IP, port int, tlsConfig *tls.Co
 		return nil, fmt.Errorf("side-channel: handshake %s: %w", addr, err)
 	}
 	if expectedFP == "" {
-		logger.Warn("side-channel: no pinned peer fingerprint, skipping verification", log.String("remote_addr", addr))
+		logger.Warn("side-channel: dialing without pinned peer fingerprint (AllowUnpinned)", log.String("remote_addr", addr))
 	} else if err := cert.VerifySideChannelPeer(conn.ConnectionState(), expectedFP); err != nil {
 		conn.Close()
 		return nil, fmt.Errorf("side-channel: peer verification failed: %w", err)

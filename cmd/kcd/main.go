@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/bethropolis/kcd/internal/daemon"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/ipc"
+	"github.com/bethropolis/kcd/internal/termcolor"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -71,14 +73,60 @@ func configPathFor(cmd *cli.Command) string {
 }
 
 func reportConfigWarnings(cfg *config.Config) {
+	palette := termcolor.For(os.Stderr)
 	for _, warning := range cfg.Warnings {
-		fmt.Fprintf(os.Stderr, "warning: %s\n", warning)
+		fmt.Fprintf(os.Stderr, "%s %s\n", palette.Paint(termcolor.StyleYellow, "warning:"), warning)
 	}
 }
 
+// parseColorMode maps the --color flag value to a termcolor mode.
+func parseColorMode(value string) (termcolor.Mode, error) {
+	switch value {
+	case "", "auto":
+		return termcolor.ModeAuto, nil
+	case "always":
+		return termcolor.ModeAlways, nil
+	case "never":
+		return termcolor.ModeNever, nil
+	default:
+		return termcolor.ModeAuto, fmt.Errorf("invalid --color value %q: must be auto, always, or never", value)
+	}
+}
+
+// prescanColorMode applies the last --color flag in args before help is
+// printed. It is best-effort: the Before hook re-validates and sets the
+// authoritative mode for real commands.
+func prescanColorMode(args []string) {
+	for i, arg := range args {
+		var value string
+		if v, ok := strings.CutPrefix(arg, "--color="); ok {
+			value = v
+		} else if arg == "--color" && i+1 < len(args) {
+			value = args[i+1]
+		} else {
+			continue
+		}
+		if mode, err := parseColorMode(value); err == nil {
+			termcolor.SetMode(mode)
+		}
+	}
+}
+
+// printCLIError reports a top-level command failure. The message text is
+// identical with or without color; only red styling is added when enabled,
+// so scripts stripping ANSI always see the same text.
+func printCLIError(err error) {
+	palette := termcolor.For(os.Stderr)
+	if palette.Enabled() {
+		fmt.Fprintln(os.Stderr, palette.Paint(termcolor.StyleRed, err.Error()))
+		return
+	}
+	fmt.Fprintln(os.Stderr, err)
+}
+
 // sftpCredentialDeadline outlasts the daemon's wait for credentials and
-// kernel mount verification so failures report the phone or sshfs error, not a
-// client socket timeout.
+// kernel mount verification so failures report the phone or mount error, not
+// a client socket timeout.
 func sftpCredentialDeadline(seconds int) time.Duration {
 	const overhead = 15 * time.Second
 	const maxDuration = time.Duration(1<<63 - 1)
@@ -103,11 +151,9 @@ func pairListenDeadline(timeout time.Duration) time.Duration {
 	return timeout + 10*time.Second
 }
 
-func main() {
-
-	daemon.Version = version
-
-	app := &cli.Command{
+// newRootCommand builds the CLI command tree.
+func newRootCommand() *cli.Command {
+	return &cli.Command{
 		Name:                  "kcd",
 		Usage:                 "KDE Connect daemon and client",
 		Version:               fmt.Sprintf("%s (commit %s, built %s)", version, commit, date),
@@ -129,8 +175,18 @@ func main() {
 				Usage:   "Log level (debug, info, warn, error, quiet)",
 				Sources: cli.EnvVars("KCD_LOG_LEVEL"),
 			},
+			&cli.StringFlag{
+				Name:  "color",
+				Value: "auto",
+				Usage: "Colored output (auto, always, never)",
+			},
 		},
 		Before: func(ctx context.Context, cmd *cli.Command) (context.Context, error) {
+			mode, err := parseColorMode(cmd.String("color"))
+			if err != nil {
+				return nil, err
+			}
+			termcolor.SetMode(mode)
 			if instance := cmd.String("instance"); instance != "" {
 				return ctx, os.Setenv("KCD_INSTANCE", instance)
 			}
@@ -152,14 +208,25 @@ func main() {
 					if err != nil {
 						return err
 					}
+					// Prefer the running daemon's hello: it is the only
+					// source that knows the real IPC command list and
+					// registered plugins. The local-config fallback is
+					// labelled on stderr and reports no commands rather
+					// than inventing them from CLI command names.
+					cl := client.New(cfg.SocketPath)
+					cl.Timeout = 2 * time.Second
+					if hello, herr := cl.Hello(); herr == nil {
+						data, merr := json.MarshalIndent(hello, "", "  ")
+						if merr != nil {
+							return merr
+						}
+						fmt.Println(string(data))
+						return nil
+					}
+					fmt.Fprintln(os.Stderr, termcolor.For(os.Stderr).Paint(termcolor.StyleYellow, "warning:")+" daemon unreachable, showing local configuration capabilities")
 					pluginState := map[string]bool{}
 					for _, name := range []string{"Pair", "Battery", "Clipboard", "Notification", "Share", "RunCommand", "MPRIS", "Ping", "Telephony", "Connectivity", "Mousepad", "SFTP", "FindMyPhone", "LockDevice", "SystemVolume", "SMS", "Contacts", "Presenter", "FindThisDevice", "RemoteSystemVolume", "Digitizer"} {
 						pluginState[name] = cfg.PluginEnabledForDevice("", name)
-					}
-					rootCmd := cmd.Root()
-					commands := make([]string, 0, len(rootCmd.Commands))
-					for _, command := range rootCmd.Commands {
-						commands = append(commands, command.Name)
 					}
 					optInEvents := make([]string, 0, len(events.OptInOnly()))
 					for _, ev := range events.OptInOnly() {
@@ -168,11 +235,11 @@ func main() {
 					data, err := json.MarshalIndent(ipc.HelloResponse{
 						APIVersion:    ipc.APIVersion,
 						DaemonVersion: version,
-						Commands:      commands,
+						Commands:      []string{},
 						Events:        events.AllTypes(),
 						OptInEvents:   optInEvents,
 						Plugins:       pluginState,
-						Features:      []string{"errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas"},
+						Features:      []string{"errorCodes", "keepAlive", "watchResume", "config", "schemas", "watchHandles"},
 					}, "", "  ")
 					if err != nil {
 						return err
@@ -245,8 +312,18 @@ func main() {
 		},
 	}
 
+}
+
+func main() {
+
+	prescanColorMode(os.Args[1:])
+	installColorHelp()
+	daemon.Version = version
+
+	app := newRootCommand()
+
 	if err := app.Run(context.Background(), os.Args); err != nil {
-		fmt.Fprintln(os.Stderr, err)
+		printCLIError(err)
 		os.Exit(1)
 	}
 }

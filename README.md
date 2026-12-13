@@ -6,11 +6,11 @@
 [![Release](https://img.shields.io/github/v/release/bethropolis/kcd?style=for-the-badge&logo=github&color=181717&logoColor=white)](https://github.com/bethropolis/kcd/releases/latest)
 [![Build](https://img.shields.io/github/actions/workflow/status/bethropolis/kcd/ci.yml?style=for-the-badge&logo=githubactions&logoColor=white&label=build)](https://github.com/bethropolis/kcd/actions/workflows/ci.yml)
 [![GHCR](https://img.shields.io/badge/container-ghcr.io-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://github.com/bethropolis/kcd/pkgs/container/kcd)
-[![Platforms](https://img.shields.io/badge/Platform-Linux-6e40c9?style=for-the-badge&logoColor=white)](https://github.com/bethropolis/kcd)
+[![Platforms](https://img.shields.io/badge/Platform-Linux%20%7C%20macOS-6e40c9?style=for-the-badge&logoColor=white)](https://github.com/bethropolis/kcd)
 
 `kcd` is a headless implementation of the [KDE Connect protocol v8](https://kdeconnect.kde.org/)
-written in Go. It runs on Linux servers, containers and minimal desktops
-without a GUI, a full KDE installation, or heavy D-Bus dependencies.
+written in Go. It runs on Linux servers, containers and minimal desktops,
+and has core desktop support on macOS without a GUI or full KDE installation.
 
 It has no UI of its own. You drive it from the `kcd` CLI or over a Unix socket,
 which is how the [projects in Community](#community) are built.
@@ -20,8 +20,8 @@ which is how the [projects in Community](#community) are built.
 | Plugin / Feature | What it does |
 |---|---|
 | **Battery** | Monitor the phone's charge and charging state, and report this machine's battery to the phone |
-| **Clipboard** | Bi-directional sync (Wayland via `wl-copy`, X11 via `xclip`) |
-| **Notifications** | Forward phone notifications to the desktop via `notify-send`<br>> Desktop notification icons require `libnotify ≥ 0.8.0` (Ubuntu 22.04+, Fedora 36+). Older versions receive text-only notifications. |
+| **Clipboard** | Bi-directional sync (Wayland via `wl-copy`, X11 via `xclip`, macOS via `pbcopy` / `pbpaste`) |
+| **Notifications** | Forward phone notifications via `notify-send` on Linux or macOS notifications via `osascript`<br>> Desktop notification icons require `libnotify ≥ 0.8.0` (Ubuntu 22.04+, Fedora 36+). Older versions receive text-only notifications. |
 | **Share** | Receive files and URLs from the phone; send local files to it |
 | **RunCommand** | Execute pre-configured local shell commands triggered from your phone |
 | **MPRIS** | Control desktop media players via D-Bus **and** control phone music (play/pause/next/prev/volume/seek) from the desktop CLI |
@@ -69,9 +69,19 @@ cd kcd
 ./scripts/install.sh
 ```
 
+### macOS with Homebrew
+
+```bash
+brew install bethropolis/tap/kcd
+kcd daemon
+```
+
 ### Binary releases
 
-Every [GitHub Release](https://github.com/bethropolis/kcd/releases) ships pre-built artifacts for Linux (amd64, arm64, armv7): `.deb` (Debian/Ubuntu), `.rpm` (Fedora/RHEL), `.tar.gz` archives, and a Homebrew cask — see the release notes for per-format install commands.
+Every [GitHub Release](https://github.com/bethropolis/kcd/releases) ships Linux
+artifacts (amd64, arm64, armv7) and macOS archives (Intel and Apple Silicon).
+Linux releases include `.deb` and `.rpm` packages; the macOS binary is also
+available through the Homebrew cask. See the release notes for install steps.
 
 
 ---
@@ -246,7 +256,7 @@ download_dir = "~/Downloads/kcd"
 
 [sftp]
 # auto_open    = true
-# read_only    = false          # mount read-only, so deletions cannot reach the phone
+# read_only    = true           # macOS defaults to read-only pending phone write tests; Linux keeps its prior default
 # mount_dir    = "/run/user/1000/kcd/mnt"   # keep mounts out of folders you wipe in bulk
 
 [commands]
@@ -375,6 +385,7 @@ Bluetooth is opt-in and experimental. Bond the phone with BlueZ first (use
 pair over it:
 
 ```bash
+kcd devices --os-bonds               # list OS-bonded devices
 kcd connect AA:BB:CC:DD:EE:FF          # converted to a Bluetooth dial
 kcd pair --bluetooth AA:BB:CC:DD:EE:FF # connect, then pair
 ```
@@ -431,6 +442,7 @@ authors, not by kcd.
 | [omaconnect](https://github.com/ekollof/omaconnect) | Omarchy bar widget: pairing, SMS, file share, phone storage mounting | @ekollof |
 | [omarchy-kcd-plugin](https://github.com/bethropolis/omarchy-kcd-plugin) | Omarchy bar widget: battery, media controls, quick actions | @bethropolis |
 | [kcd-indicator](https://github.com/Rishabh672003/kcd-indicator) | Tray indicator and GTK window: battery, file browsing, SMS, notifications with replies | @Rishabh672003 |
+| [KCDBar](https://github.com/faw7an/kcdbar) | Native macOS menu bar client for pairing and KDE Connect features | @faw7an |
 
 
 **Built something?** Open a PR adding a row. It should work with a current

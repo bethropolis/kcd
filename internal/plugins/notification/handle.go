@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
@@ -22,33 +23,29 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 	if body.IsCancel {
 		if body.ID != "" {
 			key := p.notifKey(dev.ID(), body.ID)
-			if desktopID, ok := p.notifIDs.Load(key); ok {
+			if desktopID, ok := p.notifIDFor(key); ok {
 				if p.cfg.CancelGraceMS > 0 {
 					// Hold the popup through the cancel grace so a same-id re-post
 					// updates it in place; close when the window passes with none.
-					if t, ok := p.pendingCloses.Load(key); ok {
-						t.(*time.Timer).Stop()
-					}
-					want := desktopID.(string)
-					p.pendingCloses.Store(key, time.AfterFunc(
+					p.stopPendingClose(key)
+					want := desktopID
+					p.setPendingClose(key, time.AfterFunc(
 						time.Duration(p.cfg.CancelGraceMS)*time.Millisecond,
 						func() {
-							if cur, ok := p.notifIDs.LoadAndDelete(key); ok {
+							if cur, ok := p.takeNotifID(key); ok && cur == want {
 								// Only close the popup we scheduled — if a
 								// re-post replaced it, leave the new one.
-								if cur.(string) == want {
-									p.closeNotification(want)
-								}
+								p.closeNotification(want)
 							}
-							p.pendingCloses.Delete(key)
 						},
 					))
 				} else {
-					p.notifIDs.Delete(key)
-					p.closeNotification(desktopID.(string))
+					p.takeNotifID(key)
+					p.closeNotification(desktopID)
 				}
 			}
 		}
+		p.forgetIcon(p.notifKey(dev.ID(), body.ID))
 		if p.bus != nil {
 			p.bus.Publish(events.TypeNotificationCanceled, dev.ID(), map[string]string{"id": body.ID})
 		}
@@ -60,6 +57,7 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		return nil
 	}
 
+	var publish func(iconPath string, iconUpdate bool)
 	if p.bus != nil {
 		payload := map[string]any{
 			"id":      body.ID,
@@ -91,16 +89,36 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		if body.PayloadHash != "" {
 			payload["payloadHash"] = body.PayloadHash
 		}
-		p.bus.Publish(events.TypeNotification, dev.ID(), payload)
+		publish = func(iconPath string, iconUpdate bool) {
+			// Copy so the icon update cannot mutate the already-published map.
+			event := make(map[string]any, len(payload)+2)
+			for key, value := range payload {
+				event[key] = value
+			}
+			if iconPath != "" {
+				event["iconPath"] = iconPath
+			}
+			if iconUpdate {
+				event["iconUpdate"] = true
+			}
+			p.bus.Publish(events.TypeNotification, dev.ID(), event)
+		}
+		publish("", false)
 	}
 
-	// Apply per-app notification filter and popup policy.
 	action := p.resolveAction(body.AppName)
-	if body.Silent || action == "silent" || !p.popups.Allows("notification") {
+	showPopup := !body.Silent && action != "silent" &&
+		!p.notificationsHandled()
+
+	// KCDBar and other watchers need the real icon too. Publish it as an
+	// additive follow-up event so the initial card is never delayed by a phone
+	// icon transfer.
+	wantEventIcon := p.bus != nil && p.cfg.FetchIcons &&
+		p.bus.HasExplicitSubscribers(events.TypeNotification)
+	if !showPopup && !wantEventIcon {
 		return nil
 	}
 
-	// Format notification text, rendering conversation transcripts when present.
 	text := body.Text
 	if len(body.Conversation) > 0 {
 		var lines []string
@@ -116,12 +134,12 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 		}
 	}
 
-	// Truncate text to keep notifications readable.
+	// Truncate text to keep notifications readable without splitting a UTF-8
+	// rune, which would render a replacement character.
 	if p.cfg.MaxBodyLength > 0 && len(text) > p.cfg.MaxBodyLength {
-		text = text[:p.cfg.MaxBodyLength] + "…"
+		text = truncateUTF8(text, p.cfg.MaxBodyLength) + "…"
 	} else if p.cfg.MaxBodyLength == 0 && len(text) > 512 {
-		// Maintain the old default limit if no config is set
-		text = text[:512] + "…"
+		text = truncateUTF8(text, 512) + "…"
 	}
 
 	appName := nonAlphaNumeric.ReplaceAllString(body.AppName, "")
@@ -140,14 +158,34 @@ func (p *NotificationPlugin) Handle(ctx context.Context, dev device.Peer, pkt *p
 
 	// Handlers must not block — all I/O in a goroutine.
 	go func() {
-		dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-		defer cancel()
-		var iconPath string
-		if p.cfg.ShowIcons {
+		iconPath := ""
+		if wantEventIcon || (showPopup && p.cfg.ShowIcons) {
+			dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+			defer cancel()
 			iconPath = p.fetchIconFor(dlCtx, dev, appName, body.ID, transferInfo, payloadSize, hasIcon, body.PayloadHash)
 		}
-		p.sendDesktopNotification(dev.ID(), appName, body.ID, title, text, iconPath)
+		if wantEventIcon && iconPath != "" && publish != nil {
+			publish(iconPath, true)
+		}
+		if showPopup {
+			p.sendDesktopNotification(dev.ID(), appName, body.ID, title, text, iconPath)
+		}
 	}()
 
 	return nil
+}
+
+// truncateUTF8 limits a string to at most limit bytes without splitting a
+// multibyte rune.
+func truncateUTF8(s string, limit int) string {
+	if limit <= 0 {
+		return ""
+	}
+	if len(s) <= limit {
+		return s
+	}
+	for limit > 0 && !utf8.RuneStart(s[limit]) {
+		limit--
+	}
+	return s[:limit]
 }

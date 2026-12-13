@@ -1,5 +1,4 @@
 {
-  "ConfigVersion": 1,
   "DeviceID": "",
   "DeviceName": "legacy-workstation",
   "DeviceType": "laptop",
@@ -106,6 +105,7 @@
     "Overwrite": false
   },
   "SFTP": {
+    "Backend": "auto",
     "MountDir": "/golden/runtime/kcd/mnt",
     "CredentialsTimeoutSecs": 20,
     "KeepaliveIntervalSecs": 15,
@@ -129,6 +129,9 @@
     "ListenTimeout": "60s"
   },
   "Mousepad": {
+    "Backend": "auto"
+  },
+  "Presenter": {
     "Backend": "auto"
   },
   "SMS": {

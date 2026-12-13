@@ -37,6 +37,10 @@ func deviceRoute[P hasDeviceID, T plugin.Plugin](req ipc.Request, payload P, dev
 	if !ok {
 		return ipc.Err(ipc.CodeDeviceNotFound, "device not found", map[string]string{"deviceId": payload.GetDeviceID()})
 	}
+	if pluginName != "" && !plugins.DevicePluginEnabled(dev.ID(), pluginName) {
+		return ipc.Err(ipc.CodePluginDisabledDevice, "plugin disabled for device",
+			map[string]string{"deviceId": dev.ID(), "plugin": pluginName})
+	}
 	return action(dev, pl)
 }
 

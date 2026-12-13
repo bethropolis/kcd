@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -118,6 +119,13 @@ func TestContainingBulkDeletableDir(t *testing.T) {
 		{"runtime dir is not a bulk-deletable dir", "/run/user/1000/kcd/mnt", ""},
 		{"sibling with a shared prefix", filepath.Join(home, "Downloads-old", "kcd"), ""},
 	}
+	if runtime.GOOS == "darwin" {
+		tests = append(tests, struct {
+			name string
+			path string
+			want string
+		}{"inside Movies", filepath.Join(home, "Movies", "x"), filepath.Join(home, "Movies")})
+	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := containingBulkDeletableDir(tc.path); got != tc.want {
@@ -173,7 +181,7 @@ func TestWarnFiresOnReusedMount(t *testing.T) {
 	p.mountPoints["dev1"] = hazardous
 
 	// Already mounted, so mountWithBody takes the reuse path.
-	if _, err := p.mountWithBody(context.Background(), "dev1", SftpBody{}, "", false); err != nil {
+	if _, err := p.mountWithSSHFS(context.Background(), "dev1", SftpBody{}, "", false); err != nil {
 		t.Fatalf("reuse path: %v", err)
 	}
 	if !p.warnedDirs[hazardous] {

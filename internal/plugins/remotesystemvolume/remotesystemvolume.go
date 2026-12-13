@@ -3,6 +3,7 @@ package remotesystemvolume
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
 
@@ -61,6 +62,15 @@ func (p *RemoteSystemVolumePlugin) Handle(ctx context.Context, dev device.Peer, 
 	}
 
 	if body.SinkList != nil {
+		if len(body.SinkList) > maxRemoteSinks {
+			return fmt.Errorf("remotesystemvolume: sink list exceeds cap %d", maxRemoteSinks)
+		}
+		for i := range body.SinkList {
+			body.SinkList[i].Volume = clampVolume(body.SinkList[i].Volume)
+			if body.SinkList[i].MaxVolume < 0 {
+				body.SinkList[i].MaxVolume = 0
+			}
+		}
 		p.sinks.Store(dev.ID(), body.SinkList)
 		if p.bus != nil {
 			p.bus.Publish(events.TypeVolumeUpdate, dev.ID(), map[string]any{
@@ -71,6 +81,10 @@ func (p *RemoteSystemVolumePlugin) Handle(ctx context.Context, dev device.Peer, 
 	}
 
 	if body.Name != "" {
+		if body.Volume != nil {
+			clamped := clampVolume(*body.Volume)
+			body.Volume = &clamped
+		}
 		update := map[string]any{"name": body.Name}
 		if val, ok := p.sinks.Load(dev.ID()); ok {
 			sinks := append([]SinkInfo(nil), val.([]SinkInfo)...)
@@ -119,8 +133,20 @@ func (p *RemoteSystemVolumePlugin) ListSinks(deviceID string) []SinkInfo {
 	return nil
 }
 
+const maxRemoteSinks = 32
+
+func clampVolume(volume int) int {
+	if volume < 0 {
+		return 0
+	}
+	if volume > 100 {
+		return 100
+	}
+	return volume
+}
+
 func (p *RemoteSystemVolumePlugin) SetVolume(dev device.Peer, sinkName string, volume int) error {
-	volumeValue := volume
+	volumeValue := clampVolume(volume)
 	pkt, err := protocol.NewPacket("kdeconnect.systemvolume.request", VolumeBody{
 		Name:   sinkName,
 		Volume: &volumeValue,

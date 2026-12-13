@@ -80,6 +80,40 @@ func TestRunnerRunsHookWithEventInputAndPlaceholders(t *testing.T) {
 	}
 }
 
+func TestExpandCommandDoesNotRescanInsertedValues(t *testing.T) {
+	event := events.Event{
+		Type:     events.TypeBatteryThreshold,
+		DeviceID: "dev1",
+		Payload: map[string]any{
+			"body": "{payload.body}",
+			"a":    "{payload.b}",
+			"b":    "expanded",
+		},
+	}
+	got := expandCommand([]string{"hook", "{payload.body}", "{payload.a}", "pre {payload.b} post"}, event)
+	want := []string{"hook", "{payload.body}", "{payload.b}", "pre expanded post"}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("argv[%d] = %q, want %q (all: %q)", i, got[i], want[i], got)
+		}
+	}
+}
+
+func TestExpandCommandNeverSubstitutesExecutable(t *testing.T) {
+	event := events.Event{
+		Type:     events.TypeBatteryThreshold,
+		DeviceID: "dev1",
+		Payload:  map[string]any{"cmd": "evil"},
+	}
+	got := expandCommand([]string{"{payload.cmd}", "{payload.cmd}"}, event)
+	if got[0] != "{payload.cmd}" {
+		t.Fatalf("argv[0] = %q, want unexpanded %q", got[0], "{payload.cmd}")
+	}
+	if got[1] != "evil" {
+		t.Fatalf("argv[1] = %q, want %q", got[1], "evil")
+	}
+}
+
 func TestRunnerFiltersDevicesAndDebounces(t *testing.T) {
 	bus := events.NewBus(log.Nop())
 	runner := &recordingRunner{done: make(chan struct{}, 2)}

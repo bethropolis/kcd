@@ -52,7 +52,7 @@ func (l *Listener) Run(ctx context.Context) {
 		n, remoteAddr, err := conn.ReadFromUDP(buf)
 		if err != nil {
 			if ctx.Err() != nil {
-				return // clean exit on context cancel
+				return
 			}
 			l.logger.Debug("read udp error", log.Error(err))
 			if !readBackoff.Wait(ctx) {
@@ -63,7 +63,7 @@ func (l *Listener) Run(ctx context.Context) {
 		readBackoff.Reset()
 
 		if n >= len(buf) || n == 0 {
-			continue // ignore giant/empty packets
+			continue
 		}
 
 		pkt := protocol.AcquirePacket()

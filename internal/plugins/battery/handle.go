@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/bethropolis/kcd/internal/desktop/notify"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
@@ -26,6 +27,7 @@ func (p *BatteryPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protoc
 			return p.sendLocalState(dev)
 		}
 
+		body.CurrentCharge = clampCharge(body.CurrentCharge)
 		if updater, ok := dev.(interface{ UpdateBattery(int, bool) }); ok {
 			updater.UpdateBattery(body.CurrentCharge, body.IsCharging)
 		}
@@ -42,6 +44,18 @@ func (p *BatteryPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protoc
 	return nil
 }
 
+// clampCharge bounds a charge percentage from any source (peer packet or
+// local sysfs/pmset parsing) to the protocol's 0-100 range.
+func clampCharge(charge int) int {
+	if charge < 0 {
+		return 0
+	}
+	if charge > 100 {
+		return 100
+	}
+	return charge
+}
+
 // sendLocalState reports the local battery to the peer.
 func (p *BatteryPlugin) sendLocalState(dev device.Peer) error {
 	charge, charging, err := readLocalBattery()
@@ -49,6 +63,7 @@ func (p *BatteryPlugin) sendLocalState(dev device.Peer) error {
 		p.logger.Debug("local battery unavailable, skipping response", log.Error(err))
 		return nil
 	}
+	charge = clampCharge(charge)
 	pkt, err := protocol.NewPacket("kdeconnect.battery", BatteryBody{
 		CurrentCharge: charge,
 		IsCharging:    charging,
@@ -80,13 +95,15 @@ func (p *BatteryPlugin) handleThreshold(dev device.Peer, body BatteryBody) {
 	}
 
 	if message != "" {
-		// Desktop notification.
-		p.exec.RunAsync(p.logger, "notify-send",
-			"-a", p.notifications.AppName(),
-			"-u", urgency,
-			"-i", "battery",
-			dev.Name(), message,
-		)
+		notify.RunAsync(p.logger, p.exec, notify.Message{
+			AppName:    p.notifications.AppName(),
+			Urgency:    urgency,
+			Icon:       "battery",
+			UseUrgency: true,
+			UseIcon:    true,
+			Title:      dev.Name(),
+			Body:       message,
+		})
 	}
 
 	if p.bus != nil {

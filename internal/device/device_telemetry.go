@@ -11,8 +11,8 @@ import (
 // UpdateBattery updates the battery state of the device.
 func (d *Device) UpdateBattery(charge int, charging bool) {
 	d.mu.Lock()
-	d.BatteryCharge = charge
-	d.IsCharging = charging
+	d.batteryCharge = charge
+	d.isCharging = charging
 	d.batterySeen = true
 	d.lastBatteryAt = time.Now()
 	bus := d.bus
@@ -31,7 +31,7 @@ func (d *Device) UpdateBattery(charge int, charging bool) {
 func (d *Device) GetBattery() (int, bool) {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.BatteryCharge, d.IsCharging
+	return d.batteryCharge, d.isCharging
 }
 
 // HasBattery reports whether at least one battery packet was received.
@@ -53,17 +53,27 @@ func (d *Device) BatteryAge() time.Duration {
 	return time.Since(d.lastBatteryAt)
 }
 
+// SetCapabilities records the peer's advertised packet types under lock.
+// Handshake writes raced HasCapability readers from still-live previous
+// sessions on the unlocked fields.
+func (d *Device) SetCapabilities(incoming, outgoing []string) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.incomingCaps = append([]string(nil), incoming...)
+	d.outgoingCaps = append([]string(nil), outgoing...)
+}
+
 // HasCapability checks if the device has a particular capability (incoming or outgoing).
 func (d *Device) HasCapability(cap string) bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 
-	for _, c := range d.IncomingCaps {
+	for _, c := range d.incomingCaps {
 		if c == cap {
 			return true
 		}
 	}
-	for _, c := range d.OutgoingCaps {
+	for _, c := range d.outgoingCaps {
 		if c == cap {
 			return true
 		}

@@ -73,11 +73,10 @@ func (b *Broadcaster) Run(ctx context.Context, shouldReduce func() bool) {
 			}
 			timer.Reset(0)
 		case <-timer.C:
-			// 1. Attempt global broadcast
 			globalAddr := &net.UDPAddr{IP: net.IPv4bcast, Port: b.port}
 			conn.WriteToUDP(data, globalAddr)
 
-			// 2. Attempt per-interface directed broadcast for multi-homed reliability
+			// Per-interface directed broadcast covers multi-homed hosts the global address misses.
 			ifaces, err := net.Interfaces()
 			if err == nil {
 				for _, iface := range ifaces {

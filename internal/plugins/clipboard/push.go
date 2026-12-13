@@ -26,6 +26,8 @@ func Push(ctx context.Context, dev device.Peer, p *ClipboardPlugin) error {
 		cmd = p.clipboardCmd("wl-paste", "-n")
 	case backendX11:
 		cmd = p.clipboardCmd("xclip", "-selection", "clipboard", "-o")
+	case backendDarwin:
+		cmd = p.clipboardCmd("pbpaste")
 	default:
 		return fmt.Errorf("clipboard: no clipboard tool available")
 	}
@@ -63,7 +65,6 @@ func Push(ctx context.Context, dev device.Peer, p *ClipboardPlugin) error {
 		return err
 	}
 
-	// All outgoing packets must use device.Send.
 	return dev.Send(pkt)
 }
 
@@ -80,6 +81,8 @@ func (p *ClipboardPlugin) readClipboard() string {
 		cmd = p.clipboardCmd("wl-paste", "-n")
 	case backendX11:
 		cmd = p.clipboardCmd("xclip", "-selection", "clipboard", "-o")
+	case backendDarwin:
+		cmd = p.clipboardCmd("pbpaste")
 	default:
 		return ""
 	}

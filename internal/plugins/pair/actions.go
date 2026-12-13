@@ -28,6 +28,9 @@ func (p *PairPlugin) AcceptPairing(dev *device.Device) error {
 	if err := dev.Send(pkt); err != nil {
 		p.logger.Error("failed to send pair accept", log.Error(err))
 		p.changeStateFrom(dev, state, device.StateUnpaired)
+		p.mu.Lock()
+		delete(p.pairingTimestamp, dev.ID())
+		p.mu.Unlock()
 		dev.ClearEphemeral()
 		dev.ClearPairDial()
 		return err
@@ -48,7 +51,6 @@ func (p *PairPlugin) RequestPairing(dev *device.Device) (string, error) {
 	}
 
 	if dev.State() == device.StatePairRequestedByPeer {
-		// They already requested, just accept
 		return "", p.AcceptPairing(dev)
 	}
 
@@ -66,6 +68,9 @@ func (p *PairPlugin) RequestPairing(dev *device.Device) (string, error) {
 
 	if err := dev.Send(pkt); err != nil {
 		p.logger.Error("failed to send pair request", log.Error(err))
+		p.mu.Lock()
+		delete(p.pairingTimestamp, dev.ID())
+		p.mu.Unlock()
 		return "", err
 	}
 
@@ -80,32 +85,13 @@ func (p *PairPlugin) RequestPairing(dev *device.Device) (string, error) {
 	}
 
 	p.changeState(dev, device.StatePairRequested)
+	p.emitPairRequested(dev, verificationKey, "outgoing")
 	p.logger.Info("pair request sent", log.String("device_id", dev.ID()))
 
 	return verificationKey, nil
 }
 
-// RejectPairing rejects an incoming pair request.
-func (p *PairPlugin) RejectPairing(dev *device.Device) error {
-	pkt, err := protocol.NewPairPacket(protocol.PairReject, 0)
-	if err != nil {
-		return err
-	}
-
-	dev.Send(pkt) // best effort
-	p.changeState(dev, device.StateUnpaired)
-	dev.ClearEphemeral()
-	dev.ClearPairDial()
-
-	p.mu.Lock()
-	delete(p.pairingTimestamp, dev.ID())
-	p.mu.Unlock()
-
-	p.logger.Info("pair request rejected", log.String("device_id", dev.ID()))
-	return nil
-}
-
-// Unpair removes pairing with a device.
+// Unpair removes pairing with a device, sending a reject first.
 func (p *PairPlugin) Unpair(dev *device.Device) error {
 	pkt, err := protocol.NewPairPacket(protocol.PairReject, 0)
 	if err != nil {
@@ -136,6 +122,6 @@ func (p *PairPlugin) pairingDone(dev *device.Device) bool {
 	p.mu.Unlock()
 
 	p.logger.Info("pairing complete", log.String("device_id", dev.ID()))
-	p.emit(events.TypePairAccepted, dev, "")
+	p.emit(events.TypePairAccepted, dev, "", "")
 	return true
 }

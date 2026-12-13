@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -81,6 +82,10 @@ func (p *ClipboardPlugin) Handle(ctx context.Context, dev device.Peer, pkt *prot
 			if err := p.runCopy(context.Background(), p.clipboardCmd("xclip", "-selection", "clipboard"), strings.NewReader(body.Content)); err != nil {
 				p.logger.Warn("clipboard: failed to set clipboard", log.Error(err))
 			}
+		case backendDarwin:
+			if err := p.runCopy(context.Background(), p.clipboardCmd("pbcopy"), strings.NewReader(body.Content)); err != nil {
+				p.logger.Warn("clipboard: failed to set clipboard", log.Error(err))
+			}
 		default:
 			p.logger.Debug("clipboard: no backend available, dropping inbound copy")
 		}
@@ -97,6 +102,10 @@ type ClipboardFileBody struct {
 const maxClipboardFileSize = 50 * 1024 * 1024 // 50 MB safety limit (matches KDE Connect C++)
 
 func (p *ClipboardPlugin) handleClipboardFile(ctx context.Context, dev device.Peer, pkt *protocol.Packet) error {
+	if runtime.GOOS == "darwin" {
+		p.logger.Debug("clipboard file: binary clipboard is unsupported on macOS")
+		return nil
+	}
 	if pkt.PayloadSize <= 0 || pkt.PayloadTransferInfo == nil {
 		return nil
 	}
@@ -125,7 +134,6 @@ func (p *ClipboardPlugin) handleClipboardFile(ctx context.Context, dev device.Pe
 	expectedFP := cert.PinnedFingerprint(dev.PeerCert())
 
 	go func() {
-		// Download to a temp file
 		tmpFile, err := os.CreateTemp("", "kcd-clip-*"+filepath.Ext(filename))
 		if err != nil {
 			p.logger.Error("clipboard file: failed to create temp file", log.Error(err))
@@ -147,7 +155,6 @@ func (p *ClipboardPlugin) handleClipboardFile(ctx context.Context, dev device.Pe
 			return
 		}
 
-		// Detect MIME type from extension
 		mimeType := mime.TypeByExtension(filepath.Ext(filename))
 		if mimeType == "" {
 			mimeType = "application/octet-stream"
@@ -165,6 +172,8 @@ func (p *ClipboardPlugin) handleClipboardFile(ctx context.Context, dev device.Pe
 			cmd = p.clipboardCmd("wl-copy", "-n", "--type", mimeType)
 		case backendX11:
 			cmd = p.clipboardCmd("xclip", "-selection", "clipboard", "-t", mimeType, "-i")
+		case backendDarwin:
+			return
 		default:
 			return
 		}

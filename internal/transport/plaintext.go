@@ -31,7 +31,6 @@ func ReadPlaintextPacket(conn net.Conn) (*protocol.Packet, net.Conn, error) {
 		return nil, conn, fmt.Errorf("transport: read plaintext packet: %w", err)
 	}
 
-	// Calculate remaining buffered bytes
 	buffered := reader.Buffered()
 	if buffered > 0 {
 		buf := make([]byte, buffered)

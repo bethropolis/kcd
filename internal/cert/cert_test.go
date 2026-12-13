@@ -63,7 +63,6 @@ func TestFingerprint(t *testing.T) {
 		t.Errorf("expected SHA256 hex fingerprint to be 64 chars, got %d", len(fp))
 	}
 
-	// Deterministic
 	fp2 := Fingerprint(x509Cert)
 	if fp != fp2 {
 		t.Error("fingerprint is not deterministic")
@@ -76,7 +75,6 @@ func TestLoadOrGenerate(t *testing.T) {
 	keyPath := filepath.Join(dir, "key.pem")
 	deviceID := "load_or_generate_test"
 
-	// First call should generate
 	cert1, err := LoadOrGenerate(certPath, keyPath, deviceID)
 	if err != nil {
 		t.Fatalf("first LoadOrGenerate failed: %v", err)
@@ -86,7 +84,6 @@ func TestLoadOrGenerate(t *testing.T) {
 		t.Error("cert file was not generated")
 	}
 
-	// Second call should load
 	cert2, err := LoadOrGenerate(certPath, keyPath, deviceID)
 	if err != nil {
 		t.Fatalf("second LoadOrGenerate failed: %v", err)
@@ -97,6 +94,36 @@ func TestLoadOrGenerate(t *testing.T) {
 
 	if Fingerprint(x509Cert1) != Fingerprint(x509Cert2) {
 		t.Error("loaded certificate mismatch with generated one")
+	}
+}
+
+func TestLoadOrGenerateRejectsPartialPair(t *testing.T) {
+	dir := t.TempDir()
+	certPath := filepath.Join(dir, "cert.pem")
+	keyPath := filepath.Join(dir, "key.pem")
+	if _, err := LoadOrGenerate(certPath, keyPath, "partial-device"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(keyPath); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadOrGenerate(certPath, keyPath, "partial-device"); err == nil {
+		t.Fatal("partial pair (cert without key) must be fatal, not silently rotated")
+	} else if !strings.Contains(err.Error(), "incomplete key pair") {
+		t.Fatalf("partial pair error = %v, want incomplete key pair", err)
+	}
+}
+
+func TestLoadOrGenerateBareRelativeFilename(t *testing.T) {
+	dir := t.TempDir()
+	t.Chdir(dir)
+	if _, err := LoadOrGenerate("cert.pem", "key.pem", "relative-device"); err != nil {
+		t.Fatalf("LoadOrGenerate with bare relative names: %v", err)
+	}
+	for _, name := range []string{"cert.pem", "key.pem"} {
+		if _, err := os.Stat(name); err != nil {
+			t.Errorf("%s was not created: %v", name, err)
+		}
 	}
 }
 
@@ -176,8 +203,8 @@ func TestVerifySideChannelPeer(t *testing.T) {
 	if err := VerifySideChannelPeer(state, Fingerprint(otherCert)); err == nil {
 		t.Error("mismatched fingerprint accepted")
 	}
-	if err := VerifySideChannelPeer(state, ""); err != nil {
-		t.Errorf("empty expected fingerprint should skip verification: %v", err)
+	if err := VerifySideChannelPeer(state, ""); err == nil {
+		t.Error("empty expected fingerprint accepted, want fail-closed error")
 	}
 	if err := VerifySideChannelPeer(tls.ConnectionState{}, fp); err == nil {
 		t.Error("missing peer certificate accepted")

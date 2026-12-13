@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -70,27 +71,39 @@ func GenerateSelfSigned(deviceID string) (*tls.Certificate, error) {
 }
 
 // LoadOrGenerate loads a TLS certificate or generates and stores a new
-// self-signed one (CN=deviceID) when the files don't exist.
+// self-signed one (CN=deviceID) when neither file exists. A partial pair
+// (exactly one file present) is fatal: silently regenerating would mint a
+// new device fingerprint and break every phone-side pin without a trace.
 func LoadOrGenerate(certFile, keyFile, deviceID string) (*tls.Certificate, error) {
-	tlsCert, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err == nil {
+	certExists, err := fileExists(certFile)
+	if err != nil {
+		return nil, err
+	}
+	keyExists, err := fileExists(keyFile)
+	if err != nil {
+		return nil, err
+	}
+	if certExists != keyExists {
+		return nil, fmt.Errorf("cert: incomplete key pair: %s and %s must both exist (cert present: %v, key present: %v); restore the missing file, or remove both to regenerate (regeneration changes the device fingerprint and requires re-pairing)",
+			certFile, keyFile, certExists, keyExists)
+	}
+
+	if certExists {
+		tlsCert, err := tls.LoadX509KeyPair(certFile, keyFile)
+		if err != nil {
+			return nil, fmt.Errorf("cert: load existing %s: %w", certFile, err)
+		}
 		if err := validateLoadedCertificate(&tlsCert, deviceID); err != nil {
 			return nil, err
 		}
 		return &tlsCert, nil
 	}
 
-	if !os.IsNotExist(err) {
-		return nil, fmt.Errorf("cert: load existing %s: %w", certFile, err)
-	}
-
-	// Generate new
 	newCert, err := GenerateSelfSigned(deviceID)
 	if err != nil {
 		return nil, err
 	}
 
-	// Need to write the raw bytes to disk
 	certBlock := &pem.Block{Type: "CERTIFICATE", Bytes: newCert.Certificate[0]}
 	keyBytes, err := x509.MarshalPKCS8PrivateKey(newCert.PrivateKey)
 	if err != nil {
@@ -98,28 +111,68 @@ func LoadOrGenerate(certFile, keyFile, deviceID string) (*tls.Certificate, error
 	}
 	keyBlock := &pem.Block{Type: "PRIVATE KEY", Bytes: keyBytes}
 
-	// Create directory if needed
-	certDir := certFile[:len(certFile)-len("/cert.pem")]
-	if idx := len(certFile) - 1; idx > 0 {
-		for i := idx; i >= 0; i-- {
-			if certFile[i] == '/' {
-				certDir = certFile[:i]
-				break
-			}
-		}
-	}
+	// Create the certificate's directory. filepath.Dir handles bare relative
+	// names such as "cert.pem" without slicing past the string.
+	certDir := filepath.Dir(certFile)
 	if err := os.MkdirAll(certDir, 0700); err != nil {
 		return nil, fmt.Errorf("cert: create dir: %w", err)
 	}
 
-	if err := os.WriteFile(certFile, pem.EncodeToMemory(certBlock), 0600); err != nil {
+	if err := writeFileAtomic(certFile, pem.EncodeToMemory(certBlock), 0600); err != nil {
 		return nil, fmt.Errorf("cert: write cert file: %w", err)
 	}
-	if err := os.WriteFile(keyFile, pem.EncodeToMemory(keyBlock), 0600); err != nil {
+	if err := writeFileAtomic(keyFile, pem.EncodeToMemory(keyBlock), 0600); err != nil {
 		return nil, fmt.Errorf("cert: write key file: %w", err)
 	}
 
 	return newCert, nil
+}
+
+func fileExists(path string) (bool, error) {
+	if _, err := os.Stat(path); err != nil {
+		if os.IsNotExist(err) {
+			return false, nil
+		}
+		return false, fmt.Errorf("cert: stat %s: %w", path, err)
+	}
+	return true, nil
+}
+
+// writeFileAtomic writes via temp file + sync + rename (plus directory
+// fsync), mirroring the host-key pin store: a crash mid-write must not
+// leave a truncated cert/key that fails every subsequent load.
+func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	tmp, err := os.CreateTemp(dir, ".cert-*")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName)
+	if err := tmp.Chmod(perm); err != nil {
+		tmp.Close()
+		return err
+	}
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		return err
+	}
+	dirFile, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer dirFile.Close()
+	return dirFile.Sync()
 }
 
 func validateLoadedCertificate(cert *tls.Certificate, deviceID string) error {
@@ -168,8 +221,8 @@ func Fingerprint(cert *x509.Certificate) string {
 	return hex.EncodeToString(hash[:])
 }
 
-// PinnedFingerprint returns the pinned peer cert's hex fingerprint, or ""
-// when unavailable (unpaired/legacy): callers log and proceed unverified.
+// PinnedFingerprint returns the peer cert's hex fingerprint, or "" when
+// unavailable: side-channel dials then fail closed (see VerifySideChannelPeer).
 func PinnedFingerprint(peer *x509.Certificate) string {
 	if peer == nil {
 		return ""
@@ -188,13 +241,15 @@ func MatchesDeviceID(peer *x509.Certificate, deviceID string) bool {
 }
 
 // VerifySideChannelPeer checks the side-channel cert against the pinned
-// fingerprint; empty expected skips verification so unpaired devices work.
+// fingerprint. An empty expected fingerprint fails closed: the CN alone is
+// mintable by anyone with a self-signed cert, so skipping the pin check
+// would authenticate nothing.
 func VerifySideChannelPeer(state tls.ConnectionState, expectedFP string) error {
 	if len(state.PeerCertificates) == 0 {
 		return fmt.Errorf("cert: side-channel peer presented no certificate")
 	}
 	if expectedFP == "" {
-		return nil
+		return fmt.Errorf("cert: side-channel peer fingerprint is required")
 	}
 	if actual := Fingerprint(state.PeerCertificates[0]); !strings.EqualFold(actual, expectedFP) {
 		return fmt.Errorf("cert: side-channel peer fingerprint mismatch")

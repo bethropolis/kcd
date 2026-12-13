@@ -3,6 +3,7 @@ package sftp
 import (
 	"context"
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -13,6 +14,9 @@ import (
 // RequestMount sends a kdeconnect.sftp.request packet asking the device to
 // start its SFTP server and return credentials.
 func (p *SftpPlugin) RequestMount(dev device.Peer) error {
+	if dev.State() != device.StatePaired {
+		return fmt.Errorf("sftp: device is not paired")
+	}
 	if device.PeerUsesBluetooth(dev) {
 		return fmt.Errorf("sftp: not supported over Bluetooth")
 	}
@@ -25,14 +29,14 @@ func (p *SftpPlugin) RequestMount(dev device.Peer) error {
 	return dev.Send(pkt)
 }
 
-// RequestAndMount requests credentials, mounts via sshfs, and returns the
-// local path to open.
+// RequestAndMount requests credentials, mounts via the configured backend, and
+// returns the local path to open.
 func (p *SftpPlugin) RequestAndMount(ctx context.Context, dev device.Peer, readOnly bool) (string, error) {
 	body, err := p.requestCredentials(ctx, dev)
 	if err != nil {
 		return "", err
 	}
-	path, err := p.mountWithBody(ctx, dev.ID(), body, "", readOnly)
+	path, err := p.mountWithBodyNamed(ctx, dev, body, "", readOnly)
 	p.clearPassword(dev.ID(), body.Password)
 	return path, err
 }
@@ -48,18 +52,12 @@ func (p *SftpPlugin) RequestAndMountVolume(ctx context.Context, dev device.Peer,
 	if volumePath == "" {
 		return "", volumes, nil
 	}
-	path, err := p.mountWithBody(ctx, dev.ID(), body, volumePath, readOnly)
+	path, err := p.mountWithBodyNamed(ctx, dev, body, volumePath, readOnly)
 	p.clearPassword(dev.ID(), body.Password)
 	if err != nil {
 		return "", nil, err
 	}
 	return path, volumes, nil
-}
-
-// MountLocally mounts using previously cached credentials.
-// Prefer RequestAndMount for a one-step experience.
-func (p *SftpPlugin) MountLocally(ctx context.Context, deviceID string, readOnly bool) (string, error) {
-	return "", fmt.Errorf("sftp: cached credentials are not reused for mounts; request fresh credentials instead")
 }
 
 func (p *SftpPlugin) requestCredentials(ctx context.Context, dev device.Peer) (SftpBody, error) {
@@ -176,6 +174,21 @@ func (p *SftpPlugin) MountedPath(deviceID string) string {
 	mountPoint, cached := p.mountPoints[deviceID]
 	p.mu.RUnlock()
 	if cached {
+		if runtime.GOOS == "darwin" && isKcdNativeMountPath(mountPoint, deviceID) {
+			p.mu.RLock()
+			_, live := p.nativeMounts[deviceID]
+			p.mu.RUnlock()
+			if !live {
+				// The process-local WebDAV server is gone, so the kernel
+				// entry is not a usable mount. Clear it if the kernel already
+				// dropped it; otherwise leave it for cleanup and do not let a
+				// reconnect resurrect the bar's Unmount state.
+				if !mountExists(mountPoint) {
+					p.finishUnmount(deviceID, mountPoint)
+				}
+				return ""
+			}
+		}
 		if mountExists(mountPoint) {
 			return mountPoint
 		}
@@ -185,6 +198,24 @@ func (p *SftpPlugin) MountedPath(deviceID string) string {
 		)
 		p.finishUnmount(deviceID, mountPoint)
 		return ""
+	}
+	if runtime.GOOS == "darwin" {
+		p.mu.RLock()
+		_, live := p.nativeMounts[deviceID]
+		p.mu.RUnlock()
+		// Native mounts are backed by this process's WebDAV server. A kernel
+		// entry without a live session is stale, so do not adopt it and do
+		// not report it as mounted; startup cleanup or a fresh mount handles
+		// it instead.
+		if !live {
+			if candidate := p.nativeMountCandidate(deviceID); candidate != "" {
+				p.logger.Debug("sftp: ignoring native mount without a live WebDAV session",
+					log.String("device_id", deviceID),
+					log.String("mount_point", candidate),
+				)
+				return ""
+			}
+		}
 	}
 
 	// The kernel is the source of truth: configured location first, then the

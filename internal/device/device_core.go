@@ -39,12 +39,12 @@ func (d *Device) SessionGeneration() uint64 {
 
 // Device represents an active KDE Connect remote device.
 type Device struct {
-	id   string
-	name string
-	Type string
+	id         string
+	name       string
+	deviceType string
 
-	IncomingCaps []string
-	OutgoingCaps []string
+	incomingCaps []string
+	outgoingCaps []string
 
 	state               PairingState
 	certFP              string
@@ -92,12 +92,13 @@ type Device struct {
 
 	// lastConnect marks the last completed handshake; handshakes inside
 	// reconnectCooldown are refused so duplicate bursts cannot starve a retry.
-	lastConnect time.Time
+	lastConnect    time.Time
+	connectedSince time.Time
 	// lastSightedIP is the previous sighting, so only confirmed roams reset
 	// the reconnect backoff (see NoteSighting).
 	lastSightedIP net.IP
-	BatteryCharge int
-	IsCharging    bool
+	batteryCharge int
+	isCharging    bool
 
 	// batterySeen marks arrival of a real reading: until then the zeroes are
 	// not measurements and must not publish as a bogus stable 0%.
@@ -139,7 +140,7 @@ func NewDevice(id, name, dtype string, logger log.Logger) *Device {
 	return &Device{
 		id:                  id,
 		name:                name,
-		Type:                dtype,
+		deviceType:          dtype,
 		state:               StateUnpaired,
 		peerProtocolVersion: protocol.ProtocolVersion,
 		sendChan:            make(chan *protocol.Packet, 32),
@@ -164,6 +165,11 @@ func (d *Device) Name() string {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.name
+}
+func (d *Device) Type() string {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.deviceType
 }
 func (d *Device) SetName(n string) {
 	d.mu.Lock()
@@ -242,6 +248,14 @@ func (d *Device) LastSeen() time.Time {
 	defer d.mu.RUnlock()
 	return d.lastSeen
 }
+
+// ConnectedSince returns when the current uninterrupted session began.
+func (d *Device) ConnectedSince() time.Time {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.connectedSince
+}
+
 func (d *Device) SetLastSeen(t time.Time) {
 	d.mu.Lock()
 	defer d.mu.Unlock()

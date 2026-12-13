@@ -4,14 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/config"
+	"github.com/bethropolis/kcd/internal/desktop/notify"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/protocol"
-	"github.com/bethropolis/kcd/internal/sysexec"
 )
 
 var _ plugin.Plugin = (*PingPlugin)(nil)
@@ -57,6 +58,7 @@ func (p *PingPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.
 			msg = "Ping!"
 		}
 	}
+	msg = truncatePingMessage(msg)
 
 	if p.bus != nil {
 		p.bus.Publish(events.TypePingReceived, dev.ID(), map[string]string{
@@ -65,13 +67,30 @@ func (p *PingPlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.
 	}
 
 	// Do not block - spawn goroutine
-	sysexec.RunAsync(p.logger, "notify-send",
-		"-a", p.cfg.AppName,
-		"-i", p.cfg.Icon,
-		"Ping from "+dev.Name(), msg,
-	)
+	notify.RunAsync(p.logger, nil, notify.Message{
+		AppName: p.cfg.AppName,
+		Icon:    p.cfg.Icon,
+		UseIcon: true,
+		Title:   "Ping from " + dev.Name(),
+		Body:    msg,
+	})
 
 	return nil
+}
+
+// maxPingMessageBytes bounds peer ping text before it enters the replay
+// ring and a desktop notification argv.
+const maxPingMessageBytes = 1024
+
+func truncatePingMessage(s string) string {
+	if len(s) <= maxPingMessageBytes {
+		return s
+	}
+	boundary := maxPingMessageBytes
+	for boundary > 0 && !utf8.RuneStart(s[boundary]) {
+		boundary--
+	}
+	return s[:boundary]
 }
 
 func (p *PingPlugin) OnConnect(dev device.Peer)    {}

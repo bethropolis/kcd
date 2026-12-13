@@ -16,6 +16,7 @@ const (
 	CmdPing                 = "ping"
 	CmdBattery              = "battery"
 	CmdConnectivity         = "connectivity"
+	CmdBluetoothStatus      = "bluetooth_status"
 	CmdClipboardPush        = "clipboard_push"
 	CmdRunList              = "run_list"
 	CmdRunExec              = "run_exec"
@@ -54,9 +55,6 @@ const (
 	CmdHello                = "hello"
 	CmdConfigGet            = "config_get"
 	CmdConfigSchema         = "config_schema"
-	CmdConfigSet            = "config_set"
-	CmdReload               = "reload"
-	CmdPromptRespond        = "prompt_respond"
 )
 
 // ConnectPayload carries the target address for the CmdConnect command.
@@ -70,6 +68,52 @@ type ConnectPayload struct {
 // It is empty for the asynchronous IP path.
 type ConnectResult struct {
 	DeviceID string `json:"deviceId,omitempty"`
+}
+
+// BluetoothStatusDevice is one OS-bonded Bluetooth device. Paired is the OS
+// bond; it is separate from KDE Connect pairing.
+type BluetoothStatusDevice struct {
+	Address   string `json:"address"`
+	Name      string `json:"name,omitempty"`
+	Paired    bool   `json:"paired"`
+	Connected bool   `json:"connected"`
+	// LinkOwned is optional and additive: when present (true) the daemon
+	// opened the ACL link (or successfully dialled over it) rather than
+	// inheriting a link opened by another client. Omitted when false, which
+	// is the case on backends that do not track link ownership.
+	LinkOwned bool `json:"linkOwned,omitempty"`
+}
+
+// BluetoothStatusResponse is the daemon-owned Bluetooth transport snapshot.
+// Note explains a disabled or unavailable transport without turning an
+// expected state into an IPC failure.
+type BluetoothStatusResponse struct {
+	Enabled   bool                    `json:"enabled"`
+	Available bool                    `json:"available"`
+	Backend   string                  `json:"backend,omitempty"`
+	PowerOn   bool                    `json:"powerOn"`
+	Devices   []BluetoothStatusDevice `json:"devices"`
+	Note      string                  `json:"note,omitempty"`
+	Error     string                  `json:"error,omitempty"`
+	// LastDialError is optional and additive: a class label for the most
+	// recent failed Bluetooth dial (for example "timeout" or "not_paired"),
+	// never raw error text. Omitted when no dial has failed since the last
+	// successful one.
+	LastDialError string `json:"lastDialError,omitempty"`
+}
+
+// ClipboardPushResponse is the data of a clipboard_push reply on success:
+// Kind is "text" for a text push, "image" when an image was sent (File is
+// its base name), and "none" when the clipboard was empty and nothing was
+// sent. DeviceID and DeviceName are optional additive fields populated by
+// current daemons so clients (KCDBar/CLI) can name the recipient without a
+// second devices lookup; older daemons may omit them, and text pushes on
+// older daemons omit data entirely.
+type ClipboardPushResponse struct {
+	Kind       string `json:"kind"`
+	File       string `json:"file,omitempty"`
+	DeviceID   string `json:"deviceId,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
 }
 
 // Request is sent from the client to the local daemon.
@@ -104,27 +148,11 @@ type ConfigGetPayload struct {
 	Keys []string `json:"keys,omitempty"`
 }
 
-// ConfigSetPayload contains allowlisted API configuration values.
-type ConfigSetPayload struct {
-	Values map[string]json.RawMessage `json:"values"`
-}
-
-// ReloadResponse reports which settings were applied without restart.
-type ReloadResponse struct {
-	Applied         []string `json:"applied"`
-	RestartRequired []string `json:"restartRequired"`
-}
-
-// PromptRespondPayload resolves a pending interactive decision.
-type PromptRespondPayload struct {
-	PromptID string `json:"promptId"`
-	Choice   string `json:"choice"`
-}
-
 // WatchPayload is used for CmdWatch to configure event streaming.
 type WatchPayload struct {
-	Events []string `json:"events,omitempty"`
-	Since  uint64   `json:"since,omitempty"`
+	Events  []string `json:"events,omitempty"`
+	Handles []string `json:"handles,omitempty"`
+	Since   uint64   `json:"since,omitempty"`
 }
 
 // Response is sent from the daemon back to the client.
@@ -141,12 +169,9 @@ const (
 	CodeInvalidPayload       = "invalid_payload"
 	CodeUnknownCommand       = "unknown_command"
 	CodeDeviceNotFound       = "device_not_found"
-	CodeDeviceNotConnected   = "device_not_connected"
-	CodeDeviceNotPaired      = "device_not_paired"
 	CodePluginDisabled       = "plugin_disabled"
 	CodePluginDisabledDevice = "plugin_disabled_for_device"
 	CodeTimeout              = "timeout"
-	CodeBusy                 = "busy"
 	CodeNotSupported         = "not_supported"
 	CodePermissionDenied     = "permission_denied"
 	CodeInternal             = "internal"

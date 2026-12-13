@@ -4,9 +4,11 @@ package sysexec
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -101,8 +103,20 @@ func New(runner Runner) *Exec {
 	return &Exec{runner: runner, paths: make(map[string]string)}
 }
 
+// maxErrorOutputTail bounds diagnostics wrapped into Run errors.
+const maxErrorOutputTail = 500
+
 func (e *Exec) Run(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return e.runner.Run(ctx, name, args...)
+	out, err := e.runner.Run(ctx, name, args...)
+	if err != nil {
+		if tail := strings.TrimSpace(string(out)); tail != "" {
+			if len(tail) > maxErrorOutputTail {
+				tail = tail[len(tail)-maxErrorOutputTail:]
+			}
+			return out, fmt.Errorf("%w: %s", err, tail)
+		}
+	}
+	return out, err
 }
 
 func (e *Exec) Output(ctx context.Context, name string, args ...string) ([]byte, error) {
@@ -128,6 +142,11 @@ func (e *Exec) RunInputEnv(ctx context.Context, input, name string, env []string
 		RunInputEnv(context.Context, string, string, []string, ...string) ([]byte, error)
 	}); ok {
 		return runner.RunInputEnv(ctx, input, name, env, args...)
+	}
+	if len(env) > 0 {
+		// Silently dropping requested env (hook KCD_* vars, LC_CTYPE)
+		// makes failures undiagnosable; refuse instead.
+		return nil, fmt.Errorf("sysexec: runner does not support custom environment")
 	}
 	return e.runner.RunInput(ctx, input, name, args...)
 }
@@ -157,6 +176,50 @@ func (e *Exec) RunAsync(logger log.Logger, name string, args ...string) {
 			logger.Warn("subprocess failed", log.String("cmd", name), log.Error(err))
 		}
 	}()
+}
+
+// StartDetached starts name fire-and-forget for GUI openers (file managers,
+// browsers). On Linux with a systemd user manager it runs the command in a
+// transient scope, so a heavyweight GUI does not consume the daemon
+// service's TasksMax/MemoryMax budget or die with the service cgroup.
+// Everywhere else (macOS, containers, no systemd) it spawns directly. A
+// reaper goroutine waits so short-lived launchers (xdg-open) do not linger
+// as zombies counting against the pids controller.
+func (e *Exec) StartDetached(ctx context.Context, name string, args ...string) error {
+	argv := detachedArgv(runtime.GOOS, e.LookPath, name, args...)
+	if err := e.startDetachedArgv(ctx, argv); err == nil {
+		return nil
+	} else if argv[0] == "systemd-run" {
+		// No reachable user manager (container, headless): plain spawn.
+		return e.startDetachedArgv(ctx, append([]string{name}, args...))
+	} else {
+		return err
+	}
+}
+
+func (e *Exec) startDetachedArgv(ctx context.Context, argv []string) error {
+	cmd := newCommand(ctx, argv[0], argv[1:]...)
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go func() { _ = cmd.Wait() }()
+	return nil
+}
+
+func detachedArgv(goos string, lookPath func(string) (string, error), name string, args ...string) []string {
+	if goos == "linux" {
+		if _, err := lookPath("systemd-run"); err == nil {
+			argv := []string{"systemd-run", "--user", "--scope", "--quiet", "--collect", "--", name}
+			return append(argv, args...)
+		}
+	}
+	return append([]string{name}, args...)
+}
+
+// StartDetached starts name detached via the default OS-backed Exec. See
+// (*Exec).StartDetached.
+func StartDetached(ctx context.Context, name string, args ...string) error {
+	return defaultExec.StartDetached(ctx, name, args...)
 }
 
 var defaultExec = New(OSRunner{})

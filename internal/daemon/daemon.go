@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"fmt"
 	"os"
+	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/plugins/clipboard"
 	"github.com/bethropolis/kcd/internal/plugins/sftp"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
@@ -79,6 +81,12 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		debug.SetMemoryLimit(64 * 1024 * 1024)
 	}
 
+	// Every goroutine started below runs on this child context: startup
+	// failures return through the deferred cancel instead of leaving
+	// hooks, savers and listeners running until the caller's ctx dies.
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
 	startedAt := time.Now()
 
 	logger, err := log.New(cfg.LogLevel)
@@ -90,17 +98,16 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	logger.Info("kcd daemon initializing", log.String("device_id", cfg.DeviceID))
 
 	if err := cfg.Validate(); err != nil {
-		logger.Fatal("invalid configuration", log.Error(err))
+		return fmt.Errorf("daemon: invalid configuration: %w", err)
 	}
 
-	// 1. TLS Certs (CN must match device ID for KDE Connect verification)
+	// CN must match device ID for KDE Connect verification.
 	certPair, err := cert.LoadOrGenerate(cfg.CertFile, cfg.KeyFile, cfg.DeviceID)
 	if err != nil {
 		return err
 	}
 	tlsCfg := cert.TLSConfig(certPair)
 
-	// 2. Event Bus & Device Registry
 	bus := events.NewBus(logger)
 	devices := device.NewRegistry(bus)
 
@@ -108,8 +115,10 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	// One-shot sweep of clipboard image temp files a crashed transfer left
+	// behind; they hold private clipboard content.
+	clipboard.SweepStaleImages(logger)
 
-	// 3. Plugin Registry
 	plugins := plugin.NewRegistry(logger)
 
 	var localCert *x509.Certificate
@@ -118,9 +127,31 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 
 	pairPlugin := setupPlugins(cfg, bus, tlsCfg, logger, devices, localCert, requestSave, plugins)
+	if runtime.GOOS == "darwin" {
+		if pl, ok := plugins.GetByName("SFTP"); ok {
+			if sftpPlugin, ok := pl.(*sftp.SftpPlugin); ok {
+				// Release stale native mounts off the startup path: a wedged
+				// mount can hold umount for seconds, and readiness must not
+				// wait on it. A mount request before cleanup finishes takes
+				// over its own device's mounts with a forced release.
+				go func() {
+					cleanup := sftpPlugin.CleanupStaleNativeMounts(ctx)
+					if len(cleanup.Released) > 0 {
+						logger.Info("sftp: released stale native mounts at startup", log.Int("count", len(cleanup.Released)))
+					}
+					for _, failure := range cleanup.Failed {
+						logger.Warn("sftp: stale native mount cleanup incomplete",
+							log.String("mount_point", failure.MountPoint),
+							log.Error(failure.Err),
+						)
+					}
+				}()
+			}
+		}
+	}
 	hooks.New(cfg.Hooks, bus, logger).Start(ctx)
 
-	// 4. Broadcast Controller (starts stopped — activated by `kcd pair`)
+	// Starts stopped; activated by `kcd pair`.
 	incomingCaps, outgoingCaps := plugins.Capabilities()
 
 	tcpListener, err := bindTCPListener(ctx, cfg, logger)
@@ -221,7 +252,6 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		}
 	}()
 
-	// 5. IPC Server
 	pairDialHook := makePairDialHook(ctx, env, pairPlugin)
 	handler := ipc.NewHandler(devices, plugins, bus)
 	registerPairRoutes(handler, cfg, devices, plugins, bus, saveDevices, sm.pruneThreshold, pairDialHook)
@@ -241,7 +271,6 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		}
 	}
 
-	// 6. Transport Layer
 	go runTransport(ctx, env, bc, tcpListener)
 	// A restart leaves paired Bluetooth devices offline; redial them instead
 	// of waiting for the phone to find us.
@@ -252,16 +281,22 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	watchConfigReload(ctx, cfg, devices, plugins, logger)
 
 	<-ctx.Done()
+	cancel() // stop transport/IPC/hooks before plugin teardown below
 	sm.wait()
 
 	logger.Info("kcd daemon shutting down")
 
 	// Release SFTP mounts before returning: graceful stops skip OnDisconnect,
 	// so mounts would stay live. Bounded well under TimeoutStopSec.
-	if pl, ok := plugins.GetByName("SFTP"); ok {
+	if pl, ok := plugin.Lookup[*sftp.SftpPlugin](plugins); ok {
 		unmountCtx, unmountCancel := context.WithTimeout(context.Background(), shutdownUnmountBudget)
-		pl.(*sftp.SftpPlugin).UnmountAll(unmountCtx)
+		pl.UnmountAll(unmountCtx)
 		unmountCancel()
+	}
+	// End live sessions before closing plugins so handlers are not running
+	// against torn-down plugin state during Close.
+	for _, dev := range devices.Connected() {
+		dev.Disconnect()
 	}
 	plugins.Close()
 

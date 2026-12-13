@@ -8,6 +8,16 @@ import (
 	"github.com/urfave/cli/v3"
 )
 
+// credentialsWaitMessage reports the daemon's configured credentials wait
+// instead of hardcoding the 20s default.
+func credentialsWaitMessage(cmd *cli.Command) string {
+	secs := 20
+	if cfg, err := loadConfig(cmd); err == nil && cfg.SFTP.CredentialsTimeoutSecs > 0 {
+		secs = cfg.SFTP.CredentialsTimeoutSecs
+	}
+	return fmt.Sprintf("Requesting SFTP credentials from phone (waiting up to %ds)…", secs)
+}
+
 // readOnlyOverride maps --ro/--no-ro onto the client pointer; both absent
 // stays nil (daemon default), never a quiet flip back to writable.
 func readOnlyOverride(cmd *cli.Command) *bool {
@@ -161,11 +171,11 @@ Uses the multiPaths/pathNames fields from the cached SFTP credentials.`,
 		},
 		{
 			Name:      "mount",
-			Usage:     "Request SFTP credentials from the phone, mount via sshfs, and open in file manager",
+			Usage:     "Request SFTP credentials from the phone, mount storage, and open it in the file manager",
 			ArgsUsage: "<device-id>",
 			Description: `Send a request, wait for the phone to respond with credentials,
-mount the filesystem via sshfs, and open it in the default file manager.
-Requires sshfs to be installed.`,
+mount the filesystem using the configured backend, and open it in the default
+file manager. The default backend is native WebDAV on macOS and sshfs elsewhere.`,
 			Flags: readOnlyFlags(),
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if cmd.NArg() < 1 {
@@ -175,7 +185,7 @@ Requires sshfs to be installed.`,
 				if err != nil {
 					return err
 				}
-				fmt.Println("Requesting SFTP credentials from phone (waiting up to 20s)…")
+				fmt.Println(credentialsWaitMessage(cmd))
 				path, err := cl.SftpMountLocal(cmd.Args().First(), readOnlyOverride(cmd))
 				if err != nil {
 					return err
@@ -188,7 +198,7 @@ Requires sshfs to be installed.`,
 			Name:      "unmount",
 			Usage:     "Unmount a previously mounted phone filesystem",
 			ArgsUsage: "<device-id>",
-			Description: `Unmount the sshfs mount for a device.
+			Description: `Unmount the mounted phone filesystem for a device.
 Safe to call even if already unmounted (returns error in that case).`,
 			Action: func(ctx context.Context, cmd *cli.Command) error {
 				if cmd.NArg() < 1 {
@@ -209,13 +219,14 @@ Safe to call even if already unmounted (returns error in that case).`,
 			Name:      "browse",
 			Usage:     "Request fresh credentials and browse or mount a storage volume",
 			ArgsUsage: "<device-id> [volume-index|volume-name|volume-path]",
+			Flags:     readOnlyFlags(),
 			Description: `Request fresh SFTP credentials from the phone and either list
 available volumes or mount a specific one.
 
 Without a volume argument, lists available volumes with their index, name, and path.
 
-With a volume argument (index, name, or path), mounts that volume via sshfs and
-opens it in the default file manager.
+With a volume argument (index, name, or path), mounts that volume using the
+configured backend and opens it in the default file manager.
 
 Examples:
   kcd sftp browse myphone
@@ -236,7 +247,7 @@ Examples:
 					volume = cmd.Args().Get(1)
 				}
 
-				fmt.Println("Requesting SFTP credentials from phone (waiting up to 20s)…")
+				fmt.Println(credentialsWaitMessage(cmd))
 				path, volumes, err := cl.SftpBrowse(cmd.Args().First(), volume, readOnlyOverride(cmd))
 				if err != nil {
 					return err

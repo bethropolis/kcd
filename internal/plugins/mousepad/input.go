@@ -2,23 +2,26 @@ package mousepad
 
 import (
 	"context"
-	"encoding/binary"
-	"errors"
-	"fmt"
+	"github.com/bethropolis/kcd/internal/log"
+	"github.com/bethropolis/kcd/internal/macinput"
 	"io"
-	"net"
-	"os"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
-
-	"github.com/bendahl/uinput"
-	"github.com/bethropolis/kcd/internal/log"
 )
 
 func (p *MousepadPlugin) handleMove(body MousepadBody) {
 	if body.Dx == 0 && body.Dy == 0 {
+		return
+	}
+	if p.useNative {
+		var err error
+		if body.Scroll {
+			err = macinput.Scroll(body.Dx, body.Dy)
+		} else {
+			err = macinput.MoveRelative(body.Dx, body.Dy, p.nativeLeftHeld.Load())
+		}
+		p.logNativeInputError(err)
 		return
 	}
 	if body.Scroll {
@@ -55,7 +58,10 @@ func (p *MousepadPlugin) handleMove(body MousepadBody) {
 }
 
 func (p *MousepadPlugin) handleEvent(body MousepadBody) {
-	// 1. Mouse Actions
+	if p.useNative {
+		p.handleNativeEvent(body)
+		return
+	}
 	if body.SingleClick {
 		if p.useUinput {
 			p.mouse.LeftClick()
@@ -94,6 +100,7 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		}
 	}
 	if body.SingleHold {
+		p.leftHeld.Store(true)
 		if p.useUinput {
 			p.mouse.LeftPress()
 		} else if p.useYdotool {
@@ -103,6 +110,7 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		}
 	}
 	if body.SingleRel {
+		p.leftHeld.Store(false)
 		if p.useUinput {
 			p.mouse.LeftRelease()
 		} else if p.useYdotool {
@@ -112,23 +120,21 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		}
 	}
 
-	// 2. Modifiers
 	if p.useUinput {
 		if body.Ctrl {
-			p.keyboard.KeyDown(uinput.KeyLeftctrl)
+			p.keyboard.KeyDown(keyLeftctrl)
 		}
 		if body.Alt {
-			p.keyboard.KeyDown(uinput.KeyLeftalt)
+			p.keyboard.KeyDown(keyLeftalt)
 		}
 		if body.Shift {
-			p.keyboard.KeyDown(uinput.KeyLeftshift)
+			p.keyboard.KeyDown(keyLeftshift)
 		}
 		if body.Super {
-			p.keyboard.KeyDown(uinput.KeyLeftmeta)
+			p.keyboard.KeyDown(keyLeftmeta)
 		}
 	}
 
-	// 3. Keys
 	if body.SpecialKey != 0 {
 		if p.useUinput {
 			ukey := mapUinputKey(body.SpecialKey)
@@ -163,20 +169,46 @@ func (p *MousepadPlugin) handleEvent(body MousepadBody) {
 		}
 	}
 
-	// 4. Release Modifiers
 	if p.useUinput {
 		if body.Super {
-			p.keyboard.KeyUp(uinput.KeyLeftmeta)
+			p.keyboard.KeyUp(keyLeftmeta)
 		}
 		if body.Shift {
-			p.keyboard.KeyUp(uinput.KeyLeftshift)
+			p.keyboard.KeyUp(keyLeftshift)
 		}
 		if body.Alt {
-			p.keyboard.KeyUp(uinput.KeyLeftalt)
+			p.keyboard.KeyUp(keyLeftalt)
 		}
 		if body.Ctrl {
-			p.keyboard.KeyUp(uinput.KeyLeftctrl)
+			p.keyboard.KeyUp(keyLeftctrl)
 		}
+	}
+}
+
+// releaseHeldButtons releases a left button left held by a peer that
+// disconnected (or a daemon shutting down) without SingleRel, on whichever
+// backend pressed it. Without this the host button stays down indefinitely
+// and later local clicks become drags.
+func (p *MousepadPlugin) releaseHeldButtons() {
+	if p.useNative {
+		if p.nativeLeftHeld.Load() {
+			if p.logNativeInputError(macinput.SetButton(macinput.ButtonLeft, false, 0)) {
+				p.nativeLeftHeld.Store(false)
+			}
+		}
+		return
+	}
+	if !p.leftHeld.Swap(false) {
+		return
+	}
+	if p.useUinput {
+		if p.mouse != nil {
+			p.mouse.LeftRelease()
+		}
+	} else if p.useYdotool {
+		p.execYdotool("click", "0x80")
+	} else {
+		p.execXdotool("mouseup", "1")
 	}
 }
 
@@ -279,67 +311,6 @@ func (p *MousepadPlugin) handleYdotoolMove(dx, dy float64) {
 	dxStr := strconv.FormatFloat(dx, 'f', 0, 64)
 	dyStr := strconv.FormatFloat(dy, 'f', 0, 64)
 	p.runCmd("ydotool", "mousemove", "-x", dxStr, "-y", dyStr)
-}
-
-const (
-	evSyn     = 0x00
-	evRel     = 0x02
-	relX      = 0x00
-	relY      = 0x01
-	synReport = 0
-)
-
-type linuxInputEvent struct {
-	Time  syscall.Timeval
-	Type  uint16
-	Code  uint16
-	Value int32
-}
-
-func findYdotoolSocket() string {
-	if s := os.Getenv("YDOTOOL_SOCKET"); s != "" {
-		return s
-	}
-	uid := os.Getuid()
-	userSock := fmt.Sprintf("/run/user/%d/.ydotool_socket", uid)
-	if _, err := os.Stat(userSock); err == nil {
-		return userSock
-	}
-	if _, err := os.Stat("/tmp/.ydotool_socket"); err == nil {
-		return "/tmp/.ydotool_socket"
-	}
-	return ""
-}
-
-func (p *MousepadPlugin) sendYdotoolSocketMove(dx, dy int32) error {
-	p.ydotoolMu.Lock()
-	defer p.ydotoolMu.Unlock()
-
-	if p.ydotoolConn == nil {
-		sock := findYdotoolSocket()
-		if sock == "" {
-			return errors.New("ydotool socket not found")
-		}
-		d := net.Dialer{Timeout: 500 * time.Millisecond}
-		conn, err := d.DialContext(p.ctx, "unix", sock)
-		if err != nil {
-			return err
-		}
-		p.ydotoolConn = conn
-	}
-
-	events := [3]linuxInputEvent{
-		{Type: evRel, Code: relX, Value: dx},
-		{Type: evRel, Code: relY, Value: dy},
-		{Type: evSyn, Code: synReport, Value: 0},
-	}
-
-	if err := binary.Write(p.ydotoolConn, binary.LittleEndian, events); err != nil {
-		_ = p.ydotoolConn.Close()
-		p.ydotoolConn = nil
-		return err
-	}
-	return nil
 }
 
 func (p *MousepadPlugin) runCmd(name string, arg ...string) {

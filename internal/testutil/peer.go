@@ -56,7 +56,6 @@ func (p *MockPeer) TryDial(serverAddr string) (net.Conn, error) {
 	if deviceID == "" {
 		deviceID = DefaultMockPeerID
 	}
-	// Send plaintext identity
 	identPkt, err := protocol.NewPacket(protocol.TypeIdentity, protocol.IdentityBody{
 		DeviceID:        deviceID,
 		DeviceName:      "Mock Peer",
@@ -84,14 +83,6 @@ func (p *MockPeer) TryDial(serverAddr string) (net.Conn, error) {
 		return nil, fmt.Errorf("mockpeer: tls handshake: %w", err)
 	}
 	return tlsConn, nil
-}
-
-// DialPipe returns a peer conn ready to use after exchanging identity on
-// serverConn, which the caller must handle in a goroutine.
-func (p *MockPeer) DialPipe() (peerConn net.Conn, serverConn net.Conn) {
-	p.t.Helper()
-	peerConn, serverConn = net.Pipe()
-	return peerConn, serverConn
 }
 
 // SendPacket writes a packet as newline-delimited JSON on conn.

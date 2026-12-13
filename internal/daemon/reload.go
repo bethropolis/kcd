@@ -19,6 +19,7 @@ func watchConfigReload(ctx context.Context, cfg *config.Config, devices *device.
 	sighupCh := make(chan os.Signal, 1)
 	signal.Notify(sighupCh, syscall.SIGHUP)
 	go func() {
+		defer signal.Stop(sighupCh)
 		for {
 			select {
 			case <-ctx.Done():

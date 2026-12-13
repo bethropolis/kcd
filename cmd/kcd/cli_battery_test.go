@@ -3,7 +3,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
+	"os"
+	"regexp"
 	"testing"
 	"time"
 
@@ -11,6 +12,8 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/termcolor"
+	"github.com/bethropolis/kcd/internal/testutil"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -19,7 +22,7 @@ import (
 func startBatteryStub(t *testing.T) *client.Client {
 	t.Helper()
 
-	sock := filepath.Join(t.TempDir(), "battery.sock")
+	sock := testutil.ShortTempDir(t) + "/battery.sock"
 	logger := log.NewTest(t)
 
 	devs := []device.DeviceInfo{
@@ -88,5 +91,38 @@ func TestBatteryJSONExplicitID(t *testing.T) {
 	out := runBatteryJSON(t, cl, "--json", "phone1")
 	if out["deviceId"] != "phone1" {
 		t.Errorf("deviceId = %v, want phone1", out["deviceId"])
+	}
+}
+
+func TestFormatBatteryLineColors(t *testing.T) {
+	off := termcolor.Palette{}
+	prev := termcolor.ModeNow()
+	termcolor.SetMode(termcolor.ModeAlways)
+	on := termcolor.For(os.Stdout)
+	termcolor.SetMode(prev)
+	strip := regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString
+
+	cases := []struct {
+		name     string
+		charge   int
+		charging bool
+		wantOff  string
+		wantOn   string
+	}{
+		{name: "low at threshold", charge: 15, wantOff: "Battery: 15% (discharging)\n", wantOn: "Battery: \x1b[33m15%\x1b[0m (discharging)\n"},
+		{name: "just above threshold", charge: 16, wantOff: "Battery: 16% (discharging)\n", wantOn: "Battery: 16% (discharging)\n"},
+		{name: "charging not low", charge: 77, charging: true, wantOff: "Battery: 77% (charging)\n", wantOn: "Battery: 77% (charging)\n"},
+	}
+	for _, tc := range cases {
+		if got := formatBatteryLine(off, tc.charge, tc.charging); got != tc.wantOff {
+			t.Errorf("%s off = %q, want %q", tc.name, got, tc.wantOff)
+		}
+		gotOn := formatBatteryLine(on, tc.charge, tc.charging)
+		if gotOn != tc.wantOn {
+			t.Errorf("%s on = %q, want %q", tc.name, gotOn, tc.wantOn)
+		}
+		if got := strip(gotOn, ""); got != tc.wantOff {
+			t.Errorf("%s stripped on = %q, want off %q", tc.name, got, tc.wantOff)
+		}
 	}
 }

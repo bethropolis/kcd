@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"time"
 
@@ -14,9 +15,9 @@ import (
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
-// bluetoothAvailable reports whether the BlueZ profile is registered. A
-// bluetoothd restart calls Release; the manager stays non-nil but cannot dial,
-// so callers must not let it suppress LAN fallback.
+// bluetoothAvailable reports whether the platform Bluetooth profile is
+// registered. A service restart calls Release; the manager stays non-nil but
+// cannot dial, so callers must not let it suppress LAN fallback.
 func (env *transportEnv) bluetoothAvailable() bool {
 	if env.bluetoothReady != nil {
 		return env.bluetoothReady()
@@ -77,19 +78,53 @@ func certificatePEM(der []byte) string {
 	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }
 
-// startBluetooth registers the BlueZ profile. A missing adapter or BlueZ must
-// not prevent the LAN transport from starting, so callers log and continue.
+// bluetoothManager is the daemon-facing subset of bluetooth.Manager. The
+// interface keeps startup retention and availability wiring testable without a
+// live platform backend.
+type bluetoothManager interface {
+	SetHandler(func(*bluetooth.Link))
+	SetAvailabilityHandler(func(bool))
+	Register(context.Context) error
+	Available() bool
+	Connect(context.Context, string) (*bluetooth.Link, error)
+	Status(context.Context) (bluetooth.Status, error)
+	Close() error
+}
+
+// newBluetoothManager is a seam for tests; production always constructs the
+// platform-backed manager.
+var newBluetoothManager = func(adapter string, settle, payloadIdle time.Duration, logger log.Logger) (bluetoothManager, error) {
+	return bluetooth.NewManager(adapter, settle, payloadIdle, logger)
+}
+
+// classifyBluetoothDialError is a seam so reconnect-policy tests can drive
+// typed dial classes without importing platform error packages.
+var classifyBluetoothDialError = bluetooth.ClassifyDialError
+
+// startBluetooth registers the platform Bluetooth profile. A missing adapter,
+// missing BlueZ, or an unsupported platform must not prevent the LAN transport
+// from starting, so callers log and continue.
 func startBluetooth(ctx context.Context, env *transportEnv, certificate string) error {
 	if !env.cfg.Bluetooth.Enabled {
 		return nil
 	}
-	mgr, err := bluetooth.NewManager(
+	mgr, err := newBluetoothManager(
 		env.cfg.Bluetooth.Adapter,
 		config.Duration(env.cfg.Bluetooth.SettleDelay),
 		config.Duration(env.cfg.Network.TransferIdleTimeout),
 		env.logger,
 	)
 	if err != nil {
+		// An unsupported platform is expected, not a startup failure. Report
+		// it once at info level and leave LAN untouched.
+		if errors.Is(err, bluetooth.ErrUnsupported) {
+			if env.cfg.Bluetooth.Adapter != "" {
+				env.logger.Warn("bluetooth: transport unsupported; configured adapter is ignored", log.Error(err))
+			} else {
+				env.logger.Info("bluetooth: transport unsupported on this platform", log.Error(err))
+			}
+			return nil
+		}
 		return err
 	}
 	incoming, outgoing := env.plugins.Capabilities()
@@ -103,9 +138,18 @@ func startBluetooth(ctx context.Context, env *transportEnv, certificate string) 
 	mgr.SetHandler(func(link *bluetooth.Link) {
 		env.handleBluetoothLink(ctx, link)
 	})
+	mgr.SetAvailabilityHandler(func(available bool) {
+		if !available {
+			env.logger.Debug("bluetooth: transport unavailable; LAN remains active")
+			return
+		}
+		env.logger.Info("bluetooth: transport available; resuming paired reconnects")
+		env.StartBluetoothReconnects(ctx)
+	})
 	if err := mgr.Register(ctx); err != nil {
-		env.bluetooth = nil
-		_ = mgr.Close()
+		// Keep the manager and its owner watcher alive. A later platform
+		// service return can register the profile and fire the availability
+		// callback without restarting the daemon.
 		return err
 	}
 	return nil
@@ -122,8 +166,9 @@ func (env *transportEnv) handleBluetoothLink(ctx context.Context, link *bluetoot
 	}
 }
 
-// DialBluetooth connects to a known BlueZ device and performs the identity
-// exchange. The caller owns the resulting device connection through the registry.
+// DialBluetooth connects to a known platform Bluetooth device and performs the
+// identity exchange. The caller owns the resulting device connection through
+// the registry.
 func (env *transportEnv) DialBluetooth(ctx context.Context, address, expectedPeerID string, manual bool) error {
 	if env.bluetooth == nil {
 		return fmt.Errorf("bluetooth transport is not enabled")
@@ -212,6 +257,7 @@ func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev 
 	warned := false
 	lastWarn := time.Time{}
 	lastCause := ""
+	lastAmbiguousCause := ""
 
 	logger.Info("bluetooth: starting auto-reconnect",
 		log.String("device_id", dev.ID()),
@@ -260,24 +306,67 @@ func (env *transportEnv) ReconnectBluetoothWithBackoff(ctx context.Context, dev 
 			log.Int("attempt", attempt+1))
 		if err := env.DialBluetooth(ctx, address, dev.ID(), false); err != nil {
 			cause := err.Error()
-			// Surface the first failure and any new cause at warn: a 65-minute
-			// outage must not need debug logging to explain itself.
-			if !warned || (cause != lastCause && time.Since(lastWarn) >= reconnectWarnInterval) {
-				logger.Warn("bluetooth: reconnect attempt failed",
+			switch classifyBluetoothDialError(err) {
+			case bluetooth.DialActionWaitAvailable:
+				// No dial can fix an unpaired device or a powered-off
+				// controller. Exit without consuming backoff: the
+				// deferred ReconnectDone frees the device and the
+				// availability handler (startBluetooth) restarts this
+				// loop when the transport returns.
+				logger.Warn("bluetooth: reconnect paused until Bluetooth is available",
 					log.String("device_id", dev.ID()),
 					log.String("address", address),
 					log.Int("attempt", attempt+1),
 					log.Duration("elapsed", time.Since(started)),
 					log.Error(err))
-				warned = true
-				lastWarn = time.Now()
-			} else {
+				return
+			case bluetooth.DialActionRetryLinkRefresh:
+				// The next dial refreshes the inherited link again, so
+				// this is an expected first-dial outcome, not an outage:
+				// keep it at debug instead of warning on every attempt.
 				logger.Debug("bluetooth: reconnect attempt failed",
 					log.String("device_id", dev.ID()),
 					log.Int("attempt", attempt+1),
 					log.Error(err))
+			case bluetooth.DialActionRetryAmbiguousService:
+				// The error text names both channels; warn once per
+				// distinct pair so the ambiguity is visible without a
+				// warning per attempt.
+				if cause != lastAmbiguousCause {
+					logger.Warn("bluetooth: reconnect attempt failed",
+						log.String("device_id", dev.ID()),
+						log.String("address", address),
+						log.Int("attempt", attempt+1),
+						log.Duration("elapsed", time.Since(started)),
+						log.Error(err))
+					lastAmbiguousCause = cause
+				} else {
+					logger.Debug("bluetooth: reconnect attempt failed",
+						log.String("device_id", dev.ID()),
+						log.Int("attempt", attempt+1),
+						log.Error(err))
+				}
+			default:
+				// Surface the first failure and any new cause at warn: a
+				// 65-minute outage must not need debug logging to
+				// explain itself.
+				if !warned || (cause != lastCause && time.Since(lastWarn) >= reconnectWarnInterval) {
+					logger.Warn("bluetooth: reconnect attempt failed",
+						log.String("device_id", dev.ID()),
+						log.String("address", address),
+						log.Int("attempt", attempt+1),
+						log.Duration("elapsed", time.Since(started)),
+						log.Error(err))
+					warned = true
+					lastWarn = time.Now()
+				} else {
+					logger.Debug("bluetooth: reconnect attempt failed",
+						log.String("device_id", dev.ID()),
+						log.Int("attempt", attempt+1),
+						log.Error(err))
+				}
+				lastCause = cause
 			}
-			lastCause = cause
 			attempt++
 			continue
 		}

@@ -34,6 +34,7 @@ type MPRISPlugin struct {
 	mu          sync.RWMutex
 	devices     map[string]device.Peer
 	dbus        *dbus.Conn
+	nativeMedia nativeMediaBackend
 
 	watchCancel     context.CancelFunc
 	watchCtx        context.Context
@@ -73,6 +74,8 @@ type MPRISPlugin struct {
 	callPausedPlayers []string // names of local players paused during a call
 
 	artCache *ArtCache
+	// artReceiveSem bounds concurrent inbound album-art receives.
+	artReceiveSem chan struct{}
 }
 
 type trackIdentity struct {
@@ -94,6 +97,7 @@ func NewMPRISPluginWithOptions(tlsConfig *tls.Config, bus *events.Bus, pauseMusi
 	dbusConn, err := dbus.ConnectSessionBus()
 	if err != nil {
 		logger.Warn("mpris: failed to connect to D-Bus session bus", log.Error(err))
+		dbusConn = nil
 	} else {
 		logger.Info("mpris: connected to D-Bus session bus")
 	}
@@ -119,11 +123,12 @@ func NewMPRISPluginWithOptions(tlsConfig *tls.Config, bus *events.Bus, pauseMusi
 		discoveryCancel:   make(map[string]context.CancelFunc),
 		callPausedPlayers: make([]string, 0),
 		artCache:          NewArtCache(logger, cacheDirs...),
+		artReceiveSem:     make(chan struct{}, 2),
 		reconcileCh:       make(chan struct{}, 1),
 		mprisCfg:          mprisCfg,
 	}
+	p.nativeMedia = newNativeMediaBackend()
 
-	// Start the watcher immediately (like C++ does in constructor).
 	// Devices are registered lazily as packets arrive.
 	watchCtx, cancel := context.WithCancel(context.Background())
 	p.watchCtx = watchCtx
@@ -135,8 +140,7 @@ func NewMPRISPluginWithOptions(tlsConfig *tls.Config, bus *events.Bus, pauseMusi
 	p.bus.OnSubscriberChange(p.syncRemotePoller)
 	p.syncRemotePoller()
 
-	// Subscribe to telephony events for pause-music-on-call.
-	if p.pauseMusic && p.dbus != nil {
+	if p.pauseMusic && (p.dbusConn() != nil || p.nativeMedia != nil) && bus != nil {
 		telephonyCtx, telephonyCancel := context.WithCancel(context.Background())
 		p.telephonyCancel = telephonyCancel
 		go p.watchTelephony(telephonyCtx)
@@ -168,6 +172,9 @@ func (p *MPRISPlugin) OutgoingTypes() []string {
 }
 
 func (p *MPRISPlugin) OnConnect(dev device.Peer) {
+	p.mu.Lock()
+	p.devices[dev.ID()] = dev
+	p.mu.Unlock()
 	p.logger.Info("mpris: device connected, requesting player list", log.String("device_id", dev.ID()))
 	p.requestReconcile()
 
@@ -191,6 +198,9 @@ func (p *MPRISPlugin) OnConnect(dev device.Peer) {
 	p.discoveryCancel[dev.ID()] = cancel
 	p.mu.Unlock()
 
+	if p.nativeMedia != nil {
+		go p.refreshNativePlayers(p.watchCtx)
+	}
 	go p.requestPlayerListUntilReady(ctx, dev)
 }
 
@@ -277,6 +287,15 @@ func (p *MPRISPlugin) clearStaleLocked(id string) {
 
 // Close stops the D-Bus watcher, telephony watcher and pollers so no callback
 // runs after daemon shutdown.
+// dbusConn returns the current D-Bus connection. The watcher swaps it on
+// reconnect, so readers must go through here (under mu) rather than the
+// field directly.
+func (p *MPRISPlugin) dbusConn() *dbus.Conn {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.dbus
+}
+
 func (p *MPRISPlugin) Close() error {
 	if p.watchCancel != nil {
 		p.watchCancel()
@@ -304,8 +323,8 @@ func (p *MPRISPlugin) Close() error {
 		delete(p.discoveryCancel, id)
 	}
 	p.mu.Unlock()
-	if p.dbus != nil {
-		return p.dbus.Close()
+	if conn := p.dbusConn(); conn != nil {
+		return conn.Close()
 	}
 	return nil
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"time"
 
@@ -21,7 +22,7 @@ import (
 
 func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol.Packet) error {
 	if pkt.Type == "kdeconnect.share.request.update" {
-		// Multi-file progress update from peer; per-file progress is tracked via sidechannel.
+		// Per-file progress is tracked via the side channel.
 		return nil
 	}
 	if p.cfg.Accept == "never" {
@@ -56,10 +57,12 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		if p.bus != nil {
 			p.bus.Publish(events.TypeShareURL, dev.ID(), map[string]string{"url": body.Url})
 		}
-		// Only http(s) may reach xdg-open (other schemes hit unrelated
+		// Only http(s) may reach the desktop opener (other schemes hit unrelated
 		// handlers); the URL event still emits either way.
 		if p.cfg.URLAction == "open" && isOpenableURL(body.Url) {
-			sysexec.RunAsync(p.Logger, "xdg-open", body.Url)
+			if err := sysexec.StartDetached(context.Background(), defaultOpenCommand(), body.Url); err != nil {
+				p.Logger.Debug("share: url open failed", log.Error(err))
+			}
 		} else {
 			p.Logger.Warn("share: refusing to open non-http(s) URL",
 				log.String("url", body.Url))
@@ -104,7 +107,31 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 	payloadPort := transferInfo.Port
 	expectedFP := cert.PinnedFingerprint(dev.PeerCert())
 
+	// Bound concurrent receives; checked before spawning so a flooding
+	// peer cannot stack goroutines and temp files without limit. The
+	// semaphore is lazily created for struct-literal plugins in tests.
+	p.mu.Lock()
+	if p.receiveSem == nil {
+		p.receiveSem = make(chan struct{}, maxConcurrentShareReceives)
+	}
+	sem := p.receiveSem
+	p.mu.Unlock()
+	select {
+	case sem <- struct{}{}:
+	default:
+		if createdPlaceholder {
+			_ = os.Remove(destPath)
+		}
+		return fmt.Errorf("share: too many concurrent receives")
+	}
+
+	recvCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), shareReceiveTimeout)
+	recvID := p.trackReceive(dev.ID(), cancel)
+
 	go func() {
+		defer cancel()
+		defer p.untrackReceive(dev.ID(), recvID)
+		defer func() { <-sem }()
 		defer debug.FreeOSMemory()
 
 		var onProgress func(int64, int64)
@@ -115,13 +142,13 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 
 		var err error
 		if hasPayloadLink {
-			_, err = payloadPeer.ReceivePayload(context.Background(), &transferInfo, payloadSize, destPath, transport.ReceiveOptions{
+			_, err = payloadPeer.ReceivePayload(recvCtx, &transferInfo, payloadSize, destPath, transport.ReceiveOptions{
 				MaxSize:     p.cfg.MaxFileSize,
 				OnProgress:  onProgress,
 				Sidechannel: p.sidechannel,
 			})
 		} else {
-			err = ReceiveSideChannel(context.Background(), remoteIP, payloadPort, payloadSize, destPath, p.TLSConfig, expectedFP, onProgress, p.Logger, p.sidechannel)
+			err = ReceiveSideChannel(recvCtx, remoteIP, payloadPort, payloadSize, destPath, p.TLSConfig, expectedFP, onProgress, p.Logger, p.sidechannel)
 		}
 		if err != nil {
 			if createdPlaceholder {
@@ -158,17 +185,30 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 				} else {
 					cmd := p.cfg.OpenCommand
 					if cmd == "" {
-						cmd = "xdg-open"
+						cmd = defaultOpenCommand()
 					}
 					absPath, err := filepath.Abs(destPath)
 					if err != nil {
 						absPath = destPath
 					}
-					sysexec.RunAsync(p.Logger, cmd, absPath)
+					if err := sysexec.StartDetached(context.Background(), cmd, absPath); err != nil {
+						p.Logger.Debug("share: auto-open failed", log.String("command", cmd), log.Error(err))
+					}
 				}
 			}
 		}
 	}()
 
 	return nil
+}
+
+func defaultOpenCommand() string {
+	return defaultOpenCommandFor(runtime.GOOS)
+}
+
+func defaultOpenCommandFor(goos string) string {
+	if goos == "darwin" {
+		return "open"
+	}
+	return "xdg-open"
 }

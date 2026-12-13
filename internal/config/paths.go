@@ -32,8 +32,6 @@ func (c *Config) expandPaths() {
 	c.KeyFile = expandUserPath(c.KeyFile)
 	c.SocketPath = expandUserPath(c.SocketPath)
 	c.StateDir = expandUserPath(c.StateDir)
-	c.CacheDir = expandUserPath(c.CacheDir)
-	c.RuntimeDir = expandUserPath(c.RuntimeDir)
 	c.DownloadDir = expandUserPath(c.DownloadDir)
 	c.IPC.ReadOnlySocket = expandUserPath(c.IPC.ReadOnlySocket)
 	c.Cache.SMSAttachmentsDir = expandUserPath(c.Cache.SMSAttachmentsDir)
@@ -41,9 +39,4 @@ func (c *Config) expandPaths() {
 	c.Cache.ContactsDir = expandUserPath(c.Cache.ContactsDir)
 	c.Notification.IconCacheDir = expandUserPath(c.Notification.IconCacheDir)
 	c.SFTP.MountDir = expandUserPath(c.SFTP.MountDir)
-	c.Backends.SoundFile = expandUserPath(c.Backends.SoundFile)
-	for id, dev := range c.Devices {
-		dev.DownloadDir = expandUserPath(dev.DownloadDir)
-		c.Devices[id] = dev
-	}
 }

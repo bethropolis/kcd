@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"runtime"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/protocol"
@@ -129,79 +130,21 @@ type PluginConfig struct {
 	Digitizer          bool `toml:"digitizer"`
 }
 
-// BackendsConfig defines external desktop tools as argv templates.
+// BackendsConfig selects external desktop tool backends. Only Notify is
+// wired today; the former lock/clipboard/volume/sound template keys were
+// removed rather than left as validated-but-inert settings.
 type BackendsConfig struct {
-	LockCommand   []string `toml:"lock_command"`
-	UnlockCommand []string `toml:"unlock_command"`
-	ClipboardGet  []string `toml:"clipboard_get"`
-	ClipboardSet  []string `toml:"clipboard_set"`
-	Volume        string   `toml:"volume"`
-	Notify        string   `toml:"notify"`
-	SoundCommand  []string `toml:"sound_command"`
-	SoundFile     string   `toml:"sound_file"`
+	Notify string `toml:"notify"`
 }
 
 // Defaults fills backend selectors without overriding command templates.
 func (c *BackendsConfig) Defaults() {
-	c.Volume = "auto"
 	c.Notify = "auto"
-}
-
-// PopupsConfig controls desktop popup delivery independently of event flow.
-type PopupsConfig struct {
-	Enabled       bool   `toml:"enabled"`
-	Backend       string `toml:"backend"`
-	AppName       string `toml:"app_name"`
-	Battery       bool   `toml:"battery"`
-	Ping          bool   `toml:"ping"`
-	Telephony     bool   `toml:"telephony"`
-	SMS           bool   `toml:"sms"`
-	Notifications bool   `toml:"notifications"`
-	RunCommand    bool   `toml:"runcommand"`
-}
-
-// Defaults enables the existing popup behavior for every source.
-func (c *PopupsConfig) Defaults() {
-	c.Enabled = true
-	c.Backend = "auto"
-	c.Battery = true
-	c.Ping = true
-	c.Telephony = true
-	c.SMS = true
-	c.Notifications = true
-	c.RunCommand = true
-}
-
-// Allows reports whether a popup source is enabled by the popup policy.
-func (c PopupsConfig) Allows(source string) bool {
-	if !c.Enabled {
-		return false
-	}
-	switch source {
-	case "battery":
-		return c.Battery
-	case "ping":
-		return c.Ping
-	case "telephony":
-		return c.Telephony
-	case "sms":
-		return c.SMS
-	case "notification":
-		return c.Notifications
-	case "runcommand":
-		return c.RunCommand
-	default:
-		return true
-	}
 }
 
 // DeviceConfig restricts globally enabled features for one paired device.
 type DeviceConfig struct {
-	Alias         string             `toml:"alias"`
-	DownloadDir   string             `toml:"download_dir"`
-	Plugins       map[string]bool    `toml:"plugins"`
-	Notifications NotificationConfig `toml:"notifications"`
-	Commands      map[string]string  `toml:"commands"`
+	Plugins map[string]bool `toml:"plugins"`
 }
 
 type BatteryConfig struct {
@@ -253,6 +196,7 @@ type ShareConfig struct {
 }
 
 type SFTPConfig struct {
+	Backend                string       `toml:"backend"`
 	MountDir               string       `toml:"mount_dir"`
 	CredentialsTimeoutSecs int          `toml:"credentials_timeout_secs"`
 	CredentialsTimeout     FlexDuration `toml:"credentials_timeout" json:"-"`
@@ -262,8 +206,8 @@ type SFTPConfig struct {
 	AutoOpen               bool         `toml:"auto_open"`
 	OpenCommand            string       `toml:"open_command"`
 	ExtraSshfsOpts         []string     `toml:"extra_sshfs_opts"`
-	// ReadOnly mounts the device's filesystem read-only by default. --ro on a
-	// single mount request overrides this either way.
+	// ReadOnly defaults to true on macOS until writable phone mounts pass device
+	// testing. Linux keeps its previous writable default; --ro can override it.
 	ReadOnly bool `toml:"read_only"`
 }
 
@@ -279,10 +223,14 @@ type PairingConfig struct {
 	IntentTTL      string       `toml:"intent_ttl"`
 	ListenTimeout  string       `toml:"listen_timeout"`
 	AcceptRequests string       `toml:"accept_requests" json:"-"`
-	AskFallback    string       `toml:"ask_fallback" json:"-"`
 }
 
 type MousepadConfig struct {
+	Backend string `toml:"backend"`
+}
+
+// PresenterConfig selects the desktop input backend for the presenter pointer.
+type PresenterConfig struct {
 	Backend string `toml:"backend"`
 }
 
@@ -357,19 +305,32 @@ func (c *ShareConfig) Defaults() {
 	c.PortMin = protocol.DefaultSidechannelPortMin
 	c.PortMax = protocol.DefaultSidechannelPortMax
 	c.AcceptTimeoutSecs = 120
-	c.OpenCommand = "xdg-open"
+	c.OpenCommand = defaultOpener()
 	c.Accept = "always"
 	c.TextAction = "clipboard"
 	c.URLAction = "open"
 }
 
 func (c *SFTPConfig) Defaults() {
+	c.Backend = "auto"
 	c.MountDir = DefaultMountDir()
 	c.CredentialsTimeoutSecs = 20
 	c.KeepaliveIntervalSecs = 15
 	c.KeepaliveCount = 3
 	c.AutoOpen = true
-	c.OpenCommand = "xdg-open"
+	c.OpenCommand = defaultOpener()
+	c.ReadOnly = defaultSFTPReadOnly(runtime.GOOS)
+}
+
+func defaultSFTPReadOnly(goos string) bool { return goos == "darwin" }
+
+func defaultOpener() string { return defaultOpenerFor(runtime.GOOS) }
+
+func defaultOpenerFor(goos string) string {
+	if goos == "darwin" {
+		return "open"
+	}
+	return "xdg-open"
 }
 
 func (c *PingConfig) Defaults() {
@@ -382,11 +343,15 @@ func (c *PairingConfig) Defaults() {
 	c.TimeoutSecs = 30
 	c.IntentTTL = "5m"
 	c.ListenTimeout = "60s"
-	c.AcceptRequests = "ask"
-	c.AskFallback = "reject"
+	c.AcceptRequests = "auto"
 }
 
 func (c *MousepadConfig) Defaults() {
+	c.Backend = "auto"
+}
+
+// Defaults selects native presenter input where available.
+func (c *PresenterConfig) Defaults() {
 	c.Backend = "auto"
 }
 

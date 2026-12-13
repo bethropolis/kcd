@@ -98,7 +98,7 @@ func (d *Device) Info() DeviceInfo {
 	info := DeviceInfo{
 		ID:               d.ID(),
 		Name:             d.Name(),
-		Type:             d.Type,
+		Type:             d.Type(),
 		State:            d.State(),
 		CertFP:           d.CertFingerprint(),
 		LastSeen:         d.LastSeen(),

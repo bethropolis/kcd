@@ -4,11 +4,15 @@ import (
 	"context"
 	"strconv"
 	"strings"
-	"time"
+
+	"github.com/bethropolis/kcd/internal/desktop/notify"
 )
 
 // closeNotification closes a previously-shown desktop popup by id.
 func (p *NotificationPlugin) closeNotification(desktopID string) {
+	if p.goos == "darwin" {
+		return
+	}
 	go func() {
 		_ = p.newExec(context.Background(), "gdbus", "call", "--session",
 			"--dest", "org.freedesktop.Notifications",
@@ -23,7 +27,7 @@ func (p *NotificationPlugin) closeNotification(desktopID string) {
 func (p *NotificationPlugin) sendDesktopNotification(devID, appName, id, title, text, iconPath string) {
 	backend := p.backend
 	if backend == "" || backend == "auto" {
-		backend = "notify-send"
+		backend = notificationBackend(p.goos)
 	}
 	if backend == "none" {
 		return
@@ -52,6 +56,11 @@ func (p *NotificationPlugin) sendDesktopNotification(devID, appName, id, title, 
 			iconArg = "smartphone"
 		}
 	}
+	if backend == "osascript" {
+		command, args := notify.Command("darwin", notify.Message{Title: title, Body: text})
+		_, _ = p.newExec(context.Background(), command, args...).Output()
+		return
+	}
 	args = append(args, "-i", iconArg, "-h", groupHint)
 
 	if p.canCloseNotifs && id != "" {
@@ -61,13 +70,9 @@ func (p *NotificationPlugin) sendDesktopNotification(devID, appName, id, title, 
 			key := p.notifKey(devID, id)
 			// Cancel-grace: if a cancel was deferred for this key, drop it so
 			// the popup is updated in place rather than closed and re-opened.
-			if t, ok := p.pendingCloses.LoadAndDelete(key); ok {
-				t.(*time.Timer).Stop()
-			}
-			if prevID, ok := p.notifIDs.Load(key); ok {
-				if s, ok := prevID.(string); ok && s != "" {
-					args = append(args, "-r", s)
-				}
+			p.stopPendingClose(key)
+			if prevID, ok := p.notifIDFor(key); ok && prevID != "" {
+				args = append(args, "-r", prevID)
 			}
 		}
 		// "--" ends option parsing so a phone title/body starting with '-'
@@ -85,7 +90,14 @@ func (p *NotificationPlugin) sendDesktopNotification(devID, appName, id, title, 
 	out, err := p.newExec(context.Background(), command, args...).Output()
 	if err == nil && p.canCloseNotifs && id != "" {
 		if desktopID := strings.TrimSpace(string(out)); desktopID != "" {
-			p.notifIDs.Store(p.notifKey(devID, id), desktopID)
+			p.storeNotifID(p.notifKey(devID, id), desktopID)
 		}
 	}
+}
+
+func notificationBackend(goos string) string {
+	if goos == "darwin" {
+		return "osascript"
+	}
+	return "notify-send"
 }

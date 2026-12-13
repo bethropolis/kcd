@@ -12,6 +12,7 @@ import (
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/plugins/contacts"
 	"github.com/bethropolis/kcd/internal/plugins/pair"
+	"github.com/bethropolis/kcd/internal/plugins/sftp"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
 
@@ -87,7 +88,6 @@ func (h *pairHandler) handlePair(payload []byte) ipc.Response {
 		}
 		return ipc.Response{OK: true}
 	}
-
 	if pairPl, ok := plugin.Lookup[*pair.PairPlugin](h.plugins); ok && pairPl != nil {
 		state := dev.State()
 		if state == device.StatePairRequestedByPeer {
@@ -107,7 +107,6 @@ func (h *pairHandler) handlePair(payload []byte) ipc.Response {
 		return ipc.Response{OK: true}
 	}
 
-	// No pair plugin registered; send the bare packet.
 	pkt, _ := protocol.NewPairPacket(protocol.PairAccept, 0)
 	if err := dev.Send(pkt); err != nil {
 		return ipc.Response{OK: false, Error: "failed to send pair packet"}
@@ -131,6 +130,14 @@ func (h *pairHandler) handleUnpair(payload []byte) ipc.Response {
 	if !ok {
 		return ipc.Err(ipc.CodeDeviceNotFound, "device not found", map[string]string{"deviceId": p.DeviceID})
 	}
+	if sftpPlugin, exists := plugin.Lookup[*sftp.SftpPlugin](h.plugins); exists && sftpPlugin != nil {
+		if err := sftpPlugin.UnmountIfMounted(p.DeviceID); err != nil {
+			return ipc.Response{OK: false, Error: "failed to release SFTP mount: " + err.Error()}
+		}
+		if err := sftpPlugin.ForgetDevice(p.DeviceID); err != nil {
+			return ipc.Response{OK: false, Error: "failed to reset SFTP host-key trust: " + err.Error()}
+		}
+	}
 
 	if pairPl, ok := plugin.Lookup[*pair.PairPlugin](h.plugins); ok && pairPl != nil {
 		if err := pairPl.Unpair(dev); err != nil {
@@ -141,7 +148,6 @@ func (h *pairHandler) handleUnpair(payload []byte) ipc.Response {
 		return ipc.Response{OK: true}
 	}
 
-	// Fallback
 	pkt, _ := protocol.NewPairPacket(protocol.PairReject, 0)
 	_ = dev.Send(pkt)
 	dev.Disconnect()
@@ -200,7 +206,7 @@ func (h *pairHandler) handlePairListen() ipc.Response {
 		}
 		return h.pairListenResult(dev, vKey)
 	case <-time.After(timeout):
-		return ipc.Response{OK: false, Error: fmt.Sprintf("timed out waiting for pair request (%s)", timeout)}
+		return ipc.Err(ipc.CodeTimeout, fmt.Sprintf("timed out waiting for pair request (%s)", timeout), nil)
 	}
 }
 

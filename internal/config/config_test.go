@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -14,6 +15,12 @@ import (
 
 func TestDefaults(t *testing.T) {
 	cfg := Defaults()
+	if cfg.SFTP.Backend != "auto" {
+		t.Fatalf("SFTP backend default = %q, want auto", cfg.SFTP.Backend)
+	}
+	if cfg.SFTP.ReadOnly != defaultSFTPReadOnly(runtime.GOOS) {
+		t.Fatalf("SFTP read-only default = %v for %s", cfg.SFTP.ReadOnly, runtime.GOOS)
+	}
 	if err := cfg.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +49,94 @@ func TestDefaults(t *testing.T) {
 	}
 }
 
+func TestSFTPBackendValidation(t *testing.T) {
+	for _, backend := range []string{"auto", "native", "sshfs"} {
+		t.Run(backend, func(t *testing.T) {
+			cfg := Defaults()
+			cfg.SFTP.Backend = backend
+			if err := cfg.Validate(); err != nil {
+				t.Fatalf("Validate() rejected backend %q: %v", backend, err)
+			}
+		})
+	}
+	cfg := Defaults()
+	cfg.SFTP.Backend = "fuse"
+	if err := cfg.Validate(); err == nil || !strings.Contains(err.Error(), "invalid sftp backend") {
+		t.Fatalf("Validate() error = %v, want invalid SFTP backend", err)
+	}
+}
+
+func TestSFTPReadOnlyDefaultPreservesPlatformBehavior(t *testing.T) {
+	for _, tc := range []struct {
+		goos string
+		want bool
+	}{
+		{goos: "darwin", want: true},
+		{goos: "linux", want: false},
+	} {
+		t.Run(tc.goos, func(t *testing.T) {
+			if got := defaultSFTPReadOnly(tc.goos); got != tc.want {
+				t.Fatalf("defaultSFTPReadOnly(%q) = %v, want %v", tc.goos, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestValidateNotifyBackendIsOSAware(t *testing.T) {
+	if err := validateNotifyBackend("darwin", "osascript"); err != nil {
+		t.Fatalf("darwin osascript rejected: %v", err)
+	}
+	if err := validateNotifyBackend("linux", "notify-send"); err != nil {
+		t.Fatalf("linux notify-send rejected: %v", err)
+	}
+	if err := validateNotifyBackend("linux", "osascript"); err == nil {
+		t.Fatal("osascript accepted on linux")
+	}
+	if err := validateNotifyBackend("darwin", "notify-send"); err == nil {
+		t.Fatal("notify-send accepted on darwin")
+	}
+	if err := validateNotifyBackend("linux", "bogus"); err == nil {
+		t.Fatal("bogus backend accepted")
+	}
+}
+
+func TestValidateRejectsRemovedAskPrompts(t *testing.T) {
+	cfg := Defaults()
+	cfg.Share.Accept = "ask"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("share.accept=ask accepted after prompts removal")
+	}
+	cfg = Defaults()
+	cfg.Pairing.AcceptRequests = "ask"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("pairing.accept_requests=ask accepted after prompts removal")
+	}
+	// The new defaults validate cleanly.
+	cfg = Defaults()
+	if cfg.Pairing.AcceptRequests != "auto" {
+		t.Fatalf("pairing accept default = %q, want auto", cfg.Pairing.AcceptRequests)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("defaults rejected: %v", err)
+	}
+}
+
+func TestValidateRejectsHookPlaceholderExecutable(t *testing.T) {
+	cfg := Defaults()
+	cfg.Hooks = map[string]HookConfig{
+		"battery.threshold": {Command: []string{"{payload.cmd}", "arg"}},
+	}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected placeholder executable to be rejected")
+	}
+	cfg.Hooks = map[string]HookConfig{
+		"battery.threshold": {Command: []string{"notify-send", "{payload.title}"}},
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("Validate rejected placeholder in argument: %v", err)
+	}
+}
+
 func TestValidateRejectsNameThatSanitizesEmpty(t *testing.T) {
 	cfg := Defaults()
 	cfg.DeviceName = "!!!"
@@ -65,7 +160,7 @@ func TestLoadDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if cfg.ConfigVersion != 1 || cfg.Network != Defaults().Network || cfg.Pairing.IntentTTL != "5m" || cfg.ConfigPath == "" {
+		if cfg.Network != Defaults().Network || cfg.Pairing.IntentTTL != "5m" || cfg.ConfigPath == "" {
 			t.Fatal("omitted fields did not retain defaults")
 		}
 	}
@@ -154,6 +249,46 @@ func TestLoadDropInsOverrideLexicallyAndMergeMaps(t *testing.T) {
 	}
 }
 
+func TestLoadLegacyRemovedKeysSilentAndAskMigrated(t *testing.T) {
+	cfg, err := loadTOML(t, `
+config_version = 1
+cache_dir = "/tmp/cache"
+[popups]
+enabled = true
+[backends]
+sound_file = "x.wav"
+[share]
+accept = "ask"
+[pairing]
+accept_requests = "ask"
+ask_fallback = "reject"
+[devices.abc123]
+alias = "Phone"
+commands = { saludo = "echo hi" }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Share.Accept != "auto" {
+		t.Fatalf("share accept = %q, want migrated auto", cfg.Share.Accept)
+	}
+	if cfg.Pairing.AcceptRequests != "auto" {
+		t.Fatalf("pairing accept_requests = %q, want migrated auto", cfg.Pairing.AcceptRequests)
+	}
+	askWarnings := 0
+	for _, warning := range cfg.Warnings {
+		if strings.Contains(warning, "unknown config key") {
+			t.Fatalf("legacy removed key warned: %q", warning)
+		}
+		if strings.Contains(warning, "\"ask\"") {
+			askWarnings++
+		}
+	}
+	if askWarnings != 2 {
+		t.Fatalf("ask migration warnings = %d, want 2 (warnings %#v)", askWarnings, cfg.Warnings)
+	}
+}
+
 func TestLoadReportsUnknownKeysWithSuggestion(t *testing.T) {
 	cfg, err := loadTOML(t, "notification_plugn = true\n")
 	if err != nil {
@@ -235,13 +370,11 @@ func fileMode(t *testing.T, path string) os.FileMode {
 	return info.Mode().Perm()
 }
 
-func TestConfigVersionIsOptionalAndNonRejecting(t *testing.T) {
-	cfg, err := loadTOML(t, "config_version = 42\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.ConfigVersion != 42 {
-		t.Fatalf("config_version = %d, want 42", cfg.ConfigVersion)
+// The config_version key was removed (it never gated anything); old files
+// carrying it must still load, with the key silently ignored.
+func TestRemovedConfigVersionKeyStillLoads(t *testing.T) {
+	if _, err := loadTOML(t, "config_version = 42\n"); err != nil {
+		t.Fatalf("legacy config_version key rejected: %v", err)
 	}
 }
 

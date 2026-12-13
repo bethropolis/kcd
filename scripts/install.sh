@@ -67,6 +67,10 @@ NAUTILUS_EXT_DIR="${HOME}/.local/share/nautilus-python/extensions"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
+if [[ "$(uname -s)" == "Darwin" ]]; then
+  exec "${SCRIPT_DIR}/install-macos.sh" "$@"
+fi
+
 # ── Prerequisites ─────────────────────────────────────────────────────────────
 step "Checking prerequisites"
 
@@ -75,7 +79,7 @@ command -v go >/dev/null 2>&1 \
 
 GO_VERSION="$(go version | awk '{print $3}' | tr -d 'go')"
 REQUIRED_MAJOR=1
-REQUIRED_MINOR=25
+REQUIRED_MINOR=26
 IFS='.' read -r MAJOR MINOR _ <<< "$GO_VERSION"
 if (( MAJOR < REQUIRED_MAJOR || (MAJOR == REQUIRED_MAJOR && MINOR < REQUIRED_MINOR) )); then
   die "Go ${GO_VERSION} is too old. kcd requires Go ${REQUIRED_MAJOR}.${REQUIRED_MINOR}+."

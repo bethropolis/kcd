@@ -24,7 +24,7 @@ func NewSystemVolumePlugin(bus *events.Bus, logger log.Logger, backends ...*audi
 		p.audio = audio.New(nil)
 	}
 	if !p.audio.Available() {
-		p.logger.Warn("systemvolume: no audio backend found (wpctl or pactl required)")
+		p.logger.Warn("systemvolume: no audio backend found (wpctl, pactl, or osascript required)")
 	}
 	return p
 }
@@ -41,7 +41,11 @@ func (p *SystemVolumePlugin) OnConnect(dev device.Peer) {
 		return
 	}
 	go func() {
-		sinks := p.getSinks()
+		sinks, err := p.getSinks()
+		if err != nil {
+			p.logger.Warn("systemvolume: failed to read sinks", log.Error(err))
+			return
+		}
 		pkt, err := protocol.NewPacket("kdeconnect.systemvolume", sinkListBody{SinkList: sinks})
 		if err != nil {
 			return

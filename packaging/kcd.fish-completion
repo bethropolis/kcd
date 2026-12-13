@@ -51,6 +51,9 @@ complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -l log-level -d 'Log level' -r \
     -a 'debug\tVerbose info\twarn\tWarnings only\terror\tErrors only\tquiet\tSilent'
+complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
+    -l color -d 'Colored output' -r \
+    -a 'auto\tAutomatic\talways\tAlways color\tnever\tNever color'
 
 # ---------------------------------------------------------------------------
 # Top-level subcommands
@@ -119,6 +122,8 @@ complete -c kcd -n "__fish_seen_subcommand_from devices" \
     -l connected -d 'Only show paired devices (including offline)'
 complete -c kcd -n "__fish_seen_subcommand_from devices" \
     -l bluetooth -d 'Only show devices using Bluetooth'
+complete -c kcd -n "__fish_seen_subcommand_from devices" \
+    -l os-bonds -d 'List OS-bonded Bluetooth devices from the daemon'
 
 # ---------------------------------------------------------------------------
 # connect  <ip-or-bluetooth-address>

@@ -269,7 +269,7 @@ func TestReconnectUnpairExitsParkedLoop(t *testing.T) {
 // live listener address, and the poked loop must dial the sighted
 // address — not keep redialling the stale spawn target.
 func TestReconnectFollowsSightedAddress(t *testing.T) {
-	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.2:0")
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -297,10 +297,10 @@ func TestReconnectFollowsSightedAddress(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	// Spawn target is dead (refused): only the sighted address can answer.
-	go testReconnectWithBackoff(ctx, dev, net.ParseIP("127.0.0.1"), identity, opts)
+	go testReconnectWithBackoff(ctx, dev, net.ParseIP("192.0.2.1"), identity, opts)
 
 	time.Sleep(100 * time.Millisecond) // let the loop park on the timer
-	dev.NoteSighting(net.ParseIP("127.0.0.2"))
+	dev.NoteSighting(net.ParseIP("127.0.0.1"))
 	dev.PokeReconnect()
 
 	deadline := time.Now().Add(5 * time.Second)

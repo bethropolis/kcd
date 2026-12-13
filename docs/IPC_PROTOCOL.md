@@ -21,9 +21,8 @@ daemon without importing Go packages.
 - **Framing:** Newline-delimited JSON (NDJSON). Every message is a single JSON
   object terminated by `\n`. The daemon reads one line per request from its
   `bufio.Scanner`.
-- **Max request payload:** No explicit limit (scanner reads a single line; Unix
-  socket buffer is the practical bound). Do not send payloads exceeding ~1 MiB
-  over IPC; use the side-channel TLS port for file transfers instead.
+- **Max request payload:** 1 MiB. Larger request lines are rejected. Use the
+  side-channel TLS port for file transfers instead.
 
 Sending `hello` with `{"keepAlive":true}` keeps the socket open. Each request
 may include an `id` (string or number), which is echoed in its response.
@@ -67,9 +66,8 @@ change between releases. Do not parse it programmatically beyond logging.
 ```
 
 Stable codes include `invalid_payload`, `unknown_command`,
-`device_not_found`, `device_not_connected`, `device_not_paired`,
-`plugin_disabled`, `plugin_disabled_for_device`, `timeout`, `busy`,
-`not_supported`, `permission_denied`, and `internal`.
+`device_not_found`, `plugin_disabled`, `plugin_disabled_for_device`,
+`timeout`, `not_supported`, `permission_denied`, and `internal`.
 
 ---
 
@@ -82,17 +80,16 @@ retained events after that sequence before continuing live delivery. If the
 sequence is older than the replay window, it emits `stream.gap`; clients must
 request a fresh snapshot. Events include a monotonic `seq` field.
 
-The additive `config_get`, `config_schema`, and `reload` commands expose
-effective settings, supported setting metadata, and reload status to local
-clients.
+The additive `config_get` and `config_schema` commands expose effective
+settings and supported setting metadata to local clients. Configuration is
+edited in `kcd.toml`; SIGHUP reloads commands, notification filters and log
+level.
 
 Machine-readable definitions are checked in at
 `docs/schema/ipc.schema.json` and `docs/schema/events.schema.json`.
 
-`prompt` events are opt-in. Clients resolve them with `prompt_respond` using
-the `promptId` and one of the advertised choices. A read-only IPC socket, when
-configured by an embedding daemon, permits only inspection commands and
-non-opt-in watch events.
+A read-only IPC socket, when configured by an embedding daemon, permits
+only inspection commands and non-opt-in watch events.
 
 ### 3.1 Built-in Commands (handler.go)
 
@@ -126,9 +123,9 @@ Negotiate protocol capabilities and keepalive on a new or persistent IPC connect
   "data": {
     "apiVersion": 2,
     "daemonVersion": "2.0.0",
-    "commands": ["battery", "config_get", "config_schema", "config_set", "devices", "hello", "pair", "reload", "status", "watch"],
+    "commands": ["battery", "config_get", "config_schema", "devices", "hello", "pair", "status", "watch"],
     "events": ["battery.threshold", "battery.update", "device.connected", "notification"],
-    "optInEvents": ["sms.incoming", "sms.attachment"],
+    "optInEvents": ["sms.incoming", "sms.attachment", "notification", "telephony.ringing", "telephony.missed", "telephony.talking", "telephony.canceled", "runcommand.output", "share.text", "share.url", "pair.requested"],
     "plugins": {
       "Battery": true,
       "Clipboard": true,
@@ -151,7 +148,7 @@ Negotiate protocol capabilities and keepalive on a new or persistent IPC connect
       "SystemVolume": true,
       "Telephony": true
     },
-    "features": ["errorCodes", "keepAlive", "watchResume", "prompts", "config", "schemas"]
+    "features": ["errorCodes", "keepAlive", "watchResume", "config", "schemas", "watchHandles"]
   }
 }
 ```
@@ -192,6 +189,7 @@ Fields:
 | `cert_fp` | string | Not populated in this response (empty) |
 | `last_seen` | string (RFC3339) | Last time the device was seen (announcement or connection) |
 | `connected` | bool | Whether the device currently has an active TCP connection. Note: `connected: true` alone does **not** mean usable — a stranger on the LAN can hold a raw connection while `state` is `UNPAIRED`. Clients must check `state == "PAIRED"` before sending commands or auto-selecting a device. |
+| `connectedSince` | integer (optional) | Unix nanoseconds when the current uninterrupted connection began. Omitted while disconnected; clients can use it to order simultaneous connected devices consistently. |
 | `battery` | object (optional) | `{"charge": 85, "charging": true, "batteryAgeMs": 1234}` — cached battery state; absent when the device never reported |
 | `media` | object (optional) | Cached `NowPlaying` plus `mediaAgeMs` (ms since the phone reported); absent when the device never reported media |
 | `signal` | object (optional) | Cached connectivity report (`{"signalStrengths": {...}}`); absent when never reported |
@@ -286,6 +284,66 @@ Send a ping packet to a device.
 
 ### 3.2 Plugin Commands (registered via `handler.Register`)
 
+#### `bluetooth_status`
+
+Return the daemon-owned Bluetooth transport snapshot. The daemon owns platform
+state because on macOS Bluetooth permission belongs to the daemon process, not
+to a CLI or client process. The command is an on-demand read: it never scans,
+starts a timer, or publishes an event.
+
+**Request payload:** none
+
+**Response data:** `BluetoothStatusResponse`
+
+```json
+{
+  "ok": true,
+  "data": {
+    "enabled": true,
+    "available": true,
+    "backend": "BlueZ",
+    "powerOn": true,
+    "devices": [
+      {
+        "address": "AA:BB:CC:DD:EE:FF",
+        "name": "Pixel 9",
+        "paired": true,
+        "connected": true
+      }
+    ]
+  }
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `enabled` | bool | Mirrors `[bluetooth] enabled` |
+| `available` | bool | Whether the platform profile is currently registered |
+| `backend` | string | `"BlueZ"`, `"IOBluetooth"`, or `"unsupported"` |
+| `powerOn` | bool | Measured controller power, never inferred from config |
+| `devices` | array | OS-bonded devices, sorted by address |
+| `note` | string (optional) | Why a disabled or unavailable transport has no devices |
+| `error` | string (optional) | Transport error detail when one is available |
+| `lastDialError` | string (optional, additive) | Class label of the most recent failed Bluetooth dial, e.g. `"timeout"`, `"not_paired"`, `"not_power_on"`, `"link_refresh"`, `"ambiguous_service"`, `"unsupported"`, `"closed"`, `"canceled"`, or `"failed"`. Omitted when no dial has failed since the last successful one. Never raw error text, so it contains no addresses or error messages |
+
+Each `devices` entry has `address`, `name`, `paired`, and `connected`. `paired`
+is the OS Bluetooth bond; it is separate from KDE Connect pairing and does not
+mean the peer is trusted by kcd. `connected` is the OS link state, not a KCD
+session. A device may also carry `linkOwned` (bool, optional, additive): when
+present and true, the daemon opened the ACL link (or successfully dialled over
+it) rather than inheriting a link opened by another client. It is omitted when
+false, which is current behaviour on backends that do not track link ownership
+(including Linux). Both optional fields are additive: older clients ignore
+them, and their absence has the same meaning as before this revision.
+
+A disabled transport, or an enabled transport with no manager, returns
+`ok: true` with `enabled`/`available` set accordingly, an explanatory `note`,
+and `devices: []`; it is not an IPC failure. A platform query failure returns
+`not_supported` (unsupported backend) or `internal` with a cleaned message.
+`bluetooth_status` is **not** available on the read-only socket because the
+device list contains OS-bonded names and addresses; read-only clients should use
+the existing `devices` transport fields for KCD devices.
+
 #### `connect`
 
 Connect to a device by IP address, or by Bluetooth address when the optional
@@ -352,26 +410,6 @@ Return daemon status info.
 }
 ```
 
-#### `prompt_respond`
-
-Respond to an interactive prompt event emitted by the daemon (e.g. pairing authorization or file transfer confirmation).
-
-**Request payload:** `PromptRespondPayload`
-
-```json
-{
-  "promptId": "prompt-1234",
-  "choice": "accept"
-}
-```
-
-| Field | Type | Description |
-|---|---|---|
-| `promptId` | string | Unique prompt identifier from the `prompt` event |
-| `choice` | string | Selected choice matching one of the prompt's advertised options |
-
-**Response data:** none (`{"ok": true}`)
-
 #### `config_get`
 
 Query effective configuration settings.
@@ -380,7 +418,7 @@ Query effective configuration settings.
 
 ```json
 {
-  "keys": ["network.dial_timeout", "battery.notify_low"]
+  "keys": ["log_level", "share.accept"]
 }
 ```
 
@@ -390,50 +428,13 @@ If `keys` is empty or omitted, returns all API-visible configuration settings.
 
 #### `config_schema`
 
-Return JSON schemas describing writable and inspectable configuration settings.
+Return metadata describing the inspectable configuration settings returned
+by `config_get` (key, type, whether it applies live on reload, enum values
+where restricted).
 
 **Request payload:** none
 
-**Response data:** Object containing schema definitions and type constraints for API-configurable settings.
-
-#### `config_set`
-
-Persist runtime configuration overrides to the daemon's API drop-in directory (`kcd.toml.d/90-ipc.toml`).
-
-**Request payload:** `ConfigSetPayload`
-
-```json
-{
-  "values": {
-    "battery.notify_low": false,
-    "notifications.app_name": "Custom Name"
-  }
-}
-```
-
-Only allowlisted configuration keys are accepted. Writable values are validated before writing.
-
-**Response data:** none (`{"ok": true}`)
-
-#### `reload`
-
-Trigger a daemon configuration reload.
-
-**Request payload:** none
-
-**Response data:** `ReloadResponse`
-
-```json
-{
-  "ok": true,
-  "data": {
-    "applied": [],
-    "restartRequired": ["config reload requires daemon SIGHUP"]
-  }
-}
-```
-
-Reports settings that were applied immediately and settings that require a process reload or restart.
+**Response data:** Array of per-key metadata objects as shown.
 
 #### `battery`
 
@@ -491,7 +492,7 @@ emits a cached `connectivity.update` on subscribe so clients never boot blind.
 
 #### `clipboard_push`
 
-Push the local clipboard content to a device.
+Push the local clipboard content (text or image) to a device.
 
 **Request payload:**
 
@@ -499,9 +500,25 @@ Push the local clipboard content to a device.
 {"deviceId": "a1b2c3d4e5f6_..."}
 ```
 
-The daemon reads the local clipboard via `wl-paste` or `xclip` and sends it.
+The daemon detects the clipboard type first. Text is sent as before
+(`kdeconnect.clipboard` packet). An image-only clipboard is written to a
+private temp file (streamed, 64 MiB cap) and sent as a file transfer
+(`kdeconnect.share.request`); the temp file is deleted when the transfer
+finishes. If the share plugin is disabled, the push fails with code
+`plugin_disabled` and no file is sent. An empty clipboard is not an
+error: the push succeeds with `kind: "none"` and nothing is sent.
+`--watch` remains text-only. Note: a file copied in a file
+manager puts its name on the clipboard as text — the name is sent, not
+the file.
 
-**Response data:** none
+**Response data:** always present on success, and includes the optional
+additive `deviceId`/`deviceName` of the recipient so clients can name it
+without a second devices lookup. For text:
+`{"kind": "text", "deviceId": "...", "deviceName": "..."}`. For an image:
+`{"kind": "image", "file": "clipboard-20261213-153045.png", "deviceId": "...", "deviceName": "..."}`
+(`file` is a base name only). For an empty clipboard:
+`{"kind": "none", "deviceId": "...", "deviceName": "..."}`. Older daemons
+omit the data entirely for text pushes and omit `deviceId`/`deviceName`.
 
 #### `share`
 
@@ -791,7 +808,9 @@ List storage volumes available on a device.
 
 #### `sftp_mount`
 
-Mount a device's storage via SFTP (requires `sshfs`).
+Mount a device's storage via SFTP. The configured backend selects SSHFS on
+Linux or native WebDAV on macOS by default; `sshfs` can also be selected
+explicitly.
 
 **Request payload:**
 
@@ -813,8 +832,9 @@ Mount a device's storage at a local temporary path.
 
 `readOnly` is optional on every command that mounts. It is a **pointer** on the
 wire: omitting it means "use the daemon's `[sftp] read_only` default", which is
-distinct from an explicit `false`. A client that always sent `false` would
-quietly turn a read-only default back into a writable mount.
+distinct from an explicit `false`. The platform default keeps the existing
+writable default on Linux and is read-only on macOS. A client that always sent
+`false` would quietly override macOS's read-only default.
 
 **Response data:** `{"path": "/run/user/1000/kcd/mnt/kcd-sftp-a1b2c3d4"}`
 
@@ -862,7 +882,9 @@ fresh credentials.
 ```
 
 In list mode (`volume` omitted or empty), `path` is empty and `volumes` is
-populated. In mount mode, `path` contains the local sshfs mount point.
+populated. In mount mode, `path` contains the local mount point. With the
+`auto` backend this is an SSHFS mount on Linux and a native WebDAV volume on
+macOS. The selected backend is controlled by `[sftp].backend`.
 
 **Error cases:**
 
@@ -1001,12 +1023,20 @@ events as NDJSON. Unlike all other commands, the connection stays open.
 ### Request
 
 ```json
-{"cmd": "watch", "payload": {"events": ["battery.update", "notification"]}}
+{"cmd": "watch", "payload": {"events": ["battery.update"], "handles": ["notifications"]}}
 ```
 
 The `payload.events` array is optional. If omitted, **all** event types are
 streamed. If present, only events whose type string matches one of the entries
 are delivered.
+
+`payload.handles` is an optional list of client capabilities. A client that
+includes `notifications` receives `notification` and `notification.canceled`
+events even if they were omitted from `events`, and the daemon suppresses its
+desktop notification popups while that watch connection remains open. Popups
+resume when the connection closes. This capability is advertised by
+`hello.features` as `watchHandles`, and is refused on the read-only socket:
+suppressing popups is a mutation an untrusted reader must not be able to make.
 
 ### Initial Sequence
 
@@ -1018,17 +1048,24 @@ are delivered.
    and offline) with cached battery/media/signal, so clients boot with full
    state from this single connection:
    ```json
-   {"type":"state.snapshot","timestamp":"2026-05-27T10:00:00Z","payload":{"devices":[{...DeviceSummary...}]}}
+   {"type":"state.snapshot","seq":123,"timestamp":"2026-05-27T10:00:00Z","payload":{"devices":[{...DeviceSummary...}]}}
    ```
-   Media entries carry `mediaAgeMs` (ms since the phone last reported) with
+   The snapshot carries the bus `seq` at subscribe time; resume with
+   `since` set to it so no event published during the initial writes is
+   lost or delivered twice.
+   Pending pairing device summaries include `verificationKey` while the
+   request is awaiting a decision. Media entries carry `mediaAgeMs` (ms since the phone last reported) with
    no freshness gate — clients apply their own staleness rules. This event
    is sent regardless of `events` filters.
 
-3. **State dump:** For each **connected** device, in arbitrary order:
+3. **State dump:** For each **connected** device, in arbitrary order. Like
+   live events, the dump is filtered: `device.connected`, `battery.update`
+   and replayed plugin events are only sent when the client's `events`
+   filter admits them (an empty filter admits all non-opt-in types).
 
    **2a. `device.connected`:**
    ```json
-   {"type":"device.connected","deviceId":"...","timestamp":"2026-05-27T10:00:00Z","payload":{"id":"...","name":"Pixel 9","type":"phone"}}
+   {"type":"device.connected","deviceId":"...","timestamp":"2026-05-27T10:00:00Z","payload":{"id":"...","name":"Pixel 9","type":"phone","connectedSince":1780000000000000000}}
    ```
 
    **2b. `battery.update`** (only if the device already reported battery —
@@ -1079,10 +1116,14 @@ The `events` filter is applied on the server side. Only events whose type
 string exactly matches one of the filters are delivered. Invalid/unknown
 filter strings are silently ignored — they simply match nothing.
 
-Omitting `events` does **not** mean everything: the SMS types are excluded,
-because a subscriber that matches them also arms the phone and receives message
-bodies. Naming `sms.incoming` is the entire opt-in — it arms the phone and
-receives the pushes, with no separate configuration.
+Omitting `events` does **not** mean everything: content-bearing types are
+excluded until named explicitly (the `optInEvents` list in the `hello`
+response — SMS bodies, notification text, telephony numbers/thumbnails,
+command output, shared text/URLs, and pairing verification codes). Naming
+`sms.incoming` is additionally the entire opt-in for SMS — it arms the phone
+and receives the pushes, with no separate configuration. The read-only
+socket receives only non-opt-in types, and pending-pairing
+`verificationKey` values are stripped from its snapshots.
 
 ### Reconnection
 
@@ -1132,7 +1173,7 @@ A TCP connection was established with a device.
 **Payload:**
 
 ```json
-{"id": "...", "name": "Pixel 9", "type": "phone"}
+{"id": "...", "name": "Pixel 9", "type": "phone", "connectedSince": 1780000000000000000}
 ```
 
 #### `device.disconnected`
@@ -1161,12 +1202,13 @@ retained track until the empty stale state arrives.
 
 #### `pair.requested`
 
-A remote device is requesting pairing.
+A pairing request is pending. `direction` is `incoming` when the peer
+requested pairing and `outgoing` when this daemon initiated it.
 
 **Payload:**
 
 ```json
-{"name": "Pixel 9", "type": "phone", "verificationKey": "ABCD1234EFGH5678"}
+{"name": "Pixel 9", "type": "phone", "direction": "incoming", "verificationKey": "ABCD1234EFGH5678"}
 ```
 
 The 16-character verification key should be displayed to the user to confirm
@@ -1708,7 +1750,10 @@ cleared when it overflows.
 #### `lock.state`
 
 The peer's reported lock state, or the desktop's state after a requested local
-lock action. Payload is `{"isLocked": bool}`; the boolean is always present.
+lock action. Payload is `{"isLocked": bool}`; the boolean is always present
+when a state packet is sent. When the local state cannot be queried (macOS,
+or `loginctl` failing), no state packet is sent at all: unknown is never
+reported as unlocked.
 
 ### Digitizer Events
 
@@ -1787,7 +1832,7 @@ plugin processes it and a link to the body struct definition.
 | `kdeconnect.clipboard` | Clipboard | `ClipboardBody{Content string, Timestamp int64}` |
 | `kdeconnect.clipboard.connect` | Clipboard | `ClipboardBody{Content string, Timestamp int64}` |
 | `kdeconnect.clipboard.file` | Clipboard | `ClipboardFileBody{Filename string}` |
-| `kdeconnect.lock` | LockDevice | `{"isLocked": bool}` state report; `false` is sent explicitly |
+| `kdeconnect.lock` | LockDevice | `{"isLocked": bool}` state report; `false` is sent explicitly, and nothing is sent when the state is unknown |
 | `kdeconnect.lock.request` | LockDevice | `{"requestLocked": true}` queries state, or `{"setLocked": bool}` requests a local lock action |
 | `kdeconnect.mpris` | MPRIS | `MPRISRequest{RequestPlayerList, RequestNowPlaying, RequestVolume, Player, Action, AlbumArtUrl, TransferringAlbumArt, ...}` — inbound packets with `transferringAlbumArt: true` + `payloadTransferInfo` carry album art bytes (side channel) that the daemon caches to `$XDG_CACHE_HOME/kcd/art/` |
 | `kdeconnect.mpris.request` | MPRIS | `MPRISRequest{}` (same struct, different semantics) — an outbound `kdeconnect.mpris.request` with `player` + `albumArtUrl` asks the phone to stream art back |

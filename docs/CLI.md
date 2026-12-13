@@ -1,6 +1,6 @@
 # kcd CLI Reference
 
-`kcd` is both the daemon and the command-line client. Sub-commands that interact with a running daemon communicate over a Unix socket (`/run/user/$UID/kcd/kcd.sock`). The daemon itself is started with `kcd daemon`.
+`kcd` is both the daemon and the command-line client. Sub-commands that interact with a running daemon communicate over a Unix socket (`/run/user/$UID/kcd/kcd.sock` on Linux; `~/Library/Caches/kcd-run/kcd/kcd.sock` by default on macOS). The daemon itself is started with `kcd daemon`.
 
 ---
 
@@ -13,10 +13,15 @@ These flags apply to every command:
 | `--instance <name>` | — | Named isolated daemon instance (`$XDG_RUNTIME_DIR/kcd/<name>/kcd.sock`) |
 | `--config <path>` | `~/.config/kcd/kcd.toml` | Path to config file |
 | `--log-level <level>` | `info` | Log verbosity: `debug`, `info`, `warn`, `error`, `quiet` |
+| `--color <mode>` | `auto` | Colored output: `auto`, `always`, `never` |
 | `--help`, `-h` | — | Show help |
 | `--version`, `-v` | — | Show version, commit, and build date |
 
 `--instance`, `--config`, and `--log-level` can also be set via environment variables `KCD_INSTANCE`, `KCD_CONFIG`, and `KCD_LOG_LEVEL`.
+
+Color is decided per stream (stdout and stderr independently): `--color=always` forces it, `--color=never` disables it, and `auto` enables it only for a terminal when `TERM` is set and not `dumb`. `NO_COLOR` (any non-empty value) disables color and wins over everything except `--color=always`; `CLICOLOR_FORCE` (non-empty, not `0`) forces it on; `CLICOLOR=0` disables it. Piped or redirected output is never colored unless forced. Color applies only to a few status tokens (state words, check marks, `warning:`/`error:` prefixes) — never to JSON output, device IDs, addresses, or verification codes. `--color` is CLI-only; there is no config-file key.
+
+In `--help` output the style map is: section headers (`COMMANDS:`, `GLOBAL OPTIONS:`, …) bold yellow; the command path in `NAME:`/`USAGE:` lines bold; command, subcommand, and flag names cyan; `<placeholder>` and `[optional]` tokens yellow; `[$ENV_VAR]`, `(default: …)`, and example comments dim; descriptions plain. Every command's help ends with an `EXAMPLES:` block of copy-pasteable commands (placeholders like `<device-id>`, never real IDs or a `$` prompt).
 
 Flags must come before positional arguments (`kcd battery --json <device-id>`, not `kcd battery <device-id> --json`). Anything after the first positional is treated as an argument, so a trailing flag is silently ignored rather than rejected.
 
@@ -29,19 +34,19 @@ Commands supporting `--json` emit two-space indented JSON for readability and ea
 Edit `$XDG_CONFIG_HOME/kcd/kcd.toml` (default `~/.config/kcd/kcd.toml`).
 All settings are optional; see the annotated example in the packaging directory.
 
-Changes take effect either by reload or by restart:
+Configuration changes take effect on reload only for the three settings
+listed here. Other settings require a restart.
 
-| What changed | How to apply |
-|---|---|
-| `[commands]` / `[commands_per_device]` | `systemctl --user reload kcd` |
-| `[notifications]` filters | `systemctl --user reload kcd` |
-| `log_level` | `systemctl --user reload kcd` |
-| Everything else — network timing, storage paths, plugin toggles, branding | `systemctl --user restart kcd` |
+| What changed | Linux service | macOS LaunchAgent / manual daemon |
+|---|---|---|
+| `[commands]` / `[commands_per_device]`, `[notifications]` filters, `log_level` | `systemctl --user reload kcd` | Send `SIGHUP` |
+| Everything else — network timing, storage paths, plugin toggles, branding | `systemctl --user restart kcd` | Restart the daemon |
 
 A reload re-reads the file and applies only those three; the rest of the
-configuration is captured at startup. Running the daemon directly, send
-`SIGHUP` (`kill -HUP <pid>`) instead. Notification *branding*
-(`[notifications].app_name`) is not reloaded — only the per-app filters are.
+configuration is captured at startup. For a manually started daemon use
+`kill -HUP <pid>`; on macOS, reload the LaunchAgent with
+`launchctl kill SIGHUP gui/$(id -u)/io.github.bethropolis.kcd`. Notification branding
+(`[notifications].app_name`) is not reloaded; only per-app filters are.
 
 | Section | Settings and defaults |
 |---|---|
@@ -116,7 +121,7 @@ The daemon:
 - Opens the IPC Unix socket for CLI clients
 - Sends SIGINT or SIGTERM to stop cleanly
 
-**Running as a systemd user service (recommended)**
+**Running as a systemd user service (Linux)**
 
 ```bash
 cp packaging/kcd-user.service ~/.config/systemd/user/kcd.service
@@ -136,6 +141,10 @@ systemctl --user status kcd
 journalctl --user -u kcd -f
 ```
 
+On macOS, `scripts/install.sh` installs and loads a per-user LaunchAgent.
+`scripts/uninstall.sh` removes it; pass `--no-service` to install only the
+binary. The Homebrew cask installs the CLI without a LaunchAgent.
+
 ---
 
 ## doctor
@@ -146,16 +155,18 @@ is not running (the daemon-running check will show as failed).
 
     kcd doctor
 
-Checks performed:
-- Daemon reachable via IPC socket
-- `notify-send` installed (desktop notifications)
-- `wl-copy` or `xclip` installed (clipboard sync)
-- `sshfs` installed (SFTP mount)
-- `ydotool` or `xdotool` installed (mousepad)
-- Port 1716/UDP available
-- Port 1716/TCP available
-- Config file readable
-- TLS cert file exists
+Checks include daemon reachability, discovery ports, config and certificate
+files, plus the exact desktop tools the enabled plugins invoke. Linux checks
+include `notify-send`, `wl-copy`/`wl-paste` or `xclip`, `sshfs` when the SFTP
+backend needs it, mouse input tools, audio tools, and `loginctl`. On macOS
+they include `osascript`, `pbcopy`, `pbpaste`, and `afplay`, plus a probe
+that the download directory is writable (TCC can deny a LaunchAgent access
+to `~/Downloads` — grant Full Disk Access or set `download_dir` elsewhere).
+Synthetic input on macOS additionally requires Accessibility permission for
+the context the daemon runs in. `sshfs` is checked only for an explicit
+SSHFS SFTP backend; the default native backend needs no extra mount tool.
+Bluetooth is reported as `Bluetooth (BlueZ)` or `Bluetooth (IOBluetooth)`; see
+[`kcd devices --os-bonds`](#devices) for the daemon-owned snapshot.
 
 ---
 
@@ -170,6 +181,30 @@ Show daemon runtime information.
 | Flag | Description |
 |---|---|
 | `--json` | Output raw JSON |
+
+**OS Bluetooth bonds**
+
+`kcd devices --os-bonds [--json]` prints the OS bond list from the daemon. Each
+row shows the normalized address, OS device name, whether the OS bond exists
+(`PAIRED`), and whether the OS link is currently connected (`CONNECTED`).
+`PAIRED` is the OS bond, not KCD pairing, so a phone with no KCD record yet still
+appears and its address can be used with `kcd connect`. The listing is
+on-demand and read-only: it does not scan, pair, or connect.
+
+```text
+ADDRESS            NAME      PAIRED  CONNECTED
+AA:BB:CC:DD:EE:FF  Pixel 9   yes     yes
+11:22:33:44:55:66  Tablet    yes     no
+```
+
+A disabled transport prints an explicit message instead of an empty table. When
+the daemon has no manager or the profile is not registered, the response carries
+a `note` and the command prints it; LAN remains active. `--json` returns
+`enabled`, `available`, `backend`, `powerOn`, `devices`, and an optional `note`,
+`error`, `lastDialError` or per-device `linkOwned`. It reads the daemon's
+hardware snapshot, so a running daemon is required, and `bluetooth_status` is not
+permitted on the read-only IPC socket because it includes OS-bonded names and
+addresses.
 
 **Example output**
 
@@ -212,7 +247,7 @@ Without flags, prints the CLI version, git commit hash, and build date.
 |---|---|
 | `--json` | Output machine-readable JSON discovery payload |
 
-With `--json`, outputs an `ipc.HelloResponse` payload including the IPC API version (`2.0`), daemon version, supported commands, event types, opt-in events, plugin enable states, and supported feature flags (`errorCodes`, `keepAlive`, `watchResume`, `prompts`, `config`, `schemas`).
+With `--json`, outputs an `ipc.HelloResponse` payload including the IPC API version (`2.0`), daemon version, supported commands, event types, opt-in events, plugin enable states, and supported feature flags (`errorCodes`, `keepAlive`, `watchResume`, `config`, `schemas`, `watchHandles`).
 
 ---
 
@@ -233,6 +268,7 @@ kcd devices [--json]
 | `--connected` | Only show paired devices that are currently connected |
 | `--paired` | Only show paired devices, including offline ones (unpaired strangers are hidden; check the `CONNECTED` column for liveness) |
 | `--bluetooth` | Only show devices whose last successful transport was Bluetooth |
+| `--os-bonds` | List the OS Bluetooth bonds and transport state instead of KCD devices (see below); cannot be combined with `--watch` |
 
 **Example output**
 
@@ -275,6 +311,7 @@ kcd devices --json | jq '.[0] | {name, transport, bluetooth_address, battery: .b
 
 ---
 
+---
 ## Targeting a device
 
 Commands that act on a device take it as an optional positional argument:
@@ -301,13 +338,27 @@ mandatory, so the remaining arguments stay unambiguous.
 ## Bluetooth
 
 > **Experimental:** native Bluetooth is opt-in and can drop or reconnect on
-> some adapter/phone combinations. Keep LAN available as a fallback. For
-> diagnostics, run the daemon with `--log-level debug` and capture `btmon` on
-> the host.
+> some adapter/phone combinations. Linux uses BlueZ; the macOS IOBluetooth
+> path is outgoing-only and validated against one Android phone so far.
+> Keep LAN available as a fallback. The supported peer scope is Android
+> only. For diagnostics, run the daemon with `--log-level debug` and
+> capture `btmon` on the host.
 
-kcd does not own the BlueZ bond. Pair and trust the phone with your desktop's
-Bluetooth settings or `bluetoothctl`, then enable the Bluetooth backend in the
-KDE Connect app:
+**OS bond and KCD pairing are different.** The OS bond is the Bluetooth-level
+trust managed by Linux (`bluetoothctl`) or macOS (System Settings → Bluetooth).
+It encrypts the link and lets RFCOMM open; kcd never creates or removes it. KCD
+pairing is the application-level step: the peers exchange identities and pin
+each other's certificate fingerprints, and the result is stored in
+`devices.json`. Bluetooth needs both. Unbonding the phone in the OS breaks the
+transport even when kcd still lists it as paired; unpairing in kcd leaves the
+OS bond in place. `kcd devices` shows the transport and last Bluetooth address
+of a KCD device; `kcd devices --os-bonds` enumerates the OS bonds themselves,
+including a phone that has no KCD record yet.
+
+### Linux (BlueZ)
+
+Pair and trust the phone with your desktop's Bluetooth settings or
+`bluetoothctl`, then enable the Bluetooth backend in the KDE Connect app:
 
 ```text
 bluetoothctl power on
@@ -340,6 +391,27 @@ An explicit `kcd connect --bluetooth` skips that probe for the session. Set
 `bluetooth.prefer = "bluetooth"` to keep a working Bluetooth link, or `"last"`
 to reconnect whichever transport dropped.
 
+### macOS (IOBluetooth)
+
+Bond the phone in **System Settings → Bluetooth**, then enable the transport
+(`[bluetooth] enabled = true`, daemon restart). If macOS asks for Bluetooth
+access, allow the daemon process under **System Settings → Privacy &
+Security → Bluetooth**. Permission is granted to the process that calls
+IOBluetooth, so the LaunchAgent installed by `scripts/install-macos.sh` and
+a manually started `kcd daemon` are different launch contexts; whether the
+LaunchAgent can hold the grant is unverified. A denial must leave LAN
+working.
+
+The backend is **outgoing-only**: phone-initiated RFCOMM is not accepted
+until the bond-before-data ordering is proven; incoming SDP publication is
+not wired and there is no setting for it. Controller power off/on is
+handled in-process; sleep/wake recovery is not yet verified. Before the
+first dial of each daemon start, the bridge refreshes an inherited ACL
+link, which also drops that phone's other Bluetooth profiles once.
+`kcd doctor` on macOS checks controller power only (it does not list bonded
+devices, to avoid a permission prompt from the doctor process); use
+`kcd devices --os-bonds` for the daemon-owned list.
+
 ---
 
 ## connect
@@ -366,9 +438,10 @@ kcd connect --bluetooth AA:BB:CC:DD:EE:FF
 
 > On the Android side, open KDE Connect → ⋮ → "Add device by IP address" and enter your PC's IP if the phone isn't finding the PC either.
 
-> **Bluetooth:** bond the phone with `bluetoothctl` first, then use the MAC
-> form. The daemon must run with `[bluetooth] enabled = true`. See
-> [Bluetooth](#bluetooth).
+> **Bluetooth:** bond the phone in the OS first (Linux `bluetoothctl`, macOS
+> System Settings → Bluetooth), then use the MAC form. On macOS, grant the
+> daemon Bluetooth permission if prompted. The daemon must run with
+> `[bluetooth] enabled = true`. See [`kcd devices --os-bonds`](#devices).
 
 > **Auto-reconnect:** paired devices reconnect automatically after a
 > connection drop. The daemon dials the last known IP with exponential
@@ -564,13 +637,23 @@ plugin cannot receive a request.
 
 ## clipboard
 
-Push the local clipboard content to a device.
+Push the local clipboard content to a device. On success it prints the
+recipient's name: `Clipboard sent to <device-name>` for text, or
+`Clipboard image sent to <device-name> (clipboard-….png)` when the
+clipboard holds an image instead of text; the temp file is deleted after
+the transfer. An empty clipboard prints `Clipboard is empty; nothing sent`
+and sends nothing. `--watch` remains text-only. A file copied
+in Finder/a file manager sends its name as text, not the file itself.
 
 ```
-kcd clipboard [device-id]
+kcd clipboard [device]
 ```
 
-If `device-id` is omitted, `kcd` automatically targets the first paired and connected device.
+The device may be given as a device ID, a unique ID prefix, or its name
+(quote names with spaces, e.g. `kcd clipboard "itel RS4"`). If it is
+omitted, `kcd` targets the only paired and connected device, or offers a
+numbered picker on an interactive terminal when several are connected
+(non-terminal use errors instead).
 
 **Clipboard backend detection**
 
@@ -893,12 +976,17 @@ kcd lock   [device-id]
 kcd unlock [device-id]
 ```
 
-These send the KDE Connect lock packet to the **remote** device — they do not lock this PC. The reverse direction is separate: when a paired device sends a lock request, the daemon runs `loginctl lock-session` / `loginctl unlock-session` on this desktop.
+These send the KDE Connect lock packet to the **remote** device — they do not lock this PC. The reverse direction is separate: when a paired device sends a lock request, Linux runs `loginctl`; macOS runs `pmset displaysleepnow`.
 
 Incoming remote lock requests can lock the desktop by default. Remote unlock is disabled unless `[lockdevice].allow_remote_unlock = true` is set in `kcd.toml`.
 
+On macOS, remote unlock is unsupported regardless of that setting. Locking sleeps the display and only requires authentication if macOS is configured to require a password immediately after sleep. macOS lock state cannot be queried, so state requests go unanswered there (and whenever `loginctl` fails) instead of reporting a false "unlocked".
+
 > Peer support varies: Plasma desktops and other `kcd` instances honour
 > the request, but the Android app ships no lock plugin and ignores it.
+
+The Android app also does not send incoming LockDevice requests. To test the
+macOS desktop-lock path, use a paired desktop peer that supports this plugin.
 
 ---
 
@@ -980,7 +1068,8 @@ SD card                  →  /storage/ABCD-1234
 
 ### sftp mount
 
-Request credentials and immediately mount the phone's filesystem using `sshfs`.
+Request credentials and immediately mount the phone's filesystem. Linux uses
+`sshfs`; macOS uses the built-in WebDAV client and needs no filesystem driver.
 
 ```
 kcd sftp mount <device-id> [--ro] [--no-ro]
@@ -996,13 +1085,36 @@ Connect) — the CLI's own deadline is derived from that same setting, so you ge
 that message rather than a socket timeout.
 
 The mount point is printed to stdout. Mounting is idempotent: if the device
-is already mounted, the existing mount point is returned and `sshfs` is not run
+is already mounted, the existing mount point is returned without mounting
 again, so repeating the command is a cheap way to re-open the file manager.
 
 `--ro` mounts read-only, so writes and deletions fail locally instead of
-reaching the phone. `--no-ro` forces writable when `[sftp] read_only = true`.
-Neither means the configured default applies. A mode cannot be changed on an
-existing mount, so unmount first to switch.
+reaching the phone. Linux keeps the previous writable default for
+`[sftp] read_only`; on macOS it defaults to `true` until real-device writes
+are verified.
+`--no-ro` or `read_only = false` enables writes on macOS. Uploads stream to a
+temporary sibling and replace the destination only after a successful transfer. Replacing
+an existing file requires atomic rename support from the phone's SFTP server;
+otherwise the upload fails and preserves the original. A mode cannot be changed
+on an existing mount, so unmount first to switch. Writable mode has not yet
+completed broad real-device testing.
+
+`[sftp] backend` accepts `auto`, `native`, or `sshfs`. `auto` selects SSHFS
+on Linux and native WebDAV mounting on macOS. `native` is macOS-only; `sshfs`
+selects the legacy SSHFS mount path explicitly.
+
+The native backend pins the phone's SSH host key per paired device in
+`$XDG_STATE_HOME/kcd/sftp_host_keys.json` (mode 0600). The first mount enrolls
+the key; every later mount or reconnect must present the same key. A changed
+key fails the mount with a message naming the pinned and offered fingerprints.
+If the phone was reinstalled or its key rotated deliberately, run
+`kcd unpair <device-id>` and pair again: an explicit unpair removes the pin,
+while a failed mount or ordinary disconnect keeps it. A corrupt or unwritable
+pin file also fails the mount rather than silently trusting a new key, and
+`kcd unpair` refuses to report success while the pin cannot be reset. To recover
+from an unreadable or corrupt pin file, repair its permissions, or remove
+`$XDG_STATE_HOME/kcd/sftp_host_keys.json` if you accept discarding the pins for
+every device and re-enrolling each key on its next mount.
 
 ### sftp unmount
 
@@ -1012,26 +1124,38 @@ Cleanly unmount a previously mounted phone filesystem.
 kcd sftp unmount <device-id>
 ```
 
-Calls `fusermount3` (or `fusermount` on older systems) and removes the
-mount point directory. Failures are distinguishable so a client can react
+Unmounts the filesystem and removes the mount point directory. Linux calls
+`fusermount3` (or `fusermount` on older systems); macOS uses `umount` with a
+guarded `diskutil` fallback. Failures are distinguishable so a client can react
 to each:
 
 | Error contains | Meaning |
 |---|---|
 | `not mounted` | Nothing is mounted for this device. Any leftover mount directory was removed as part of this |
-| `stale SFTP mount at <path> could not be released` | The mount is still in the kernel but `fusermount` could not detach it; retry, or unmount by path |
+| `stale SFTP mount at <path> could not be released` | The mount remains in the kernel after platform unmount attempts; retry, or unmount by path |
 | _(none)_ | Unmounted cleanly |
 
 Unmount is idempotent. A mount that has already gone — its FUSE connection
 died, or it was released by hand — is reported as unmounted and the daemon
 forgets it, rather than retrying forever against a mount that no longer
-exists. A mount that is still present but unresponsive is retried with a lazy
-unmount, which detaches it.
+exists. A mount that is still present but unresponsive is retried with the
+platform's force or lazy-unmount mechanism.
 
-Mounts survive a daemon restart. The daemon treats the kernel's mount table
-as the source of truth and its own record as a cache, so a mount made before a
-restart is still reported as mounted, is adopted for cleanup, and can be
-unmounted by device id as usual.
+SSHFS mounts survive a daemon restart. The daemon treats the kernel's mount
+table as the source of truth and its own record as a cache, so an SSHFS mount
+made before a restart is still reported as mounted, is adopted for cleanup, and
+can be unmounted by device id as usual.
+
+Native macOS WebDAV mounts do not resume after a restart: their SSH session,
+loopback WebDAV server, and random mount credentials belong to the old daemon
+process. At startup kcd releases this instance's kcd-owned
+`/Volumes/<name>-kcdinst-<instance>-kcd-<16hex>.localhost` WebDAV mounts it
+finds with a normal unmount and logs whether each mount was released or
+still present; a mount that needs a forced release is taken over the next
+time you mount that device. `MountedPath` never reports a kernel entry without a live
+WebDAV session as mounted. If the phone is offline when you next need the
+share, reconnect it and run `kcd sftp mount` again to request fresh
+credentials; do not expect the old volume to become usable.
 
 ### sftp browse
 
@@ -1055,7 +1179,7 @@ Mount a volume: kcd sftp browse <device-id> <index|name|path>
 ```
 
 **With a volume argument** — requests fresh credentials and mounts the
-specified volume via sshfs, opening it in the default file manager:
+specified volume through the platform mount backend, opening it in the default file manager:
 
 ```
 $ kcd sftp browse a1b2c3d4 "SD card"
@@ -1371,13 +1495,13 @@ kcd watch
 
 ```
 [a1b2...] battery: 62% (charging: false)
-[a1b2...] notification: WhatsApp - Alice: "Hey, are you free?"
-[a1b2...] incoming call: Bob (+15550001234)
 [a1b2...] connectivity: SIM 0: LTE      ●●●○
 [a1b2...] volume: Speaker 42%
-[a1b2...] sms from +15550001234: Running about 10 minutes late
 [a1b2...] contacts: 2 added, 1 updated, 5 pending
 ```
+
+Content-bearing events are opt-in (see `hello`'s `optInEvents`): name them
+with `-e` to include them, e.g. `--events=notification,telephony.ringing`.
 
 **Filter to battery and calls only**
 

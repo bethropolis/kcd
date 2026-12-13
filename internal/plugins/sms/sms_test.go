@@ -5,8 +5,11 @@ import (
 	"crypto/x509"
 	"encoding/json"
 	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
@@ -174,7 +177,6 @@ func TestEmptyBodyWithAttachmentsKept(t *testing.T) {
 		t.Fatal("expected 1 incoming event for message with attachment")
 	}
 
-	// Verify the second message (empty body, no attachments) was dropped.
 	select {
 	case evt := <-sub.C:
 		t.Fatalf("unexpected second event: %v", evt)
@@ -188,7 +190,6 @@ func TestMessagesBatchTruncatedOverLimit(t *testing.T) {
 	defer sub.Close()
 	p := NewSMSPlugin(config.SMSConfig{}, bus, nil, log.Nop())
 
-	// Build a batch with 1050 messages.
 	messages := make([]map[string]any, 1050)
 	for i := 0; i < 1050; i++ {
 		messages[i] = map[string]any{
@@ -215,7 +216,6 @@ func TestMessagesBatchTruncatedOverLimit(t *testing.T) {
 		t.Fatalf("Handle failed on large batch: %v", err)
 	}
 
-	// Should have published exactly maxSMSMessages (1000).
 	count := 0
 	for {
 		select {
@@ -258,14 +258,43 @@ func TestAttachmentThreadIDTracking(t *testing.T) {
 	p := NewSMSPlugin(config.SMSConfig{}, bus, nil, log.Nop())
 	dev := &captureSender{}
 
-	// Request attachment with threadID 99
 	if err := p.RequestAttachment(dev, 123, "att-uuid-xyz", 99); err != nil {
 		t.Fatalf("RequestAttachment: %v", err)
 	}
 
-	// Verify the uniqueIdentifier was mapped to threadID 99.
 	v, ok := p.attachmentThreads.Load("att-uuid-xyz")
-	if !ok || v.(int64) != 99 {
+	if !ok || v.(trackedAttachment).threadID != 99 {
 		t.Errorf("attachmentThreads not tracked correctly: %v", v)
+	}
+}
+
+func TestPruneAttachmentCacheDeletesOldest(t *testing.T) {
+	dir := t.TempDir()
+	p := &SMSPlugin{cacheDir: dir}
+	old := filepath.Join(dir, "old.bin")
+	newest := filepath.Join(dir, "new.bin")
+	for _, path := range []string{old, newest} {
+		f, err := os.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Sparse: 200 MiB apparent size without writing the bytes.
+		if err := f.Truncate(200 << 20); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := time.Now()
+	if err := os.Chtimes(old, now.Add(-time.Hour), now.Add(-time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	p.pruneAttachmentCache()
+	if _, err := os.Stat(old); !os.IsNotExist(err) {
+		t.Errorf("oldest cache file still present: %v", err)
+	}
+	if _, err := os.Stat(newest); err != nil {
+		t.Errorf("newest cache file pruned: %v", err)
 	}
 }

@@ -3,6 +3,9 @@ package runcommand
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -40,7 +43,6 @@ func TestRunCommandPlugin_Handle_PerDeviceOverrides(t *testing.T) {
 		logger,
 	)
 
-	// Device dev1 should get the per-device command.
 	dev1 := device.NewDevice("dev1", "Phone 1", "phone", logger)
 	pkt, _ := protocol.NewPacket("kdeconnect.runcommand.request", RequestBody{Key: "cmd"})
 	if err := p.Handle(context.Background(), dev1, pkt); err != nil {
@@ -48,7 +50,6 @@ func TestRunCommandPlugin_Handle_PerDeviceOverrides(t *testing.T) {
 	}
 	p.wg.Wait()
 
-	// Device dev2 should fall back to the global command.
 	dev2 := device.NewDevice("dev2", "Phone 2", "phone", logger)
 	pkt, _ = protocol.NewPacket("kdeconnect.runcommand.request", RequestBody{Key: "cmd"})
 	if err := p.Handle(context.Background(), dev2, pkt); err != nil {
@@ -70,11 +71,11 @@ func TestRunCommandPlugin_Handle_RequestCommandList(t *testing.T) {
 	)
 
 	pkt, _ := protocol.NewPacket("kdeconnect.runcommand.request", RequestBody{RequestCommandList: true})
-	if err := p.Handle(context.Background(), dev, pkt); err != nil {
-		t.Fatalf("Handle failed: %v", err)
+	// Disconnected device: Send now reports ErrNotConnected instead of
+	// silently succeeding, and Handle surfaces it.
+	if err := p.Handle(context.Background(), dev, pkt); !errors.Is(err, device.ErrNotConnected) {
+		t.Fatalf("Handle err = %v, want ErrNotConnected for disconnected device", err)
 	}
-	// The response packet is sent via dev.Send. No mock assertion here —
-	// the test validates no crash and correct routing logic.
 }
 
 func TestRunCommandPlugin_OnConnect_PushesCommandList(t *testing.T) {
@@ -151,5 +152,28 @@ func TestRunCommandPlugin_SetCommands(t *testing.T) {
 	}
 	if list["new_global"]["command"] != "ls" || list["override"]["command"] != "pwd" {
 		t.Errorf("unexpected commandList after SetCommands: %v", list)
+	}
+}
+
+func TestHandleDropsWhenExecSemaphoreFull(t *testing.T) {
+	logger := log.NewTest(t)
+	marker := filepath.Join(t.TempDir(), "ran")
+	p := NewRunCommandPlugin(
+		map[string]string{"key1": "touch " + marker},
+		nil,
+		nil,
+		logger,
+	)
+	for range maxConcurrentRunCommands {
+		p.execSem <- struct{}{}
+	}
+	dev := device.NewDevice("dev1", "Test", "phone", logger)
+	pkt, _ := protocol.NewPacket("kdeconnect.runcommand.request", RequestBody{Key: "key1"})
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatalf("Handle failed: %v", err)
+	}
+	p.wg.Wait()
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("command ran despite full semaphore (stat err=%v)", err)
 	}
 }

@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
+	"strings"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -15,6 +17,16 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	if err := json.Unmarshal(pkt.Body, &body); err != nil {
 		return fmt.Errorf("mousepad: decode body: %w", err)
 	}
+	// Every backend needs these bounds: text reaches a line-based xdotool
+	// stream on X11 (a newline would inject extra commands), and deltas
+	// feed the shared int32 coalescer (an out-of-range value poisons the
+	// accumulator permanently).
+	if len(body.Key) > maxMacInputTextBytes || strings.ContainsAny(body.Key, "\x00\r\n") {
+		return fmt.Errorf("mousepad: reject invalid text input")
+	}
+	if !validPointerDelta(body.Dx) || !validPointerDelta(body.Dy) {
+		return fmt.Errorf("mousepad: reject invalid pointer delta")
+	}
 
 	isPointerMove := (body.Dx != 0 || body.Dy != 0) && !body.Scroll && !body.SingleClick && !body.DoubleClick &&
 		!body.RightClick && !body.MiddleClick && !body.SingleHold && !body.SingleRel &&
@@ -24,6 +36,12 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	if isPointerMove {
 		p.moveX += body.Dx
 		p.moveY += body.Dy
+	} else if len(p.queue) >= maxQueuedMousepadEvents {
+		// The worker drains serially at exec speed; an unbounded queue
+		// lets a flooding peer grow memory without limit.
+		p.queueMu.Unlock()
+		p.logger.Debug("mousepad: event queue full, dropping packet")
+		return nil
 	} else {
 		p.queue = append(p.queue, body)
 	}
@@ -36,11 +54,24 @@ func (p *MousepadPlugin) Handle(_ context.Context, _ device.Peer, pkt *protocol.
 	return nil
 }
 
+const maxMacInputTextBytes = 4096
+
+const maxQueuedMousepadEvents = 512
+
+func validPointerDelta(value float64) bool {
+	// Oversized pointer deltas can wrap when the shared motion coalescer converts
+	// them to int32 and could move the cursor unpredictably.
+	return !math.IsNaN(value) && !math.IsInf(value, 0) && value >= -1_000_000 && value <= 1_000_000
+}
+
 const minMoveInterval = 8 * time.Millisecond
+
+func (p *MousepadPlugin) moveInterval() time.Duration {
+	return minMoveInterval
+}
 
 // worker is the single persistent goroutine that processes all mousepad events.
 func (p *MousepadPlugin) worker() {
-	defer close(p.done)
 	var (
 		moveTimer     *time.Timer
 		moveTimerCh   <-chan time.Time
@@ -49,6 +80,9 @@ func (p *MousepadPlugin) worker() {
 	defer func() {
 		if moveTimer != nil {
 			moveTimer.Stop()
+		}
+		if p.done != nil {
+			close(p.done)
 		}
 	}()
 
@@ -83,6 +117,7 @@ func (p *MousepadPlugin) worker() {
 			return
 
 		case <-moveTimerCh:
+			moveTimer = nil
 			moveTimerCh = nil
 			flushMove()
 
@@ -94,6 +129,9 @@ func (p *MousepadPlugin) worker() {
 				if hasEvent {
 					eventBody = p.queue[0]
 					p.queue = p.queue[1:]
+					if len(p.queue) == 0 {
+						p.queue = nil // release the drained backing array
+					}
 				}
 				stepX := int32(p.moveX)
 				stepY := int32(p.moveY)
@@ -104,6 +142,7 @@ func (p *MousepadPlugin) worker() {
 				if hasEvent {
 					if moveTimer != nil {
 						moveTimer.Stop()
+						moveTimer = nil
 						moveTimerCh = nil
 					}
 					if hasPendingMove {
@@ -123,15 +162,17 @@ func (p *MousepadPlugin) worker() {
 
 				// Check rate limit: flush at most every ~8ms
 				sinceLast := time.Since(lastMoveFlush)
-				if sinceLast >= minMoveInterval {
+				interval := p.moveInterval()
+				if sinceLast >= interval {
 					if moveTimer != nil {
 						moveTimer.Stop()
+						moveTimer = nil
 						moveTimerCh = nil
 					}
 					flushMove()
 				} else {
 					if moveTimer == nil {
-						moveTimer = time.NewTimer(minMoveInterval - sinceLast)
+						moveTimer = time.NewTimer(interval - sinceLast)
 						moveTimerCh = moveTimer.C
 					}
 					break
@@ -143,24 +184,28 @@ func (p *MousepadPlugin) worker() {
 
 // Close stops the background worker goroutine and releases resources.
 func (p *MousepadPlugin) Close() error {
-	if p.cancel != nil {
-		p.cancel()
-	}
-	if p.done != nil {
-		<-p.done
-	}
-	p.xdotoolMu.Lock()
-	if p.xdotoolIn != nil {
-		_ = p.xdotoolIn.Close()
-		p.xdotoolIn = nil
-	}
-	p.xdotoolMu.Unlock()
+	// Release a held button while tool processes can still run, then close
+	// the transports BEFORE waiting for the worker: a wedged ydotool socket
+	// write must be unblocked by closing its conn, not waited on forever.
+	p.releaseHeldButtons()
 	p.ydotoolMu.Lock()
 	if p.ydotoolConn != nil {
 		_ = p.ydotoolConn.Close()
 		p.ydotoolConn = nil
 	}
 	p.ydotoolMu.Unlock()
+	p.xdotoolMu.Lock()
+	if p.xdotoolIn != nil {
+		_ = p.xdotoolIn.Close()
+		p.xdotoolIn = nil
+	}
+	p.xdotoolMu.Unlock()
+	if p.cancel != nil {
+		p.cancel()
+	}
+	if p.done != nil {
+		<-p.done
+	}
 	if p.mouse != nil {
 		_ = p.mouse.Close()
 		p.mouse = nil

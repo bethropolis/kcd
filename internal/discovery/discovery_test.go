@@ -40,22 +40,22 @@ func TestBroadcasterOwners(t *testing.T) {
 		t.Fatal("controller must start stopped")
 	}
 
-	bc.Start(ctx) // pairing owner
+	bc.Start(ctx)
 	if !bc.IsRunning() {
 		t.Fatal("Start must run the loop")
 	}
-	bc.StopOwned(OwnerReconnect) // never held: no-op
+	bc.StopOwned(OwnerReconnect)
 	if !bc.IsRunning() {
 		t.Error("withdrawing a non-owner must not stop the loop")
 	}
 
 	bc.StartOwned(ctx, OwnerReconnect)
-	bc.Stop() // pairing withdraws; reconnect still holds
+	bc.Stop()
 	if !bc.IsRunning() {
 		t.Error("loop must survive while reconnect owner holds it")
 	}
 
-	bc.StopOwned(OwnerReconnect) // last owner out
+	bc.StopOwned(OwnerReconnect)
 	if bc.IsRunning() {
 		t.Error("loop must stop when no owners remain")
 	}

@@ -133,6 +133,13 @@ func matchesDevice(devices []string, deviceID string) bool {
 func expandCommand(command []string, event events.Event) []string {
 	result := make([]string, len(command))
 	for i, arg := range command {
+		// argv[0] is the executable: never substitute into it, or peer text
+		// could select which program runs. Config validation rejects
+		// placeholders there; this is the runtime backstop.
+		if i == 0 {
+			result[i] = arg
+			continue
+		}
 		arg = strings.ReplaceAll(arg, "{event.type}", string(event.Type))
 		arg = strings.ReplaceAll(arg, "{device.id}", event.DeviceID)
 		if strings.Contains(arg, "{payload.") {
@@ -145,13 +152,24 @@ func expandCommand(command []string, event events.Event) []string {
 	return result
 }
 
+// replacePayload expands placeholders in a single left-to-right pass.
+// Inserted values are never rescanned: a peer-controlled value that
+// literally contains "{payload.…}" must stay literal text, not re-expand
+// (rescanning would loop forever on self-referential values).
 func replacePayload(text string, payload any) string {
-	for start := strings.Index(text, "{payload."); start >= 0; {
-		end := strings.IndexByte(text[start:], '}')
-		if end < 0 {
-			break
+	var out strings.Builder
+	for {
+		start := strings.Index(text, "{payload.")
+		if start < 0 {
+			out.WriteString(text)
+			return out.String()
 		}
-		end += start
+		endRel := strings.IndexByte(text[start:], '}')
+		if endRel < 0 {
+			out.WriteString(text)
+			return out.String()
+		}
+		end := start + endRel
 		key := text[start+9 : end]
 		value := ""
 		if object, ok := payload.(map[string]any); ok {
@@ -159,10 +177,10 @@ func replacePayload(text string, payload any) string {
 				value = stringify(item)
 			}
 		}
-		text = text[:start] + value + text[end+1:]
-		start = strings.Index(text, "{payload.")
+		out.WriteString(text[:start])
+		out.WriteString(value)
+		text = text[end+1:]
 	}
-	return text
 }
 
 func stringify(value any) string {

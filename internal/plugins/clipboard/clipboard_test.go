@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -39,19 +40,27 @@ func shimBin(t *testing.T, names ...string) {
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 }
 
+// listenWaylandSocket creates a real Unix socket at path: the probe now
+// requires socket file type, not just any file with the name.
+func listenWaylandSocket(t *testing.T, path string) {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+}
+
 func TestProbeBackend_WaylandFromSocket(t *testing.T) {
 	// No WAYLAND_DISPLAY in the env, but a live socket in the runtime dir —
 	// the systemd-user-service boot case. Must resolve to Wayland.
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("DISPLAY", ":0")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	shimBin(t, "wl-paste")
-	sock := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-1")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	shimBin(t, "wl-paste", "wl-copy")
+	listenWaylandSocket(t, filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-1"))
 
-	backend, disp := probeBackend()
+	backend, disp := probeBackendFor("linux")
 	if backend != backendWayland {
 		t.Fatalf("expected wayland via socket probe, got %v", backend)
 	}
@@ -63,13 +72,10 @@ func TestProbeBackend_WaylandFromSocket(t *testing.T) {
 func TestProbeBackend_WaylandFromEnv(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	shimBin(t, "wl-paste")
-	sock := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-0")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	shimBin(t, "wl-paste", "wl-copy")
+	listenWaylandSocket(t, filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-0"))
 
-	backend, disp := probeBackend()
+	backend, disp := probeBackendFor("linux")
 	if backend != backendWayland || disp != "wayland-0" {
 		t.Fatalf("expected wayland-0, got backend=%v disp=%q", backend, disp)
 	}
@@ -80,13 +86,10 @@ func TestProbeBackend_StaleEnvFallsBackToSocket(t *testing.T) {
 	// live socket is present — the probe must not trust the stale var.
 	t.Setenv("WAYLAND_DISPLAY", "wayland-99")
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
-	shimBin(t, "wl-paste")
-	sock := filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-3")
-	if err := os.WriteFile(sock, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	shimBin(t, "wl-paste", "wl-copy")
+	listenWaylandSocket(t, filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-3"))
 
-	backend, disp := probeBackend()
+	backend, disp := probeBackendFor("linux")
 	if backend != backendWayland || disp != "wayland-3" {
 		t.Fatalf("expected fallback to wayland-3, got backend=%v disp=%q", backend, disp)
 	}
@@ -98,7 +101,7 @@ func TestProbeBackend_X11Fallback(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	shimBin(t, "xclip")
 
-	backend, disp := probeBackend()
+	backend, disp := probeBackendFor("linux")
 	if backend != backendX11 {
 		t.Fatalf("expected x11 fallback, got %v", backend)
 	}
@@ -113,22 +116,28 @@ func TestProbeBackend_None(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
 	shimBin(t, "wl-paste", "xclip")
 
-	backend, _ := probeBackend()
+	backend, _ := probeBackendFor("linux")
 	if backend != backendUnknown {
 		t.Fatalf("expected unknown backend, got %v", backend)
+	}
+}
+
+func TestProbeBackend_Darwin(t *testing.T) {
+	shimBin(t, "pbcopy", "pbpaste")
+	backend, display := probeBackendFor("darwin")
+	if backend != backendDarwin || display != "" {
+		t.Fatalf("probeBackendFor(darwin) = %v, %q", backend, display)
 	}
 }
 
 func TestClipboardPlugin_ReProbesAfterFailure(t *testing.T) {
 	p := NewClipboardPlugin(nil, log.Nop(), false)
 
-	// First probe fails (compositor not up at boot) — nothing cached.
 	setProbe(t, p, func() (clipboardBackend, string) { return backendUnknown, "" })
 	if b, _ := p.getBackend(); b != backendUnknown {
 		t.Fatalf("expected unknown on first probe, got %v", b)
 	}
 
-	// Wayland becomes available later — the next call must re-probe and cache it.
 	setProbe(t, p, func() (clipboardBackend, string) { return backendWayland, "wayland-1" })
 	if b, d := p.getBackend(); b != backendWayland || d != "wayland-1" {
 		t.Fatalf("expected wayland-1 after re-probe, got backend=%v disp=%q", b, d)
@@ -155,6 +164,22 @@ func TestClipboardPlugin_CmdInjectsWaylandEnv(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("expected WAYLAND_DISPLAY=wayland-9 in subprocess env, got %v", cmd.Env)
+	}
+}
+
+func TestClipboardPlugin_DarwinCommandUsesUTF8(t *testing.T) {
+	p := NewClipboardPlugin(nil, log.Nop(), false)
+	setProbe(t, p, func() (clipboardBackend, string) { return backendDarwin, "" })
+	cmd := p.clipboardCmd("pbcopy")
+	found := false
+	for _, value := range cmd.Env {
+		if value == "LC_CTYPE=UTF-8" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected LC_CTYPE=UTF-8 in subprocess environment, got %v", cmd.Env)
 	}
 }
 
@@ -186,8 +211,7 @@ func TestRunClipboard_WrapsStderr(t *testing.T) {
 func TestRunClipboard_TimesOutHungSubprocess(t *testing.T) {
 	p := NewClipboardPlugin(nil, log.Nop(), false)
 
-	// A hung subprocess must be killed by the 2s timeout — and not instantly
-	// (that would regress to the old premature-cancel bug).
+	// A hung subprocess must be killed by the 2s timeout, not instantly.
 	//
 	// Two shapes of "hung" are covered: a plain child (sh -c 'sleep 30') and
 	// a child that forks a grandchild still holding the stdout pipe
@@ -258,7 +282,6 @@ func TestPush_EmptyOutputSendsNothing(t *testing.T) {
 	p := NewClipboardPlugin(nil, log.Nop(), false)
 	setProbe(t, p, func() (clipboardBackend, string) { return backendWayland, "wayland-1" })
 
-	// Tool reports success but no content — still nothing to push.
 	shimWith(t, "wl-paste", "#!/bin/sh\nexit 0\n")
 	dev := testutil.NewFakeSender("fake")
 
@@ -315,7 +338,6 @@ func TestPush_DoesNotEchoReceivedClipboard(t *testing.T) {
 		t.Fatalf("expected no echo packet, got %d", len(dev.Sent()))
 	}
 
-	// Exact round-trip (what wl-copy -n produces) must also be suppressed.
 	p.mu.Lock()
 	p.lastContent = "new clip"
 	p.mu.Unlock()
@@ -329,13 +351,40 @@ func TestPush_DoesNotEchoReceivedClipboard(t *testing.T) {
 		t.Fatalf("expected no echo packet, got %d", len(dev.Sent()))
 	}
 
-	// Genuinely different content must still be pushed.
 	shimWith(t, "wl-paste", "#!/bin/sh\nprintf 'something else'\n")
 	if err := Push(context.Background(), dev, p); err != nil {
 		t.Fatalf("expected success, got %v", err)
 	}
 	if len(dev.Sent()) != 1 {
 		t.Fatalf("expected 1 packet, got %d", len(dev.Sent()))
+	}
+}
+
+func TestPush_DarwinReadsTextAndSuppressesEcho(t *testing.T) {
+	p := NewClipboardPlugin(nil, log.Nop(), false)
+	setProbe(t, p, func() (clipboardBackend, string) { return backendDarwin, "" })
+	p.lastContent = "emoji 🙂"
+	shimWith(t, "pbpaste", "#!/bin/sh\nprintf 'emoji 🙂'\n")
+	dev := testutil.NewFakeSender("fake")
+	if err := Push(context.Background(), dev, p); err != nil {
+		t.Fatalf("Push() = %v", err)
+	}
+	if len(dev.Sent()) != 0 {
+		t.Fatalf("echoed local copy to phone: %d packets", len(dev.Sent()))
+	}
+	shimWith(t, "pbpaste", "#!/bin/sh\nprintf 'new emoji 🙂'\n")
+	if err := Push(context.Background(), dev, p); err != nil {
+		t.Fatalf("Push() = %v", err)
+	}
+	if len(dev.Sent()) != 1 {
+		t.Fatalf("sent %d packets, want 1", len(dev.Sent()))
+	}
+	var body ClipboardBody
+	if err := json.Unmarshal(dev.Sent()[0].Body, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Content != "new emoji 🙂" {
+		t.Fatalf("content = %q, want emoji text", body.Content)
 	}
 }
 
@@ -381,10 +430,8 @@ func TestClipboardPlugin_HandleConnect_Timestamps(t *testing.T) {
 	p := NewClipboardPlugin(nil, logger, false)
 	setProbe(t, p, func() (clipboardBackend, string) { return backendUnknown, "" })
 
-	// Set local timestamp to 1000.
 	p.SetLocalChangedAt(1000)
 
-	// Case 1: timestamp == 0 must be ignored per spec.
 	pkt0, _ := protocol.NewPacket("kdeconnect.clipboard.connect", ClipboardBody{
 		Content:   "ignore-zero",
 		Timestamp: 0,
@@ -402,7 +449,6 @@ func TestClipboardPlugin_HandleConnect_Timestamps(t *testing.T) {
 		t.Errorf("content with timestamp 0 was accepted")
 	}
 
-	// Case 2: timestamp < localChangedAt (e.g. 500 < 1000) must be ignored.
 	pktOlder, _ := protocol.NewPacket("kdeconnect.clipboard.connect", ClipboardBody{
 		Content:   "ignore-older",
 		Timestamp: 500,
@@ -417,7 +463,6 @@ func TestClipboardPlugin_HandleConnect_Timestamps(t *testing.T) {
 		t.Errorf("content with older timestamp was accepted")
 	}
 
-	// Case 3: timestamp >= localChangedAt (e.g. 2000 >= 1000) must be accepted.
 	pktNewer, _ := protocol.NewPacket("kdeconnect.clipboard.connect", ClipboardBody{
 		Content:   "accept-newer",
 		Timestamp: 2000,
@@ -438,7 +483,6 @@ func TestClipboardPlugin_HandleConnect_Timestamps(t *testing.T) {
 
 func TestClipboardPlugin_OnConnect_SendsLocalChangedAt(t *testing.T) {
 	dir := t.TempDir()
-	// Fake tool returning "local text"
 	script := "#!/bin/sh\nprintf 'local text'\n"
 	if err := os.WriteFile(filepath.Join(dir, "wl-paste"), []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake wl-paste: %v", err)
@@ -475,7 +519,6 @@ func TestClipboardPlugin_OnConnect_SendsLocalChangedAt(t *testing.T) {
 
 func TestClipboardPlugin_OnConnect_SkipsEmptyClipboard(t *testing.T) {
 	dir := t.TempDir()
-	// Fake tool returning nothing
 	script := "#!/bin/sh\nexit 0\n"
 	if err := os.WriteFile(filepath.Join(dir, "wl-paste"), []byte(script), 0o755); err != nil {
 		t.Fatalf("write fake wl-paste: %v", err)

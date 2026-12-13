@@ -3,13 +3,16 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
+	"sync/atomic"
 	"syscall"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/events"
+	"github.com/bethropolis/kcd/internal/termcolor"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -24,6 +27,10 @@ var watchCmd = &cli.Command{
 			Aliases: []string{"e"},
 			Usage:   "Filter events by type (e.g. device.connected, battery.update)",
 		},
+		&cli.StringSliceFlag{
+			Name:  "handles",
+			Usage: "Claim a client capability (e.g. notifications: this watch receives notification events and the daemon suppresses its own popups)",
+		},
 		&cli.BoolFlag{
 			Name:  "json",
 			Usage: "Output raw NDJSON instead of human-readable text",
@@ -36,6 +43,9 @@ var watchCmd = &cli.Command{
 		}
 
 		isJSON := cmd.Bool("json")
+		// The palette is used only by the human-readable branch below, so
+		// --json output is never colored.
+		palette := termcolor.For(os.Stdout)
 
 		watchCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -52,14 +62,22 @@ var watchCmd = &cli.Command{
 
 		ch := make(chan events.Event, 64)
 
-		// Consumer goroutine
+		// Resume cursor: reconnects ask the daemon to replay after the
+		// last sequence we actually received, instead of starting over.
+		var lastSeq atomic.Uint64
 		go func() {
 			for ev := range ch {
+				switch {
+				case ev.Type == events.TypeStreamGap:
+					lastSeq.Store(0)
+				case ev.Seq > 0:
+					lastSeq.Store(ev.Seq)
+				}
 				if isJSON {
 					b, _ := json.Marshal(ev)
 					fmt.Println(string(b))
 				} else {
-					fmt.Print(formatEvent(ev))
+					fmt.Print(formatEventStyled(ev, palette))
 				}
 			}
 		}()
@@ -73,11 +91,14 @@ var watchCmd = &cli.Command{
 			}
 
 			start := time.Now()
-			err := cl.Watch(watchCtx, cmd.StringSlice("events"), ch)
+			err := cl.WatchWithOptions(watchCtx, client.WatchOptions{
+				Filters: cmd.StringSlice("events"),
+				Handles: cmd.StringSlice("handles"),
+				Since:   lastSeq.Load(),
+			}, ch)
 
-			// If err != nil, the connection failed or disconnected
 			if err != nil {
-				if err == context.Canceled {
+				if errors.Is(err, context.Canceled) {
 					return nil
 				}
 				fmt.Fprintf(os.Stderr, "Daemon disconnected or not running: %v. Reconnecting in %v...\n", err, backoff)
@@ -89,7 +110,6 @@ var watchCmd = &cli.Command{
 
 			select {
 			case <-time.After(backoff):
-				// Exponential backoff
 				backoff *= 2
 				if backoff > maxBackoff {
 					backoff = maxBackoff
@@ -122,16 +142,31 @@ func watchDevices(ctx context.Context, cl *client.Client, pairedOnly, connectedO
 
 	filters := []string{"device.connected", "device.disconnected", "device.added", "device.removed"}
 	ch := make(chan events.Event, 8)
+	canClear := stdoutIsTerminal(os.Stdout)
 	go func() {
 		for range ch {
 			devs, err := cl.Devices()
 			if err != nil {
 				continue
 			}
-			fmt.Print("\033[2J\033[H") // clear screen
+			fmt.Print(clearScreenSequence(canClear))
 			printDeviceTable(filterDevices(devs, pairedOnly, connectedOnly, bluetoothOnly))
 		}
 	}()
 
 	return cl.Watch(watchCtx, filters, ch)
+}
+
+// stdoutIsTerminal reports whether f is a terminal.
+func stdoutIsTerminal(f *os.File) bool {
+	return termcolor.IsTerminal(f)
+}
+
+// clearScreenSequence returns the clear-and-home escape only when canClear
+// is true, because writing it to a pipe embeds control bytes in captured output.
+func clearScreenSequence(canClear bool) string {
+	if !canClear {
+		return ""
+	}
+	return "\033[2J\033[H"
 }

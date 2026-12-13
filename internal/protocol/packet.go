@@ -26,6 +26,10 @@ const MaxIdentityPacketSize = 512 * 1024
 // The reader has discarded the rest of that line and can continue safely.
 var ErrPacketTooLarge = errors.New("protocol: packet too large")
 
+// ErrMalformedPacket indicates a complete line that is not valid packet JSON.
+// The line is consumed, so the reader can drop it and continue safely.
+var ErrMalformedPacket = errors.New("protocol: malformed packet")
+
 // Packet represents a single KDE Connect packet on the wire.
 // Body is kept as json.RawMessage so the router never unmarshals plugin payloads.
 type Packet struct {
@@ -123,13 +127,13 @@ func ReadPacketBounded(r *bufio.Reader, max int) (*Packet, error) {
 	}
 
 	if len(line) == 0 {
-		return nil, fmt.Errorf("protocol: empty packet")
+		return nil, fmt.Errorf("%w: empty packet", ErrMalformedPacket)
 	}
 
 	pkt := AcquirePacket()
 	if err := json.Unmarshal(line, pkt); err != nil {
 		ReleasePacket(pkt)
-		return nil, fmt.Errorf("protocol: unmarshal: %w", err)
+		return nil, fmt.Errorf("%w: %w", ErrMalformedPacket, err)
 	}
 
 	return pkt, nil
@@ -146,14 +150,18 @@ func readLineBounded(r *bufio.Reader, max int) ([]byte, error) {
 	chunk, err := r.ReadSlice('\n')
 	if err == nil {
 		if len(chunk) > max {
-			discardLine(r, chunk, err)
+			if !discardLine(r, chunk, err, discardBudget(max)) {
+				return nil, fmt.Errorf("protocol: oversized line discard budget exceeded")
+			}
 			return nil, fmt.Errorf("%w (%d bytes, max %d)", ErrPacketTooLarge, len(chunk), max)
 		}
 		return chunk, nil
 	}
 	line := make([]byte, 0, min(max, 4096))
 	if len(chunk) > max {
-		discardLine(r, chunk, err)
+		if !discardLine(r, chunk, err, discardBudget(max)) {
+			return nil, fmt.Errorf("protocol: oversized line discard budget exceeded")
+		}
 		return nil, fmt.Errorf("%w (%d bytes, max %d)", ErrPacketTooLarge, len(chunk), max)
 	}
 	line = append(line, chunk...)
@@ -169,7 +177,9 @@ func readLineBounded(r *bufio.Reader, max int) ([]byte, error) {
 	for {
 		chunk, err := r.ReadSlice('\n')
 		if len(chunk) > max-len(line) {
-			discardLine(r, chunk, err)
+			if !discardLine(r, chunk, err, discardBudget(max)) {
+				return nil, fmt.Errorf("protocol: oversized line discard budget exceeded")
+			}
 			return nil, fmt.Errorf("%w (%d bytes, max %d)", ErrPacketTooLarge, len(line)+len(chunk), max)
 		}
 		line = append(line, chunk...)
@@ -187,14 +197,26 @@ func readLineBounded(r *bufio.Reader, max int) ([]byte, error) {
 	}
 }
 
-func discardLine(r *bufio.Reader, chunk []byte, err error) {
+// discardBudget bounds how many bytes readLineBounded will skip while
+// resyncing past an oversized line: a peer streaming garbage without a
+// newline must not pin the read loop discarding forever.
+func discardBudget(max int) int {
+	return min(max*4, 4<<20)
+}
+
+func discardLine(r *bufio.Reader, chunk []byte, err error, budget int) bool {
 	if err == nil || (len(chunk) > 0 && chunk[len(chunk)-1] == '\n') {
-		return
+		return true
 	}
+	discarded := len(chunk)
 	for {
 		chunk, err = r.ReadSlice('\n')
+		discarded += len(chunk)
 		if err == nil || (len(chunk) > 0 && chunk[len(chunk)-1] == '\n') || !errors.Is(err, bufio.ErrBufferFull) {
-			return
+			return true
+		}
+		if discarded > budget {
+			return false
 		}
 	}
 }
