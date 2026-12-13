@@ -69,6 +69,20 @@ type ConnectResult struct {
 	DeviceID string `json:"deviceId,omitempty"`
 }
 
+// ClipboardPushResponse is the data of a clipboard_push reply on success:
+// Kind is "text" for a text push, "image" when an image was sent (File is
+// its base name), and "none" when the clipboard was empty and nothing was
+// sent. DeviceID and DeviceName are optional additive fields populated by
+// current daemons so clients (KCDBar/CLI) can name the recipient without a
+// second devices lookup; older daemons may omit them, and text pushes on
+// older daemons omit data entirely.
+type ClipboardPushResponse struct {
+	Kind       string `json:"kind"`
+	File       string `json:"file,omitempty"`
+	DeviceID   string `json:"deviceId,omitempty"`
+	DeviceName string `json:"deviceName,omitempty"`
+}
+
 // Request is sent from the client to the local daemon.
 type Request struct {
 	Command string          `json:"cmd"`

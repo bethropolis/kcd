@@ -126,7 +126,14 @@ func (p *ClipboardPlugin) clipboardCmd(name string, args ...string) *exec.Cmd {
 // runClipboard runs a clipboard subprocess bounded by timeout, wrapping the
 // tool's stderr into failures so the real reason surfaces, not "exit status N".
 func (p *ClipboardPlugin) runClipboard(ctx context.Context, cmd *exec.Cmd) ([]byte, error) {
-	tctx, cancel := context.WithTimeout(ctx, clipboardTimeout)
+	return p.runClipboardTool(ctx, cmd, clipboardTimeout, true)
+}
+
+// runClipboardTool is runClipboard with a caller timeout and optional
+// backend invalidation. Image probes pass invalidate=false: a failed image
+// tool must not tear down the text backend.
+func (p *ClipboardPlugin) runClipboardTool(ctx context.Context, cmd *exec.Cmd, timeout time.Duration, invalidate bool) ([]byte, error) {
+	tctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
 	timed := exec.CommandContext(tctx, cmd.Path, cmd.Args[1:]...)
@@ -135,14 +142,14 @@ func (p *ClipboardPlugin) runClipboard(ctx context.Context, cmd *exec.Cmd) ([]by
 	timed.Stdin = nil
 
 	var stderr bytes.Buffer
-	timed.Stderr = &stderr
+	timed.Stderr = &cappedWriter{w: &stderr, remaining: 4096}
 
 	out, err := timed.Output()
 	if err != nil {
 		if msg := strings.TrimSpace(stderr.String()); msg != "" {
 			err = fmt.Errorf("%w: %s", err, msg)
 		}
-		if !isNoSelection(err) {
+		if invalidate && !isNoSelection(err) {
 			p.invalidateBackend()
 		}
 	}

@@ -14,7 +14,7 @@ import (
 var clipboardCmd = &cli.Command{
 	Name:      "clipboard",
 	Usage:     "Sync local clipboard content to a device",
-	ArgsUsage: "[device-id]",
+	ArgsUsage: "[device]",
 	Flags: []cli.Flag{
 		&cli.BoolFlag{
 			Name:    "watch",
@@ -32,14 +32,31 @@ var clipboardCmd = &cli.Command{
 			return err
 		}
 
-		targetID, err := resolveDeviceID(cmd, cl)
+		dev, err := resolveDevice(cmd, cl)
 		if err != nil {
 			return err
 		}
-		if err := cl.ClipboardPush(targetID); err != nil {
+		targetID := dev.ID
+		result, err := cl.ClipboardPushResult(targetID)
+		if err != nil {
 			return err
 		}
-		fmt.Printf("Clipboard pushed to %s\n", targetID)
+		name := result.DeviceName
+		if name == "" {
+			name = dev.Name
+		}
+		if name == "" {
+			name = targetID
+		}
+		if result.Kind == "none" {
+			fmt.Println("Clipboard is empty; nothing sent")
+			return nil
+		}
+		if result.Kind == "image" {
+			fmt.Printf("Clipboard image sent to %s (%s)\n", name, result.File)
+			return nil
+		}
+		fmt.Printf("Clipboard sent to %s\n", name)
 		return nil
 	},
 }

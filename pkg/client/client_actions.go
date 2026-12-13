@@ -31,8 +31,30 @@ func (c *Client) Battery(deviceID string) (int, bool, error) {
 
 // ClipboardPush triggers an outgoing clipboard sync from desktop to device.
 func (c *Client) ClipboardPush(deviceID string) error {
-	_, err := c.Call(ipc.CmdClipboardPush, ipc.DevicePayload{DeviceID: deviceID})
+	_, err := c.ClipboardPushResult(deviceID)
 	return err
+}
+
+// ClipboardPushResult is ClipboardPush plus the outcome detail: for an
+// image push, Kind is "image" and File is the sent file's base name; for
+// an empty clipboard, Kind is "none" and nothing was sent; for text the
+// daemon reports Kind "text", but an old daemon may omit data entirely,
+// in which case Kind defaults to "text" (old-daemon compat). Current
+// daemons also populate DeviceID and DeviceName with the recipient.
+func (c *Client) ClipboardPushResult(deviceID string) (ipc.ClipboardPushResponse, error) {
+	resp, err := c.Call(ipc.CmdClipboardPush, ipc.DevicePayload{DeviceID: deviceID})
+	if err != nil {
+		return ipc.ClipboardPushResponse{}, err
+	}
+	var result ipc.ClipboardPushResponse
+	if len(resp.Data) > 0 {
+		if err := json.Unmarshal(resp.Data, &result); err != nil {
+			return ipc.ClipboardPushResponse{}, err
+		}
+	} else {
+		result.Kind = "text"
+	}
+	return result, nil
 }
 
 // RemoteCommand is one executable command advertised by a remote device.
