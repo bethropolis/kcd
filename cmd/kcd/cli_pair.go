@@ -13,6 +13,7 @@ import (
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/protocol"
+	"github.com/bethropolis/kcd/internal/termcolor"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -105,6 +106,7 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 		if err := cl.BroadcastStart(); err != nil {
 			return fmt.Errorf("failed to start broadcast: %w", err)
 		}
+		palette := termcolor.For(os.Stdout)
 
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -150,7 +152,7 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 
 				if cmd.Bool("yes") {
 					if err := checkPairCandidate(cmd.String("expected-fingerprint"), cmd.Bool("known-only"), r.result, known); err != nil {
-						fmt.Printf("Refusing candidate: %s\n", err)
+						fmt.Print(formatRefusingCandidateLine(palette, err))
 						_ = cl.Unpair(r.result.DeviceID)
 						fmt.Println("Still listening… (Ctrl+C to cancel)")
 						continue
@@ -158,7 +160,7 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 					if _, err := cl.Pair(r.result.DeviceID); err != nil {
 						return fmt.Errorf("failed to accept pairing: %w", err)
 					}
-					fmt.Printf("Paired with %s (%s)\n", protocol.DisplayName(r.result.DeviceName), r.result.DeviceID)
+					fmt.Print(formatPairedWithLine(palette, r.result.DeviceName, r.result.DeviceID))
 					return nil
 				}
 
@@ -169,23 +171,38 @@ With --advertise-only: make this machine discoverable and wait, accepting nothin
 				response = strings.TrimSpace(strings.ToLower(response))
 				if response == "y" || response == "yes" {
 					if err := checkPairCandidate(cmd.String("expected-fingerprint"), cmd.Bool("known-only"), r.result, known); err != nil {
-						fmt.Printf("Refusing candidate: %s\n", err)
+						fmt.Print(formatRefusingCandidateLine(palette, err))
 						_ = cl.Unpair(r.result.DeviceID)
 						return nil
 					}
 					if _, err := cl.Pair(r.result.DeviceID); err != nil {
 						return fmt.Errorf("failed to accept pairing: %w", err)
 					}
-					fmt.Printf("Paired with %s (%s)\n", protocol.DisplayName(r.result.DeviceName), r.result.DeviceID)
+					fmt.Print(formatPairedWithLine(palette, r.result.DeviceName, r.result.DeviceID))
 					return nil
 				}
 
-				fmt.Println("Rejected pairing request")
+				fmt.Print(formatRejectedPairingLine(palette))
 				_ = cl.Unpair(r.result.DeviceID)
 				return nil
 			}
 		}
 	},
+}
+
+// formatPairedWithLine colors only "Paired" so the device name and ID stay copy-clean.
+func formatPairedWithLine(palette termcolor.Palette, name, id string) string {
+	return fmt.Sprintf("%s with %s (%s)\n", palette.Paint(termcolor.StyleGreen, "Paired"), protocol.DisplayName(name), id)
+}
+
+// formatRefusingCandidateLine colors only "Refusing" so the refusal reason stays plain.
+func formatRefusingCandidateLine(palette termcolor.Palette, err error) string {
+	return fmt.Sprintf("%s candidate: %s\n", palette.Paint(termcolor.StyleRed, "Refusing"), err)
+}
+
+// formatRejectedPairingLine colors only "Rejected" on the refusal line.
+func formatRejectedPairingLine(palette termcolor.Palette) string {
+	return fmt.Sprintf("%s pairing request\n", palette.Paint(termcolor.StyleRed, "Rejected"))
 }
 
 // pairDevice sends a pair request to an already-known device and reports the

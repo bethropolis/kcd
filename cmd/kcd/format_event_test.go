@@ -1,10 +1,12 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/bethropolis/kcd/internal/events"
+	"github.com/bethropolis/kcd/internal/termcolor"
 )
 
 // These tests pin the exact output of every format that existed before
@@ -317,6 +319,129 @@ func TestFormatEventSurvivesBadPayloads(t *testing.T) {
 				if !strings.HasSuffix(got, "\n") {
 					t.Fatalf("payload %#v: line is not newline terminated: %q", payload, got)
 				}
+			}
+		})
+	}
+}
+
+// enabledFormatPalette forces color on via ModeAlways so the test does not
+// depend on the test runner's stdout being a terminal.
+func enabledFormatPalette(t *testing.T) termcolor.Palette {
+	t.Helper()
+
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("pipe: %v", err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	t.Cleanup(func() { _ = w.Close() })
+
+	prev := termcolor.ModeNow()
+	termcolor.SetMode(termcolor.ModeAlways)
+	t.Cleanup(func() { termcolor.SetMode(prev) })
+
+	palette := termcolor.For(w)
+	if !palette.Enabled() {
+		t.Fatal("ModeAlways palette is disabled, want enabled")
+	}
+	return palette
+}
+
+// With color off the styled renderer must match the plain renderer exactly,
+// because scripts may already parse these lines.
+func TestFormatEventStyledColorOffMatchesPlain(t *testing.T) {
+	cases := []struct {
+		name string
+		ev   events.Event
+		want string
+	}{
+		{
+			name: "battery",
+			ev:   events.Event{Type: events.TypeBatteryUpdate, DeviceID: "d1", Payload: map[string]any{"charge": 62, "charging": false}},
+			want: "[d1] battery: 62% (charging: false)\n",
+		},
+		{
+			name: "share progress",
+			ev:   events.Event{Type: events.TypeShareProgress, DeviceID: "d1", Payload: map[string]any{"file": "a.png", "current": 10, "total": 20}},
+			want: "\r[d1] transfer: a.png... 10/20 bytes",
+		},
+		{
+			name: "unrendered type",
+			ev:   events.Event{Type: events.EventType("something.new"), DeviceID: "d1", Payload: nil},
+			want: "[d1] something.new\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := formatEventStyled(tc.ev, termcolor.Palette{}); got != tc.want {
+				t.Errorf("color-off styled = %q, want %q", got, tc.want)
+			}
+			if got := formatEvent(tc.ev); got != tc.want {
+				t.Errorf("plain = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// With color on only the event-kind label after the device prefix is dimmed:
+// the device ID, payload values, and verification code stay plain so they
+// remain copyable and greppable.
+func TestFormatEventStyledColorOnDimsLabelOnly(t *testing.T) {
+	palette := enabledFormatPalette(t)
+	cases := []struct {
+		name string
+		ev   events.Event
+		want string
+		off  string
+	}{
+		{
+			name: "battery",
+			ev:   events.Event{Type: events.TypeBatteryUpdate, DeviceID: "d1", Payload: map[string]any{"charge": 62, "charging": false}},
+			want: "[d1] \x1b[2mbattery:\x1b[0m 62% (charging: false)\n",
+			off:  "[d1] battery: 62% (charging: false)\n",
+		},
+		{
+			name: "notification cancelled keeps the id plain",
+			ev:   events.Event{Type: events.TypeNotificationCanceled, DeviceID: "d1", Payload: map[string]any{"id": "notif-abc"}},
+			want: "[d1] \x1b[2mnotification cancelled:\x1b[0m notif-abc\n",
+			off:  "[d1] notification cancelled: notif-abc\n",
+		},
+		{
+			name: "pair requested keeps the code plain",
+			ev:   events.Event{Type: events.TypePairRequested, DeviceID: "d1", Payload: map[string]any{"name": "Pixel", "type": "phone", "verificationKey": "12345"}},
+			want: "[d1] \x1b[2mpair request from\x1b[0m Pixel (phone). code: 12345\n",
+			off:  "[d1] pair request from Pixel (phone). code: 12345\n",
+		},
+		{
+			name: "share progress keeps the leading carriage return",
+			ev:   events.Event{Type: events.TypeShareProgress, DeviceID: "d1", Payload: map[string]any{"file": "a.png", "current": 10, "total": 20}},
+			want: "\r[d1] \x1b[2mtransfer:\x1b[0m a.png... 10/20 bytes",
+			off:  "\r[d1] transfer: a.png... 10/20 bytes",
+		},
+		{
+			name: "mpris dims only the state glyph",
+			ev:   events.Event{Type: events.TypeMprisUpdate, DeviceID: "d1", Payload: map[string]any{"isPlaying": true, "player": "Firefox", "title": "Song", "artist": "Band"}},
+			want: "[d1] \x1b[2m▶\x1b[0m Firefox - Song (Band)\n",
+			off:  "[d1] ▶ Firefox - Song (Band)\n",
+		},
+		{
+			name: "unrendered type dims the bare type token",
+			ev:   events.Event{Type: events.EventType("something.new"), DeviceID: "d1", Payload: nil},
+			want: "[d1] \x1b[2msomething.new\x1b[0m\n",
+			off:  "[d1] something.new\n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatEventStyled(tc.ev, palette)
+			if got != tc.want {
+				t.Errorf("color-on styled =\n%q\nwant\n%q", got, tc.want)
+			}
+			if stripped := ansiPattern.ReplaceAllString(got, ""); stripped != tc.off {
+				t.Errorf("stripped color-on = %q, want plain %q", stripped, tc.off)
+			}
+			if plain := formatEvent(tc.ev); plain != tc.off {
+				t.Errorf("plain = %q, want %q", plain, tc.off)
 			}
 		})
 	}

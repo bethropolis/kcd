@@ -4,10 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 
+	"github.com/bethropolis/kcd/internal/termcolor"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
+
+// lowBatteryCharge is the protocol's low threshold, so the CLI flags the same level the peer reports.
+const lowBatteryCharge = 15
 
 var batteryCmd = &cli.Command{
 	Name:      "battery",
@@ -48,10 +53,19 @@ func runBattery(cmd *cli.Command, cl *client.Client) error {
 		fmt.Println(string(out))
 		return nil
 	}
+	fmt.Print(formatBatteryLine(termcolor.For(os.Stdout), charge, charging))
+	return nil
+}
+
+// formatBatteryLine colors only the percentage token, and only at or below the low threshold.
+func formatBatteryLine(palette termcolor.Palette, charge int, charging bool) string {
 	state := "discharging"
 	if charging {
 		state = "charging"
 	}
-	fmt.Printf("Battery: %d%% (%s)\n", charge, state)
-	return nil
+	chargeText := fmt.Sprintf("%d%%", charge)
+	if charge <= lowBatteryCharge {
+		chargeText = palette.Paint(termcolor.StyleYellow, chargeText)
+	}
+	return fmt.Sprintf("Battery: %s (%s)\n", chargeText, state)
 }

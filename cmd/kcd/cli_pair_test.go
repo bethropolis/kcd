@@ -1,9 +1,13 @@
 package main
 
 import (
+	"errors"
+	"os"
+	"regexp"
 	"testing"
 
 	"github.com/bethropolis/kcd/internal/ipc"
+	"github.com/bethropolis/kcd/internal/termcolor"
 )
 
 func TestNormalizeFingerprint(t *testing.T) {
@@ -46,5 +50,54 @@ func TestCheckPairCandidate(t *testing.T) {
 	// Nil known set behaves as "nothing known".
 	if err := checkPairCandidate("", true, candidate, nil); err == nil {
 		t.Error("empty known set should refuse with known-only")
+	}
+}
+
+func TestPairResultLineColors(t *testing.T) {
+	off := termcolor.Palette{}
+	prev := termcolor.ModeNow()
+	termcolor.SetMode(termcolor.ModeAlways)
+	on := termcolor.For(os.Stdout)
+	termcolor.SetMode(prev)
+	strip := regexp.MustCompile("\x1b\\[[0-9;]*m").ReplaceAllString
+
+	cases := []struct {
+		name string
+		off  string
+		on   string
+	}{
+		{
+			name: "paired",
+			off:  "Paired with Pixel 8 Pro (dev1)\n",
+			on:   "\x1b[32mPaired\x1b[0m with Pixel 8 Pro (dev1)\n",
+		},
+		{
+			name: "refusing",
+			off:  "Refusing candidate: candidate dev1 is not in the known-devices file (--known-only)\n",
+			on:   "\x1b[31mRefusing\x1b[0m candidate: candidate dev1 is not in the known-devices file (--known-only)\n",
+		},
+		{
+			name: "rejected",
+			off:  "Rejected pairing request\n",
+			on:   "\x1b[31mRejected\x1b[0m pairing request\n",
+		},
+	}
+	renders := []func(termcolor.Palette) string{
+		func(p termcolor.Palette) string { return formatPairedWithLine(p, "Pixel 8 Pro", "dev1") },
+		func(p termcolor.Palette) string {
+			return formatRefusingCandidateLine(p, errors.New("candidate dev1 is not in the known-devices file (--known-only)"))
+		},
+		func(p termcolor.Palette) string { return formatRejectedPairingLine(p) },
+	}
+	for i, tc := range cases {
+		if got := renders[i](off); got != tc.off {
+			t.Errorf("%s off = %q, want %q", tc.name, got, tc.off)
+		}
+		if got := renders[i](on); got != tc.on {
+			t.Errorf("%s on = %q, want %q", tc.name, got, tc.on)
+		}
+		if got := strip(renders[i](on), ""); got != tc.off {
+			t.Errorf("%s stripped on = %q, want off %q", tc.name, got, tc.off)
+		}
 	}
 }

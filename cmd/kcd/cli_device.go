@@ -13,6 +13,7 @@ import (
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/protocol"
+	"github.com/bethropolis/kcd/internal/termcolor"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -37,15 +38,8 @@ func resolveDeviceID(cmd *cli.Command, cl *client.Client) (string, error) {
 // by exact ID, unique ID prefix, or unique name; otherwise the sole paired
 // connected device, or a picker/error naming the candidates.
 func resolveDevice(cmd *cli.Command, cl *client.Client) (resolvedDevice, error) {
-	interactive := isTerminalFile(os.Stdin) && isTerminalFile(os.Stdout)
+	interactive := termcolor.IsTerminal(os.Stdin) && termcolor.IsTerminal(os.Stdout)
 	return resolveDeviceWithIO(cmd, cl, os.Stdin, os.Stderr, interactive)
-}
-
-// isTerminalFile reports whether f is a terminal, using the stdlib character
-// device signal so no extra dependency is needed.
-func isTerminalFile(f *os.File) bool {
-	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 // resolveDeviceWithIO is resolveDevice with the picker input and output

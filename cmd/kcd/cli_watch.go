@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bethropolis/kcd/internal/events"
+	"github.com/bethropolis/kcd/internal/termcolor"
 	"github.com/bethropolis/kcd/pkg/client"
 	"github.com/urfave/cli/v3"
 )
@@ -42,6 +43,9 @@ var watchCmd = &cli.Command{
 		}
 
 		isJSON := cmd.Bool("json")
+		// The palette is used only by the human-readable branch below, so
+		// --json output is never colored.
+		palette := termcolor.For(os.Stdout)
 
 		watchCtx, cancel := context.WithCancel(ctx)
 		defer cancel()
@@ -73,7 +77,7 @@ var watchCmd = &cli.Command{
 					b, _ := json.Marshal(ev)
 					fmt.Println(string(b))
 				} else {
-					fmt.Print(formatEvent(ev))
+					fmt.Print(formatEventStyled(ev, palette))
 				}
 			}
 		}()
@@ -138,16 +142,31 @@ func watchDevices(ctx context.Context, cl *client.Client, pairedOnly, connectedO
 
 	filters := []string{"device.connected", "device.disconnected", "device.added", "device.removed"}
 	ch := make(chan events.Event, 8)
+	canClear := stdoutIsTerminal(os.Stdout)
 	go func() {
 		for range ch {
 			devs, err := cl.Devices()
 			if err != nil {
 				continue
 			}
-			fmt.Print("\033[2J\033[H") // clear screen
+			fmt.Print(clearScreenSequence(canClear))
 			printDeviceTable(filterDevices(devs, pairedOnly, connectedOnly, bluetoothOnly))
 		}
 	}()
 
 	return cl.Watch(watchCtx, filters, ch)
+}
+
+// stdoutIsTerminal reports whether f is a terminal.
+func stdoutIsTerminal(f *os.File) bool {
+	return termcolor.IsTerminal(f)
+}
+
+// clearScreenSequence returns the clear-and-home escape only when canClear
+// is true, because writing it to a pipe embeds control bytes in captured output.
+func clearScreenSequence(canClear bool) string {
+	if !canClear {
+		return ""
+	}
+	return "\033[2J\033[H"
 }
