@@ -56,7 +56,7 @@ func TestProbeBackend_WaylandFromSocket(t *testing.T) {
 	// the systemd-user-service boot case. Must resolve to Wayland.
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("DISPLAY", ":0")
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", testutil.ShortTempDir(t))
 	shimBin(t, "wl-paste", "wl-copy")
 	listenWaylandSocket(t, filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-1"))
 
@@ -71,7 +71,7 @@ func TestProbeBackend_WaylandFromSocket(t *testing.T) {
 
 func TestProbeBackend_WaylandFromEnv(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", testutil.ShortTempDir(t))
 	shimBin(t, "wl-paste", "wl-copy")
 	listenWaylandSocket(t, filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-0"))
 
@@ -85,7 +85,7 @@ func TestProbeBackend_StaleEnvFallsBackToSocket(t *testing.T) {
 	// WAYLAND_DISPLAY points at a socket that no longer exists, but another
 	// live socket is present — the probe must not trust the stale var.
 	t.Setenv("WAYLAND_DISPLAY", "wayland-99")
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", testutil.ShortTempDir(t))
 	shimBin(t, "wl-paste", "wl-copy")
 	listenWaylandSocket(t, filepath.Join(os.Getenv("XDG_RUNTIME_DIR"), "wayland-3"))
 
@@ -98,7 +98,7 @@ func TestProbeBackend_StaleEnvFallsBackToSocket(t *testing.T) {
 func TestProbeBackend_X11Fallback(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("DISPLAY", ":0")
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", testutil.ShortTempDir(t))
 	shimBin(t, "xclip")
 
 	backend, disp := probeBackendFor("linux")
@@ -113,7 +113,7 @@ func TestProbeBackend_X11Fallback(t *testing.T) {
 func TestProbeBackend_None(t *testing.T) {
 	t.Setenv("WAYLAND_DISPLAY", "")
 	t.Setenv("DISPLAY", "")
-	t.Setenv("XDG_RUNTIME_DIR", t.TempDir())
+	t.Setenv("XDG_RUNTIME_DIR", testutil.ShortTempDir(t))
 	shimBin(t, "wl-paste", "xclip")
 
 	backend, _ := probeBackendFor("linux")

@@ -4,6 +4,7 @@ import (
 	"crypto/tls"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -61,6 +62,12 @@ func TestProtocolCompatMatrixCoversAllCapabilities(t *testing.T) {
 		}
 		pktType := strings.Trim(fields[1], " `")
 		if pktType == "kdeconnect.identity" {
+			continue
+		}
+		// Digitizer is not registered on macOS (setupPlugins skips it:
+		// uinput tablets are Linux-only), so its matrix rows legitimately
+		// have no advertised capabilities there.
+		if runtime.GOOS == "darwin" && (pktType == "kdeconnect.digitizer" || pktType == "kdeconnect.digitizer.session") {
 			continue
 		}
 		if strings.Contains(fields[2], "✓") && !inSet[pktType] {
