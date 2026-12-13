@@ -3,7 +3,6 @@ package daemon
 import (
 	"crypto/tls"
 
-	"github.com/bethropolis/kcd/internal/bluetooth"
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
@@ -16,7 +15,7 @@ type transportEnv struct {
 	tls               *tls.Config
 	identity          *protocol.Packet
 	bluetoothIdentity *protocol.Packet
-	bluetooth         *bluetooth.Manager
+	bluetooth         bluetoothManager
 	devices           *device.Registry
 	plugins           *plugin.Registry
 	localID           string
