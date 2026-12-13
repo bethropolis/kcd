@@ -199,8 +199,6 @@ LaunchAgent (`packaging/io.github.bethropolis.kcd.plist`) is a bare launchd job
 and cannot carry `Info.plist` usage strings; whether it can hold the grant is
 unverified, and a `kcd daemon` started from Terminal is a different identity.
 A denial or unsupported backend must be logged without breaking LAN startup.
-See [Bluetooth on macOS](MACOS_BLUETOOTH.md) for the permission model and
-hardware-test procedure.
 
 The RFCOMM stream is multiplexed using KDE Connect's protocol v1: a 19-byte
 header (type, big-endian length, 16-byte UUID), a version frame, and

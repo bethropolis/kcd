@@ -400,7 +400,7 @@ Security → Bluetooth**. Permission is granted to the process that calls
 IOBluetooth, so the LaunchAgent installed by `scripts/install-macos.sh` and
 a manually started `kcd daemon` are different launch contexts; whether the
 LaunchAgent can hold the grant is unverified. A denial must leave LAN
-working. See [Bluetooth on macOS](MACOS_BLUETOOTH.md).
+working.
 
 The backend is **outgoing-only**: phone-initiated RFCOMM is not accepted
 until the bond-before-data ordering is proven; incoming SDP publication is

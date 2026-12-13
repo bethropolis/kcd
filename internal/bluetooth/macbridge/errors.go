@@ -45,7 +45,7 @@ var (
 	ErrConnectFirst = errors.New("macbridge: Bluetooth baseband connection failed")
 	// ErrDialTimeout reports that the Bluetooth dial did not complete. If it
 	// repeats, IOBluetooth is in a stuck session state that only a Mac
-	// Bluetooth power cycle clears (see docs/MACOS_BLUETOOTH.md).
+	// Bluetooth power cycle clears.
 	ErrDialTimeout = errors.New("macbridge: Bluetooth dial timed out; toggle Mac Bluetooth off/on if this repeats")
 	// ErrPowerWatchUnsupported reports that macOS controller power and system
 	// sleep/wake transitions have no verified non-polling source in the daemon
