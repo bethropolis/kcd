@@ -414,3 +414,22 @@ smoke showed pause/resume but no completed post-cycle reconnect), D doctor/
 cleanup/docs. Link refresh ships as default (D1 decision; drops other
 phone profiles once — user OK still pending per bridge). Plan §3 hardware
 acceptance is the user's to run. Nothing committed.
+
+### Device targeting implemented (2026-12-13, uncommitted)
+
+Per `docs/plans/device-targeting.md` (user: "go"): `resolveDevice` accepts a
+full ID (fast path, no IPC), unique ≥6-char ID prefix, or unique
+case-insensitive device name among paired devices; ambiguous errors list
+`name (id)`. No-arg with several paired+connected on a TTY (stdin+stdout
+char device, no new dependency) prints a numbered picker to stderr; non-TTY
+errors listing `name (id)`. CLI output names the recipient (`Clipboard sent
+to X`, image `(<file>)`, `<okMsg> to <Name>` for device actions). IPC is
+additive: `clipboard_push` always returns
+`{kind, deviceId, deviceName[, file]}`; `ClipboardPushResult` decodes the new
+fields and defaults absent data to `text`. Companion KCDBar picker lives in
+`../kcdbar` (branch `fix/smooth-media-paging`, also uncommitted). Verified:
+`-race` cmd/ipc/client, daemon clipboard route tests 4/4, gofmt/vet clean,
+golangci-lint 0 issues, `CGO_ENABLED=0` build. Live two-phone CLI checks
+(by-name, TTY picker) remain manual. Nothing committed; the pre-existing
+dirty tree (clipboard-image work etc.) is otherwise untouched. Details in
+the newest `bridge.md` entry.

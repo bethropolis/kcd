@@ -13,10 +13,15 @@ These flags apply to every command:
 | `--instance <name>` | — | Named isolated daemon instance (`$XDG_RUNTIME_DIR/kcd/<name>/kcd.sock`) |
 | `--config <path>` | `~/.config/kcd/kcd.toml` | Path to config file |
 | `--log-level <level>` | `info` | Log verbosity: `debug`, `info`, `warn`, `error`, `quiet` |
+| `--color <mode>` | `auto` | Colored output: `auto`, `always`, `never` |
 | `--help`, `-h` | — | Show help |
 | `--version`, `-v` | — | Show version, commit, and build date |
 
 `--instance`, `--config`, and `--log-level` can also be set via environment variables `KCD_INSTANCE`, `KCD_CONFIG`, and `KCD_LOG_LEVEL`.
+
+Color is decided per stream (stdout and stderr independently): `--color=always` forces it, `--color=never` disables it, and `auto` enables it only for a terminal when `TERM` is set and not `dumb`. `NO_COLOR` (any non-empty value) disables color and wins over everything except `--color=always`; `CLICOLOR_FORCE` (non-empty, not `0`) forces it on; `CLICOLOR=0` disables it. Piped or redirected output is never colored unless forced. Color applies only to a few status tokens (state words, check marks, `warning:`/`error:` prefixes) — never to JSON output, device IDs, addresses, or verification codes. `--color` is CLI-only; there is no config-file key.
+
+In `--help` output the style map is: section headers (`COMMANDS:`, `GLOBAL OPTIONS:`, …) bold yellow; the command path in `NAME:`/`USAGE:` lines bold; command, subcommand, and flag names cyan; `<placeholder>` and `[optional]` tokens yellow; `[$ENV_VAR]`, `(default: …)`, and example comments dim; descriptions plain. Every command's help ends with an `EXAMPLES:` block of copy-pasteable commands (placeholders like `<device-id>`, never real IDs or a `$` prompt).
 
 Flags must come before positional arguments (`kcd battery --json <device-id>`, not `kcd battery <device-id> --json`). Anything after the first positional is treated as an argument, so a trailing flag is silently ignored rather than rejected.
 
@@ -638,13 +643,23 @@ plugin cannot receive a request.
 
 ## clipboard
 
-Push the local clipboard content to a device.
+Push the local clipboard content to a device. On success it prints the
+recipient's name: `Clipboard sent to <device-name>` for text, or
+`Clipboard image sent to <device-name> (clipboard-….png)` when the
+clipboard holds an image instead of text; the temp file is deleted after
+the transfer. An empty clipboard prints `Clipboard is empty; nothing sent`
+and sends nothing. `--watch` remains text-only. A file copied
+in Finder/a file manager sends its name as text, not the file itself.
 
 ```
-kcd clipboard [device-id]
+kcd clipboard [device]
 ```
 
-If `device-id` is omitted, `kcd` automatically targets the first paired and connected device.
+The device may be given as a device ID, a unique ID prefix, or its name
+(quote names with spaces, e.g. `kcd clipboard "itel RS4"`). If it is
+omitted, `kcd` targets the only paired and connected device, or offers a
+numbered picker on an interactive terminal when several are connected
+(non-terminal use errors instead).
 
 **Clipboard backend detection**
 

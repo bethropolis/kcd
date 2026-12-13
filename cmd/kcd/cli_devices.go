@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/protocol"
+	"github.com/bethropolis/kcd/internal/termcolor"
 	"github.com/bethropolis/kcd/internal/transport"
 	"github.com/urfave/cli/v3"
 )
@@ -97,17 +99,52 @@ func filterDevices(devices []device.DeviceInfo, pairedOnly, connectedOnly, bluet
 }
 
 func printDeviceTable(devices []device.DeviceInfo) {
+	renderDeviceTable(os.Stdout, devices, termcolor.For(os.Stdout))
+}
+
+// renderDeviceTable pads painted cells with termcolor.Pad because fmt width
+// verbs count escape bytes, which would misalign colored columns.
+func renderDeviceTable(w io.Writer, devices []device.DeviceInfo, pal termcolor.Palette) {
 	if len(devices) == 0 {
-		fmt.Println("No devices found.")
+		fmt.Fprintln(w, "No devices found.")
 		return
 	}
-	fmt.Printf("%-36s %-20s %-8s %-10s %-10s %-10s %s\n", "DEVICE ID", "NAME", "TYPE", "STATE", "CONNECTED", "TRANSPORT", "ADDRESS")
-	fmt.Println("------------------------------------------------------------------------------------------------------------------------------")
+	fmt.Fprintf(w, "%s %s %s %s %s %s %s\n",
+		termcolor.Pad(pal.Paint(termcolor.StyleDim, "DEVICE ID"), 36),
+		termcolor.Pad(pal.Paint(termcolor.StyleDim, "NAME"), 20),
+		termcolor.Pad(pal.Paint(termcolor.StyleDim, "TYPE"), 8),
+		termcolor.Pad(pal.Paint(termcolor.StyleDim, "STATE"), 10),
+		termcolor.Pad(pal.Paint(termcolor.StyleDim, "CONNECTED"), 10),
+		termcolor.Pad(pal.Paint(termcolor.StyleDim, "TRANSPORT"), 10),
+		pal.Paint(termcolor.StyleDim, "ADDRESS"))
+	fmt.Fprintln(w, pal.Paint(termcolor.StyleDim, "------------------------------------------------------------------------------------------------------------------------------"))
 	for _, d := range devices {
-		fmt.Printf("%-36s %-20s %-8s %-10s %-10v %-10s %s\n",
-			d.ID, protocol.DisplayName(d.Name), d.Type, d.State, d.Connected,
+		fmt.Fprintf(w, "%-36s %-20s %-8s %s %s %-10s %s\n",
+			d.ID, protocol.DisplayName(d.Name), d.Type,
+			termcolor.Pad(paintDeviceState(pal, d.State), 10),
+			termcolor.Pad(paintConnected(pal, d.Connected), 10),
 			orDash(d.Transport), deviceAddress(d))
 	}
+}
+
+func paintDeviceState(pal termcolor.Palette, state device.PairingState) string {
+	switch state {
+	case device.StatePaired:
+		return pal.Paint(termcolor.StyleGreen, state.String())
+	case device.StateUnpaired:
+		return pal.Paint(termcolor.StyleDim, state.String())
+	case device.StatePairRequested, device.StatePairRequestedByPeer:
+		return pal.Paint(termcolor.StyleYellow, state.String())
+	default:
+		return state.String()
+	}
+}
+
+func paintConnected(pal termcolor.Palette, connected bool) string {
+	if connected {
+		return pal.Paint(termcolor.StyleGreen, "true")
+	}
+	return pal.Paint(termcolor.StyleDim, "false")
 }
 
 // deviceAddress returns the last known dial target: Bluetooth addresses use a

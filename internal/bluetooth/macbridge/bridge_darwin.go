@@ -182,7 +182,7 @@ func Open(logger log.Logger, deliver func(address string, raw net.Conn, incoming
 	bridge.linkConnected = bridge.deviceConnectedOnLoop
 	bridge.linkTeardown = bridge.TeardownAddress
 	bridge.basebandConnect = api.openBasebandConnection
-	if err := loop.PostWait(context.Background(), func() { logDelegateDiagnostics(&api.cache, api) }); err != nil {
+	if err := loop.PostWait(context.Background(), func() { logDelegateDiagnostics(&api.cache, api, logger) }); err != nil {
 		logger.Warn("macbridge: delegate diagnostics unavailable", log.Error(err))
 	}
 	if !activeBridge.CompareAndSwap(nil, bridge) {
@@ -688,7 +688,7 @@ func (b *Bridge) handleSDPResponse(dial *dialState, txID uint16, pdu []byte) {
 	decoder := b.sdpRecords
 	b.mu.Unlock()
 	channel, err := decoder.FindRFCOMMService(uuid)
-	logSDPCompletion(0, time.Since(dial.started), err == nil, channel)
+	b.logSDPCompletion(0, time.Since(dial.started), err == nil, channel)
 	if err != nil {
 		if errors.Is(err, sdp.ErrNoService) {
 			err = fmt.Errorf("%w: enable Bluetooth in KDE Connect on the phone", ErrNoService)

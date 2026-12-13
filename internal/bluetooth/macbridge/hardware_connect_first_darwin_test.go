@@ -255,6 +255,7 @@ type connectFirstCapture struct {
 }
 
 func startConnectFirstCapture() (*connectFirstCapture, error) {
+	EnableStderrDiagnostics()
 	r, w, err := os.Pipe()
 	if err != nil {
 		return nil, err

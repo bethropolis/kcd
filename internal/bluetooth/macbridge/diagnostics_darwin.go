@@ -9,12 +9,32 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
 	"github.com/ebitengine/purego/objc"
+
+	"github.com/bethropolis/kcd/internal/log"
 )
+
+// stderrDiagnostics gates the stderr diagnostics in this file. Off by
+// default: callback traces, the codesigning identity, and the parent
+// process name must not reach production stderr. Opt in with
+// KCD_BT_HW_DEBUG=1 or EnableStderrDiagnostics (the hardware harness).
+var stderrDiagnostics atomic.Bool
+
+func init() {
+	if os.Getenv("KCD_BT_HW_DEBUG") == "1" {
+		stderrDiagnostics.Store(true)
+	}
+}
+
+// EnableStderrDiagnostics turns the opt-in stderr diagnostics on.
+func EnableStderrDiagnostics() {
+	stderrDiagnostics.Store(true)
+}
 
 var callbackDiag struct {
 	sync.Once
@@ -60,6 +80,9 @@ func initCallbackDiagnostics() {
 // logCallback deliberately uses no Bridge state: callbacks call it before
 // loading activeBridge, which is the race being diagnosed.
 func logCallback(name string) {
+	if !stderrDiagnostics.Load() {
+		return
+	}
 	initCallbackDiagnostics()
 	var tid uint64
 	if callbackDiag.threadID != nil {
@@ -88,6 +111,9 @@ func logCallback(name string) {
 }
 
 func logRunLoopThreadID() {
+	if !stderrDiagnostics.Load() {
+		return
+	}
 	initCallbackDiagnostics()
 	var tid uint64
 	if callbackDiag.threadID != nil {
@@ -104,6 +130,9 @@ func logRunLoopThreadID() {
 }
 
 func logProcessIdentity() {
+	if !stderrDiagnostics.Load() {
+		return
+	}
 	executable, _ := os.Executable()
 	parent := os.Getppid()
 	var processName [256]byte
@@ -156,12 +185,18 @@ func iorReturnName(status int32) string {
 // logSDPCompletion records one SDP outcome in a form that can be compared with
 // the phone's actual listening channel. It deliberately omits addresses, names
 // and service descriptions: only the timing, status and resolved numbers.
-func logSDPCompletion(status int32, elapsed time.Duration, found bool, channel uint8) {
-	fmt.Fprintf(os.Stderr, "macbridge: sdp complete status=%d elapsed_ms=%d kde_uuid_present=%t rfcomm_channel=%d\n",
-		status, elapsed.Milliseconds(), found, channel)
+func (b *Bridge) logSDPCompletion(status int32, elapsed time.Duration, found bool, channel uint8) {
+	b.logger.Debug("macbridge: sdp complete",
+		log.Int("status", int(status)),
+		log.Int64("elapsed_ms", elapsed.Milliseconds()),
+		log.Bool("kde_uuid_present", found),
+		log.Int("rfcomm_channel", int(channel)))
 }
 
-func logDelegateDiagnostics(cache *objcCache, api *runtimeAPI) {
+func logDelegateDiagnostics(cache *objcCache, api *runtimeAPI, logger log.Logger) {
+	if !stderrDiagnostics.Load() {
+		return
+	}
 	var classGetMethod func(objc.Class, objc.SEL) uintptr
 	var methodEncoding func(uintptr) *byte
 	objcLib, err := purego.Dlopen("/usr/lib/libobjc.A.dylib", purego.RTLD_NOW|purego.RTLD_GLOBAL)
@@ -182,7 +217,7 @@ func logDelegateDiagnostics(cache *objcCache, api *runtimeAPI) {
 				encoding = readCString(unsafe.Pointer(methodEncoding(method)))
 			}
 		}
-		fmt.Fprintf(os.Stderr, "macbridge: delegate selector=%s encoding=%s\n", name, encoding)
+		logger.Debug("macbridge: delegate selector", log.String("selector", name), log.String("encoding", encoding))
 	}
 	if api.cfRunLoopCopyAllModes != nil {
 		modes := api.cfRunLoopCopyAllModes(api.cfRunLoopGetCurrent())
@@ -194,7 +229,7 @@ func logDelegateDiagnostics(cache *objcCache, api *runtimeAPI) {
 					text, _ = cache.goString(description)
 				}
 			}
-			fmt.Fprintf(os.Stderr, "macbridge: runloop modes=%s\n", text)
+			logger.Debug("macbridge: runloop modes", log.String("modes", text))
 			api.cfRelease(modes)
 		}
 	}

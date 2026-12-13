@@ -226,6 +226,8 @@ kcd mpris previous
 
 The daemon reads `$XDG_CONFIG_HOME/kcd/kcd.toml` (typically `~/.config/kcd/kcd.toml`). All settings are optional — sensible defaults are applied automatically.
 
+CLI output uses subtle color on terminals (`--color auto|always|never`; `NO_COLOR` disables it, `CLICOLOR_FORCE` forces it), including `kcd --help`. Color never appears in JSON output, pipes, or copyable values such as device IDs and verification codes.
+
 To enable the experimental Bluetooth transport, set it in the config and restart the daemon (`systemctl --user restart kcd` on Linux). Configuration is not hot-reloaded:
 
 ```toml

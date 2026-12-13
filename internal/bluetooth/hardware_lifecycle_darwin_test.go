@@ -128,6 +128,7 @@ type hardwareCallbackCapture struct {
 }
 
 func startHardwareCallbackCapture() (*hardwareCallbackCapture, error) {
+	macbridge.EnableStderrDiagnostics()
 	readPipe, writePipe, err := os.Pipe()
 	if err != nil {
 		return nil, err
