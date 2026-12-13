@@ -48,6 +48,17 @@
       },
       "additionalProperties": false
     },
+    "clipboardPush": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": {"type": "string", "enum": ["text", "image", "none"], "description": "What was pushed; none means the clipboard was empty and nothing was sent"},
+        "file": {"type": "string", "description": "Base name of the sent clipboard image file; present only for image pushes"},
+        "deviceId": {"type": "string", "description": "Optional additive: ID of the recipient device; populated by current daemons"},
+        "deviceName": {"type": "string", "description": "Optional additive: name of the recipient device; populated by current daemons"}
+      },
+      "additionalProperties": false
+    },
     "bluetoothStatus": {
       "type": "object",
       "required": ["enabled", "available", "powerOn", "devices"],

@@ -18,6 +18,7 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/plugins/clipboard"
 	"github.com/bethropolis/kcd/internal/plugins/sftp"
 	"github.com/bethropolis/kcd/internal/protocol"
 )
@@ -114,6 +115,9 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	if err != nil {
 		return err
 	}
+	// One-shot sweep of clipboard image temp files a crashed transfer left
+	// behind; they hold private clipboard content.
+	clipboard.SweepStaleImages(logger)
 
 	plugins := plugin.NewRegistry(logger)
 

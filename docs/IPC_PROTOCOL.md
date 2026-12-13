@@ -492,7 +492,7 @@ emits a cached `connectivity.update` on subscribe so clients never boot blind.
 
 #### `clipboard_push`
 
-Push the local clipboard content to a device.
+Push the local clipboard content (text or image) to a device.
 
 **Request payload:**
 
@@ -500,9 +500,25 @@ Push the local clipboard content to a device.
 {"deviceId": "a1b2c3d4e5f6_..."}
 ```
 
-The daemon reads the local clipboard via `wl-paste` or `xclip` and sends it.
+The daemon detects the clipboard type first. Text is sent as before
+(`kdeconnect.clipboard` packet). An image-only clipboard is written to a
+private temp file (streamed, 64 MiB cap) and sent as a file transfer
+(`kdeconnect.share.request`); the temp file is deleted when the transfer
+finishes. If the share plugin is disabled, the push fails with code
+`plugin_disabled` and no file is sent. An empty clipboard is not an
+error: the push succeeds with `kind: "none"` and nothing is sent.
+`--watch` remains text-only. Note: a file copied in a file
+manager puts its name on the clipboard as text — the name is sent, not
+the file.
 
-**Response data:** none
+**Response data:** always present on success, and includes the optional
+additive `deviceId`/`deviceName` of the recipient so clients can name it
+without a second devices lookup. For text:
+`{"kind": "text", "deviceId": "...", "deviceName": "..."}`. For an image:
+`{"kind": "image", "file": "clipboard-20261213-153045.png", "deviceId": "...", "deviceName": "..."}`
+(`file` is a base name only). For an empty clipboard:
+`{"kind": "none", "deviceId": "...", "deviceName": "..."}`. Older daemons
+omit the data entirely for text pushes and omit `deviceId`/`deviceName`.
 
 #### `share`
 
