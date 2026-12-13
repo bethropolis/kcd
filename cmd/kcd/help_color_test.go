@@ -42,6 +42,19 @@ func enabledPalette(t *testing.T) termcolor.Palette {
 	return termcolor.For(os.Stdout)
 }
 
+func TestPaintExampleLinePreservesSpaces(t *testing.T) {
+	palette := enabledPalette(t)
+	for _, line := range []string{
+		"   kcd devices --os-bonds",
+		"   kcd ping <device-id>",
+		"   kcd --log-level debug daemon",
+	} {
+		if got := stripANSIForTest(paintExampleLine(line, palette)); got != line {
+			t.Errorf("paintExampleLine(%q) stripped = %q, want spaces preserved", line, got)
+		}
+	}
+}
+
 func TestColorizeHelpStyles(t *testing.T) {
 	palette := enabledPalette(t)
 	got := colorizeHelp(plainHelpFixture, palette)

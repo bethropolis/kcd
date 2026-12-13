@@ -251,18 +251,16 @@ func isPathWord(word string) bool {
 	return true
 }
 
-// nextWord returns the next space-delimited word and its width including
-// any trailing spaces.
+// nextWord returns the next space-delimited word and its width, not
+// including trailing spaces: callers must not skip spaces they have not
+// written (paintExampleLine re-emits them; paintUsageLine skips them
+// itself when slicing the original line).
 func nextWord(s string) (string, int) {
 	i := strings.IndexByte(s, ' ')
 	if i < 0 {
 		return s, len(s)
 	}
-	j := i
-	for j < len(s) && s[j] == ' ' {
-		j++
-	}
-	return s[:i], j
+	return s[:i], i
 }
 
 // dimAnnotations dims [$VAR], (default: ...) and (required) annotations.
