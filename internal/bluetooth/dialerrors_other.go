@@ -1,8 +1,9 @@
+//go:build !darwin
+
 package bluetooth
 
-// classifyDialError keeps the pre-existing retry-with-backoff behaviour: a
-// backend with no typed dial classes retries transiently. The macOS backend
-// provides its own classifyDialError in dialerrors_darwin.go.
+// classifyDialError keeps the pre-existing retry-with-backoff behaviour off
+// macOS: the platform backends there surface no typed dial classes.
 func classifyDialError(error) DialAction {
 	return DialActionRetryTransient
 }
