@@ -21,9 +21,9 @@ const linkRefreshTimeout = 10 * time.Second
 // bluetoothd hands an ACL left by a previous client to the next client in a
 // state where an L2CAP open (PSM 1) is accepted but its configuration never
 // completes, so the first open times out. A standalone IOBluetooth client
-// (docs/review/macos-bluetooth-transport/repro/l2capopen.m) shows the same
-// hang and shows that closing the link and reopening it in the new client
-// clears it, while opens inside one client's own link keep working. This runs
+// showed the same hang and showed that closing the link and reopening it in
+// the new client clears it, while opens inside one client's own link keep
+// working. This runs
 // only while this bridge does not own the link: a link it opened itself or
 // delivered a successful dial on is reused untouched, and a failed dial clears
 // ownership so a link the OS re-established meanwhile is checked again.

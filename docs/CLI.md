@@ -338,9 +338,11 @@ mandatory, so the remaining arguments stay unambiguous.
 ## Bluetooth
 
 > **Experimental:** native Bluetooth is opt-in and can drop or reconnect on
-> some adapter/phone combinations. Keep LAN available as a fallback. For
-> diagnostics, run the daemon with `--log-level debug` and capture `btmon` on
-> the host.
+> some adapter/phone combinations. Linux uses BlueZ; the macOS IOBluetooth
+> path is outgoing-only and validated against one Android phone so far.
+> Keep LAN available as a fallback. The supported peer scope is Android
+> only. For diagnostics, run the daemon with `--log-level debug` and
+> capture `btmon` on the host.
 
 **OS bond and KCD pairing are different.** The OS bond is the Bluetooth-level
 trust managed by Linux (`bluetoothctl`) or macOS (System Settings → Bluetooth).
@@ -388,6 +390,27 @@ a reconnect that arrives after Android's Wi-Fi join broadcast can still switch.
 An explicit `kcd connect --bluetooth` skips that probe for the session. Set
 `bluetooth.prefer = "bluetooth"` to keep a working Bluetooth link, or `"last"`
 to reconnect whichever transport dropped.
+
+### macOS (IOBluetooth)
+
+Bond the phone in **System Settings → Bluetooth**, then enable the transport
+(`[bluetooth] enabled = true`, daemon restart). If macOS asks for Bluetooth
+access, allow the daemon process under **System Settings → Privacy &
+Security → Bluetooth**. Permission is granted to the process that calls
+IOBluetooth, so the LaunchAgent installed by `scripts/install-macos.sh` and
+a manually started `kcd daemon` are different launch contexts; whether the
+LaunchAgent can hold the grant is unverified. A denial must leave LAN
+working. See [Bluetooth on macOS](MACOS_BLUETOOTH.md).
+
+The backend is **outgoing-only**: phone-initiated RFCOMM is not accepted
+until the bond-before-data ordering is proven; incoming SDP publication is
+not wired and there is no setting for it. Controller power off/on is
+handled in-process; sleep/wake recovery is not yet verified. Before the
+first dial of each daemon start, the bridge refreshes an inherited ACL
+link, which also drops that phone's other Bluetooth profiles once.
+`kcd doctor` on macOS checks controller power only (it does not list bonded
+devices, to avoid a permission prompt from the doctor process); use
+`kcd devices --os-bonds` for the daemon-owned list.
 
 ---
 

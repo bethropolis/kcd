@@ -58,6 +58,20 @@ link loss.
 | 60-minute soak (2026-12-02) | Failed at **26.8 min**; HCI Disconnect Complete 0x08, immediate reconnect Page Timeout 0x04 | Phone stopped answering paging; no reconnect in 45 min; another BR/EDR device also timed out. No keepalive added. |
 | Link teardown logging | Address, incoming/outgoing direction, lifetime, mux close cause | Added after the hardware test; use these fields in the next soak. |
 
+### Reconnect backoff decision (2026-12-12)
+
+Android wedges its Bluetooth accept loop for ~30 s after a mid-handshake
+close (see the `defaultLinkCloseSettle` rationale in `internal/bluetooth`),
+while the first reconnect retry waits only `reconnect.initial_backoff`
+(default 2 s, doubling to the cap), so early retries predictably land inside
+the wedge and fail. Decision: keep the backoff unchanged. The doubling
+sequence (2 s, 4 s, 8 s, 16 s, 32 s) crosses the wedge window by the fifth
+retry without delaying ordinary restart recovery, the classification in
+`internal/bluetooth` (`ClassifyDialError`) keeps those expected failures at
+debug level instead of warning per attempt, and shortening the first retry
+further would only add dials against a phone that cannot accept yet. Revisit
+only with a captured phone trace showing the wedge is shorter than 30 s.
+
 ### Packet and multiplexer budgets
 
 Measured on Intel i5-6300U, Go 1.26.10, `-count=1`. The mux results below used

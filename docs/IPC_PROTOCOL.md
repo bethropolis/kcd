@@ -284,6 +284,66 @@ Send a ping packet to a device.
 
 ### 3.2 Plugin Commands (registered via `handler.Register`)
 
+#### `bluetooth_status`
+
+Return the daemon-owned Bluetooth transport snapshot. The daemon owns platform
+state because on macOS Bluetooth permission belongs to the daemon process, not
+to a CLI or client process. The command is an on-demand read: it never scans,
+starts a timer, or publishes an event.
+
+**Request payload:** none
+
+**Response data:** `BluetoothStatusResponse`
+
+```json
+{
+  "ok": true,
+  "data": {
+    "enabled": true,
+    "available": true,
+    "backend": "BlueZ",
+    "powerOn": true,
+    "devices": [
+      {
+        "address": "AA:BB:CC:DD:EE:FF",
+        "name": "Pixel 9",
+        "paired": true,
+        "connected": true
+      }
+    ]
+  }
+}
+```
+
+| Field | Type | Description |
+|---|---|---|
+| `enabled` | bool | Mirrors `[bluetooth] enabled` |
+| `available` | bool | Whether the platform profile is currently registered |
+| `backend` | string | `"BlueZ"`, `"IOBluetooth"`, or `"unsupported"` |
+| `powerOn` | bool | Measured controller power, never inferred from config |
+| `devices` | array | OS-bonded devices, sorted by address |
+| `note` | string (optional) | Why a disabled or unavailable transport has no devices |
+| `error` | string (optional) | Transport error detail when one is available |
+| `lastDialError` | string (optional, additive) | Class label of the most recent failed Bluetooth dial, e.g. `"timeout"`, `"not_paired"`, `"not_power_on"`, `"link_refresh"`, `"ambiguous_service"`, `"unsupported"`, `"closed"`, `"canceled"`, or `"failed"`. Omitted when no dial has failed since the last successful one. Never raw error text, so it contains no addresses or error messages |
+
+Each `devices` entry has `address`, `name`, `paired`, and `connected`. `paired`
+is the OS Bluetooth bond; it is separate from KDE Connect pairing and does not
+mean the peer is trusted by kcd. `connected` is the OS link state, not a KCD
+session. A device may also carry `linkOwned` (bool, optional, additive): when
+present and true, the daemon opened the ACL link (or successfully dialled over
+it) rather than inheriting a link opened by another client. It is omitted when
+false, which is current behaviour on backends that do not track link ownership
+(including Linux). Both optional fields are additive: older clients ignore
+them, and their absence has the same meaning as before this revision.
+
+A disabled transport, or an enabled transport with no manager, returns
+`ok: true` with `enabled`/`available` set accordingly, an explanatory `note`,
+and `devices: []`; it is not an IPC failure. A platform query failure returns
+`not_supported` (unsupported backend) or `internal` with a cleaned message.
+`bluetooth_status` is **not** available on the read-only socket because the
+device list contains OS-bonded names and addresses; read-only clients should use
+the existing `devices` transport fields for KCD devices.
+
 #### `connect`
 
 Connect to a device by IP address, or by Bluetooth address when the optional

@@ -41,7 +41,7 @@ which is how the [projects in Community](#community) are built.
 | **Digitizer** | Virtual drawing tablet and stylus input emulation via uinput |
 | **Event Hooks** | Run direct commands on daemon events without external watchers |
 | **D-Bus Adapter** | Optional compatibility bridge (`kcd dbus`) for KDE Plasma widgets |
-| **Bluetooth** | Experimental RFCOMM transport (opt-in) when LAN is unavailable |
+| **Bluetooth** | Experimental RFCOMM transport (opt-in). Linux uses BlueZ, macOS uses IOBluetooth (outgoing-only); the macOS path is validated on one Android phone so far. Tested with Android peers only. |
 | **Auto-reconnect** | Paired devices reconnect automatically after dropping |
 
 Discovery is dual-mode: **UDP broadcast** (port 1716) and **mDNS/Zeroconf** (`_kdeconnect._udp`), so `kcd` works on both simple home networks and restricted environments (corporate Wi-Fi, Docker, university networks) where broadcast packets are dropped.
@@ -363,7 +363,7 @@ For the full catalog of event types, payload schemas, and watch filter options, 
 
 ## Security
 
-- **TLS on the LAN** — LAN traffic is encrypted. Plaintext is only used for the initial identity exchange before the TLS upgrade. The experimental Bluetooth transport relies on the BlueZ link encryption instead, with certificate pinning on top.
+- **TLS on the LAN** — LAN traffic is encrypted. Plaintext is only used for the initial identity exchange before the TLS upgrade. The experimental Bluetooth transport relies on the OS Bluetooth bond encryption (BlueZ on Linux, IOBluetooth on macOS) instead, with certificate pinning on top.
 - **Certificate fingerprinting** — trust is established by comparing the SHA-256 fingerprint of each peer's self-signed certificate during pairing. No CA required.
 - **Path sanitisation** — filenames received via the Share plugin are strictly sanitised to prevent path traversal attacks.
 - **Memory-safe transfers** — large file transfers stream directly to disk to prevent OOM conditions.
@@ -413,8 +413,18 @@ kcd connect AA:BB:CC:DD:EE:FF          # converted to a Bluetooth dial
 kcd pair --bluetooth AA:BB:CC:DD:EE:FF # connect, then pair
 ```
 
+On macOS the backend is outgoing-only: phone-initiated RFCOMM is not
+accepted until the bond-before-data ordering is proven. Controller power
+off/on is handled in-process; sleep/wake recovery is not yet verified.
+Before the first dial of each daemon start, the bridge closes an inherited
+ACL link and opens its own, which also drops that phone's other Bluetooth
+profiles once (never after a controller power cycle, when no inherited
+link can exist).
+
 LAN remains preferred by default (`bluetooth.prefer = "lan"`), with Bluetooth
-as the fallback. See `packaging/kcd.example.toml` for the full settings.
+as the fallback. See `packaging/kcd.example.toml` for the full settings and
+[Bluetooth on macOS](docs/MACOS_BLUETOOTH.md) for the macOS permission model
+and limits.
 
 ---
 
@@ -432,7 +442,9 @@ as the fallback. See `packaging/kcd.example.toml` for the full settings.
 | MPRIS silently disabled | No D-Bus session bus | Expected: MPRIS logs a warning and continues |
 | Desktop notifications without icons | libnotify < 0.8 | Upgrade libnotify |
 | Paired device never auto-reconnects | No cached address and no sighting | `kcd connect <ip>` once to prime the last address |
-| Bluetooth device not found | No BlueZ bond, or adapter absent | Bond in `bluetoothctl`/desktop settings; check `kcd doctor` |
+| Bluetooth device not found (Linux) | No BlueZ bond, or adapter off/absent | Bond in `bluetoothctl`/desktop settings; check `kcd doctor` |
+| Bluetooth device not found (macOS) | Phone not bonded, Bluetooth off, or the daemon lacks permission | Bond in System Settings → Bluetooth, grant Bluetooth in Privacy & Security, then check `kcd doctor` and [Bluetooth on macOS](docs/MACOS_BLUETOOTH.md) |
+| `kcd doctor` reports Bluetooth unsupported | The build or platform has no usable backend | Use LAN; see [Bluetooth on macOS](docs/MACOS_BLUETOOTH.md) |
 
 ---
 
