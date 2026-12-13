@@ -249,6 +249,46 @@ func TestLoadDropInsOverrideLexicallyAndMergeMaps(t *testing.T) {
 	}
 }
 
+func TestLoadLegacyRemovedKeysSilentAndAskMigrated(t *testing.T) {
+	cfg, err := loadTOML(t, `
+config_version = 1
+cache_dir = "/tmp/cache"
+[popups]
+enabled = true
+[backends]
+sound_file = "x.wav"
+[share]
+accept = "ask"
+[pairing]
+accept_requests = "ask"
+ask_fallback = "reject"
+[devices.abc123]
+alias = "Phone"
+commands = { saludo = "echo hi" }
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Share.Accept != "auto" {
+		t.Fatalf("share accept = %q, want migrated auto", cfg.Share.Accept)
+	}
+	if cfg.Pairing.AcceptRequests != "auto" {
+		t.Fatalf("pairing accept_requests = %q, want migrated auto", cfg.Pairing.AcceptRequests)
+	}
+	askWarnings := 0
+	for _, warning := range cfg.Warnings {
+		if strings.Contains(warning, "unknown config key") {
+			t.Fatalf("legacy removed key warned: %q", warning)
+		}
+		if strings.Contains(warning, "\"ask\"") {
+			askWarnings++
+		}
+	}
+	if askWarnings != 2 {
+		t.Fatalf("ask migration warnings = %d, want 2 (warnings %#v)", askWarnings, cfg.Warnings)
+	}
+}
+
 func TestLoadReportsUnknownKeysWithSuggestion(t *testing.T) {
 	cfg, err := loadTOML(t, "notification_plugn = true\n")
 	if err != nil {

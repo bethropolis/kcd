@@ -167,6 +167,18 @@ func Load(path string) (*Config, error) {
 	cfg.normalizeDurationAliases()
 	cfg.expandPaths()
 
+	// Legacy accept="ask" values predate prompt removal. They behaved as
+	// auto-accept, so migrate them here instead of letting validation
+	// refuse to start an upgraded daemon over a config that used to work.
+	if cfg.Share.Accept == "ask" {
+		cfg.Share.Accept = "auto"
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: share.accept \"ask\" is no longer supported (prompts removed); using \"auto\" — set \"always\" or \"never\" to silence this", path))
+	}
+	if cfg.Pairing.AcceptRequests == "ask" {
+		cfg.Pairing.AcceptRequests = "auto"
+		cfg.Warnings = append(cfg.Warnings, fmt.Sprintf("%s: pairing.accept_requests \"ask\" is no longer supported (prompts removed); using \"auto\" — set \"auto\" or \"never\" to silence this", path))
+	}
+
 	if data, err := os.ReadFile(deviceIDPath(path)); err == nil {
 		fileID := strings.TrimSpace(string(data))
 		if cfg.DeviceID == "" {
@@ -248,10 +260,43 @@ func tomlFiles(dir string) []string {
 	return files
 }
 
+// legacyRemovedKey reports keys deleted in earlier releases that existing
+// config files may still carry. Upgraded configs must keep loading
+// silently: warning on every CLI invocation for a key the user cannot
+// act on without diffing release notes is upgrade noise, not signal.
+func legacyRemovedKey(name string) bool {
+	switch name {
+	case "config_version", "cache_dir", "runtime_dir",
+		"backends.lock_command", "backends.unlock_command",
+		"backends.clipboard_get", "backends.clipboard_set",
+		"backends.volume", "backends.sound_command", "backends.sound_file":
+		return true
+	}
+	if name == "popups" || strings.HasPrefix(name, "popups.") {
+		return true
+	}
+	if name == "ask_fallback" || strings.HasSuffix(name, ".ask_fallback") {
+		return true
+	}
+	if strings.HasPrefix(name, "devices.") {
+		parts := strings.Split(name, ".")
+		if len(parts) >= 3 {
+			switch parts[2] {
+			case "alias", "download_dir", "notifications", "commands":
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func unknownKeyWarnings(path string, keys []toml.Key) []string {
 	warnings := make([]string, 0, len(keys))
 	for _, key := range keys {
 		name := strings.Join(key, ".")
+		if legacyRemovedKey(name) {
+			continue
+		}
 		warning := fmt.Sprintf("%s: unknown config key %q", path, name)
 		if suggestion := nearestConfigKey(name); suggestion != "" {
 			warning += fmt.Sprintf("; did you mean %q?", suggestion)
