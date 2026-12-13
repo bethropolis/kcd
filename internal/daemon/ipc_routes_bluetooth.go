@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sort"
+	"time"
 
 	"github.com/bethropolis/kcd/internal/bluetooth"
 	"github.com/bethropolis/kcd/internal/ipc"
@@ -39,7 +40,11 @@ func (env *transportEnv) bluetoothStatusResponse(ctx context.Context) ipc.Respon
 		return jsonOK(response)
 	}
 
-	status, err := env.bluetooth.Status(ctx)
+	// Bound the platform query: a wedged bluetoothd must not leak this
+	// handler goroutine per poll.
+	statusCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	status, err := env.bluetooth.Status(statusCtx)
 	if err != nil {
 		code := ipc.CodeInternal
 		if errors.Is(err, bluetooth.ErrUnsupported) {

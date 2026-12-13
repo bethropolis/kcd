@@ -28,6 +28,7 @@ import (
 // plugin sends land on the peer end of the pipe.
 type clipboardTestEnv struct {
 	handler *ipc.Handler
+	plugins *plugin.Registry
 	dev     *device.Device
 	peer    *transport.Conn
 	cache   string
@@ -162,6 +163,7 @@ func newClipboardTestEnv(t *testing.T, mode string, withShare bool) *clipboardTe
 		func(*device.Device) {}, func(*device.Device, uint64) {})
 	env := &clipboardTestEnv{
 		handler: handler,
+		plugins: plugins,
 		dev:     dev,
 		peer:    transport.NewBluetoothConn(right, "11:22:33:44:55:66", nil),
 		cache:   filepath.Join(cacheHome, "kcd", "clipboard"),
@@ -251,6 +253,22 @@ func TestClipboardPushShareDisabledRemovesImage(t *testing.T) {
 	resp := env.push(t)
 	if resp.OK || resp.Code != ipc.CodePluginDisabled {
 		t.Fatalf("response = %+v, want plugin_disabled", resp)
+	}
+	env.waitCacheEmpty(t)
+}
+
+func TestClipboardPushShareDisabledForDeviceRemovesImage(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("clipboard tools shimmed for darwin/linux only")
+	}
+	env := newClipboardTestEnv(t, "image", true)
+	env.plugins.SetDevicePluginPolicy(func(deviceID, pluginName string) bool {
+		return deviceID != "testdevice" || pluginName != "Share"
+	})
+
+	resp := env.push(t)
+	if resp.OK || resp.Code != ipc.CodePluginDisabledDevice {
+		t.Fatalf("response = %+v, want plugin_disabled_for_device", resp)
 	}
 	env.waitCacheEmpty(t)
 }

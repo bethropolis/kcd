@@ -53,6 +53,13 @@ func pushClipboard(dev *device.Device, clipPl *clipboard.ClipboardPlugin, plugin
 		cleanup()
 		return ipc.Err(ipc.CodePluginDisabled, "share plugin disabled", map[string]string{"plugin": "Share"})
 	}
+	// The image leaves as a share transfer, so the per-device Share
+	// policy applies exactly as it does on the share route itself.
+	if !plugins.DevicePluginEnabled(dev.ID(), "Share") {
+		cleanup()
+		return ipc.Err(ipc.CodePluginDisabledDevice, "plugin disabled for device",
+			map[string]string{"deviceId": dev.ID(), "plugin": "Share"})
+	}
 	// SendFile removes the temp file from its completion hook; on the
 	// synchronous error paths that hook fires before SendFile returns.
 	if err := sharePl.SendFile(ctx, dev, path, share.WithOnDone(cleanup)); err != nil {

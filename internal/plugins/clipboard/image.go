@@ -116,6 +116,7 @@ func (p *ClipboardPlugin) readImageLinux(ctx context.Context, backend clipboardB
 	var stderr bytes.Buffer
 	timed.Stderr = &cappedWriter{w: &stderr, remaining: 4096}
 	if err := timed.Run(); err != nil {
+		_ = file.Close()
 		cleanup()
 		if capped.overflow {
 			return "", nil, "", fmt.Errorf("%w: exceeds %d bytes", ErrImageTooLarge, maxClipboardImageBytes)
@@ -123,6 +124,7 @@ func (p *ClipboardPlugin) readImageLinux(ctx context.Context, backend clipboardB
 		return "", nil, "", fmt.Errorf("clipboard: read image: %w", err)
 	}
 	if capped.overflow {
+		_ = file.Close()
 		cleanup()
 		return "", nil, "", fmt.Errorf("%w: exceeds %d bytes", ErrImageTooLarge, maxClipboardImageBytes)
 	}

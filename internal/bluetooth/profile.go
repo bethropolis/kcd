@@ -83,6 +83,10 @@ func (p *profile) RequestDisconnection(device dbus.ObjectPath) *dbus.Error {
 
 // Release is called when BlueZ removes the profile. Do not call
 // UnregisterProfile here: BlueZ is already tearing the registration down.
+// Re-registration is scheduled as well as handled as owner loss: it must
+// not depend solely on the owner watcher, whose start can fail transiently
+// and is never retried.
 func (p *profile) Release() {
 	p.manager.handleOwnerLoss()
+	p.manager.scheduleReregister()
 }

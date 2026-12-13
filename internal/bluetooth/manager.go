@@ -140,10 +140,20 @@ func (m *Manager) SetAvailabilityHandler(handler func(bool)) {
 	m.mu.Unlock()
 }
 
+// registerProfileTimeout bounds one startup registration attempt when the
+// caller ctx has no deadline: a wedged bluetoothd must not block daemon
+// startup (and with it LAN) forever.
+const registerProfileTimeout = 10 * time.Second
+
 // Register exports the profile object and registers it with the platform
 // service. Omitting Role lets BlueZ use the same profile for incoming and
 // outgoing RFCOMM.
 func (m *Manager) Register(ctx context.Context) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, registerProfileTimeout)
+		defer cancel()
+	}
 	regCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Close cancels lifecycleCtx; make an in-flight startup registration
@@ -655,7 +665,7 @@ func (m *Manager) handleOwnerLoss() {
 
 func (m *Manager) scheduleReregister() {
 	m.mu.Lock()
-	if m.closed || m.available || m.reregistering {
+	if m.closed || m.available || m.reregistering || m.lifecycleCtx == nil {
 		m.mu.Unlock()
 		return
 	}
@@ -683,13 +693,17 @@ func (m *Manager) scheduleReregister() {
 			regCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 			err := m.registerProfile(regCtx)
 			cancel()
-			if err == nil {
+			if err == nil && m.Available() {
 				return
 			}
 			if ctx.Err() != nil {
 				return
 			}
-			if attempt <= 3 {
+			if err == nil {
+				// Superseded by an owner change mid-registration: the
+				// platform call succeeded but nothing is registered.
+				m.logger.Debug("bluetooth: profile registration superseded, retrying")
+			} else if attempt <= 3 {
 				m.logger.Warn("bluetooth: profile re-register failed",
 					log.Int("attempt", attempt), log.Error(err))
 			} else {
