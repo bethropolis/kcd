@@ -45,7 +45,8 @@ func TestUnescapeMountPath(t *testing.T) {
 }
 
 // useFakeMountTable points the reconciliation at a fixture for one test.
-func useFakeMountTable(t *testing.T, contents string) {
+// It returns the fixture path so stub processes can append mount lines.
+func useFakeMountTable(t *testing.T, contents string) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "mounts")
 	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
@@ -60,6 +61,7 @@ func useFakeMountTable(t *testing.T, contents string) {
 		mountTablePath = orig
 		mountTableMu.Unlock()
 	})
+	return path
 }
 
 // A mount the daemon has forgotten but the kernel still has is the
