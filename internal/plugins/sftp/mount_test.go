@@ -8,7 +8,9 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -595,5 +597,68 @@ func TestDefaultRunSSHFS_MissingBinaryReturnsHint(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), wantHint) {
 		t.Errorf("expected install hint %q in error, got: %v", wantHint, err)
+	}
+}
+
+// The mount context is canceled by callers as soon as the mount appears
+// (mountWithBodyNamed defers cancel). That cancel must not kill sshfs: the
+// FUSE daemon outlives the mount request. Regression test for mounts that
+// appeared in the kernel but whose reads failed with ECONNREFUSED because
+// the daemon was SIGKILLed right after a successful mount.
+func TestDefaultRunSSHFS_CancelAfterMountDoesNotKillSSHFS(t *testing.T) {
+	mountsPath := useFakeMountTable(t, "proc /proc proc rw 0 0\n")
+
+	binDir := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "stub.pid")
+	stub := "#!/bin/sh\n" +
+		"printf 'phone:/storage/emulated/0 %s fuse.sshfs rw 0 0\\n' \"$2\" >> \"$KCD_FAKE_MOUNTS\"\n" +
+		"echo $$ > \"$KCD_STUB_PIDFILE\"\n" +
+		"exec sleep 30\n"
+	if err := os.WriteFile(filepath.Join(binDir, "sshfs"), []byte(stub), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("KCD_FAKE_MOUNTS", mountsPath)
+	t.Setenv("KCD_STUB_PIDFILE", pidFile)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	p := newTestPlugin(t, t.TempDir())
+	mountPoint := filepath.Join(t.TempDir(), "kcd-sftp-dev1")
+
+	if err := p.defaultRunSSHFS(ctx, []string{"remote", mountPoint}, "secret", mountPoint, "dev1"); err != nil {
+		t.Fatalf("defaultRunSSHFS: %v", err)
+	}
+
+	// Wait for the stub to record its pid, then take ownership of cleanup.
+	var pid int
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		b, err := os.ReadFile(pidFile)
+		if err == nil {
+			if pid, err = strconv.Atoi(strings.TrimSpace(string(b))); err == nil && pid > 0 {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stub sshfs never recorded its pid (last err: %v)", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	proc, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatalf("find stub process %d: %v", pid, err)
+	}
+	t.Cleanup(func() { _ = proc.Kill() })
+
+	// Simulate the caller canceling the mount context on return, then
+	// bounded-wait: the stub must survive the whole window. A buggy
+	// CommandContext cancel kills it almost immediately.
+	cancel()
+	aliveUntil := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(aliveUntil) {
+		if err := proc.Signal(syscall.Signal(0)); err != nil {
+			t.Fatalf("sshfs stub (pid %d) was killed by context cancel after successful mount: %v", pid, err)
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }

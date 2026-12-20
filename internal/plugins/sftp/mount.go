@@ -343,6 +343,18 @@ func (p *SftpPlugin) mountIsReadOnly(deviceID string) bool {
 	return p.mountReadOnly[deviceID]
 }
 
+// sshfsCommand builds the sshfs invocation. The mount context is canceled
+// by callers as soon as the mount appears (mountWithBodyNamed defers
+// cancel), so it must not kill sshfs: the FUSE daemon outlives the mount
+// request. exec.CommandContext's default Cancel would SIGKILL sshfs right
+// after a successful mount, leaving a stale kernel mount whose reads fail
+// with ECONNREFUSED. The timeout paths in defaultRunSSHFS kill explicitly.
+func sshfsCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "sshfs", args...)
+	cmd.Cancel = func() error { return nil }
+	return cmd
+}
+
 // defaultRunSSHFS invokes sshfs using a file for stderr to avoid pipe hangs
 // on daemonization, and polls the kernel mount table until the mount appears.
 func (p *SftpPlugin) defaultRunSSHFS(ctx context.Context, args []string, password, mountPoint, deviceID string) error {
@@ -357,7 +369,7 @@ func (p *SftpPlugin) defaultRunSSHFS(ctx context.Context, args []string, passwor
 		_ = os.Remove(stderrFile.Name())
 	}()
 
-	cmd := exec.CommandContext(ctx, "sshfs", args...)
+	cmd := sshfsCommand(ctx, args...)
 	cmd.Stdin = strings.NewReader(password + "\n")
 	cmd.Stdout = nil        // Discard into /dev/null so no stdout pipe is inherited.
 	cmd.Stderr = stderrFile // Direct OS file descriptor bypasses io.Copy pipe goroutines.
