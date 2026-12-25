@@ -34,7 +34,7 @@ function __kcd_at_arg
 end
 
 # All top-level subcommands (for "don't complete subcommands twice" guards)
-set -l __kcd_cmds daemon devices connect pair unpair ping battery connectivity watch \
+set -l __kcd_cmds config dbus version daemon devices connect pair unpair ping battery connectivity watch \
     sftp reply dismiss notify call findmyphone lock unlock share clipboard run sms contacts \
     mpris volume doctor status
 
@@ -110,6 +110,14 @@ complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a doctor      -d 'Check runtime dependencies and configuration'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a status      -d 'Show daemon status and runtime information'
+complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
+    -a config      -d 'Inspect and validate configuration'
+complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
+    -a dbus        -d 'Run the D-Bus compatibility adapter'
+complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
+    -a version     -d 'Show daemon and capability information'
+complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
+    -a help        -d 'Show help'
 
 # ---------------------------------------------------------------------------
 # devices
@@ -403,3 +411,19 @@ end
 # ---------------------------------------------------------------------------
 complete -c kcd -n "__fish_seen_subcommand_from status" \
     -l json -d 'Output raw JSON'
+
+# ---------------------------------------------------------------------------
+# config  check|path|show|defaults
+# ---------------------------------------------------------------------------
+complete -c kcd -n "__fish_seen_subcommand_from config && not __fish_seen_subcommand_from check path show defaults" \
+    -a check    -d 'Parse and validate configuration'
+complete -c kcd -n "__fish_seen_subcommand_from config && not __fish_seen_subcommand_from check path show defaults" \
+    -a path     -d 'Show configuration lookup paths'
+complete -c kcd -n "__fish_seen_subcommand_from config && not __fish_seen_subcommand_from check path show defaults" \
+    -a show     -d 'Show the effective configuration'
+complete -c kcd -n "__fish_seen_subcommand_from config && not __fish_seen_subcommand_from check path show defaults" \
+    -a defaults -d 'Print effective default configuration'
+
+# version flags
+complete -c kcd -n "__fish_seen_subcommand_from version" \
+    -l json -d 'Output capability JSON'
