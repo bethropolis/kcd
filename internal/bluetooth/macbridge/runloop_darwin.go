@@ -260,7 +260,18 @@ func RunMainRunLoopUntil(done <-chan error) error {
 	if current == 0 || main == 0 || current != main {
 		return <-done
 	}
-	perform := purego.NewCallback(func(unsafe.Pointer) {})
+
+	// Stop via a sticky source signal rather than CFRunLoopStop from the
+	// helper goroutine: a fast exit (bad config, --help, startup error)
+	// can finish before the main loop enters CFRunLoopRun, and a stop
+	// fired into an idle loop is lost. The signal stays pending until the
+	// loop runs, and the perform callback sees finished and stops it.
+	var finished atomic.Bool
+	perform := purego.NewCallback(func(unsafe.Pointer) {
+		if finished.Load() {
+			api.cfRunLoopStop(main)
+		}
+	})
 	context := cfRunLoopSourceContext{Version: 0, Perform: perform}
 	source := api.cfRunLoopSourceCreate(0, 0, unsafe.Pointer(&context))
 	runtime.KeepAlive(context)
@@ -277,7 +288,8 @@ func RunMainRunLoopUntil(done <-chan error) error {
 	go func() {
 		err := <-done
 		result <- err
-		api.cfRunLoopStop(main)
+		finished.Store(true)
+		api.cfRunLoopSourceSignal(source)
 		api.cfRunLoopWakeUp(main)
 	}()
 	for {
