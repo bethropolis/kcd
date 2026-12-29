@@ -2,6 +2,7 @@ package sftp
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -203,19 +204,14 @@ func (p *SftpPlugin) unmountNow(deviceID string) error {
 		p.logger.Debug("sending SIGTERM to sshfs", log.Int("pid", pid))
 		proc, err := os.FindProcess(pid)
 		if err == nil {
-			if err := proc.Signal(syscall.SIGTERM); err == nil {
-				done := make(chan struct{})
-				go func() {
-					proc.Wait()
-					close(done)
-				}()
-				select {
-				case <-done:
-					p.logger.Debug("sshfs exited cleanly after SIGTERM")
-				case <-time.After(3 * time.Second):
-					p.logger.Debug("sshfs did not exit after SIGTERM, sending SIGKILL")
-					proc.Kill()
-				}
+			if err := proc.Signal(syscall.SIGTERM); err != nil && !errors.Is(err, syscall.ESRCH) {
+				p.logger.Debug("sshfs SIGTERM failed", log.Int("pid", pid), log.Error(err))
+			} else if waitProcessExit(pid, 3*time.Second) {
+				p.logger.Debug("sshfs exited after SIGTERM")
+			} else {
+				p.logger.Debug("sshfs did not exit after SIGTERM, sending SIGKILL")
+				_ = proc.Kill()
+				waitProcessExit(pid, time.Second)
 			}
 		}
 	}
