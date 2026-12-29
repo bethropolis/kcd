@@ -52,11 +52,12 @@ func makePairDialHook(ctx context.Context, env *transportEnv, pairPlugin *pair.P
 		}
 		switch dev.State() {
 		case device.StatePairRequestedByPeer:
-			verificationKey := pairPlugin.PairingVerificationKey(deviceID)
+			// Accepting the peer's pending request returns no code, matching
+			// the connected-device handlePair path and PairResult's contract.
 			if err := pairPlugin.AcceptPairing(dev); err != nil {
-				return verificationKey, fmt.Errorf("accept pairing: %w", err)
+				return "", fmt.Errorf("accept pairing: %w", err)
 			}
-			return verificationKey, nil
+			return "", nil
 		case device.StatePaired:
 			return "", nil
 		default:

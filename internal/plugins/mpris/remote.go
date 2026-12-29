@@ -352,7 +352,7 @@ func (p *MPRISPlugin) runRemoteStatePoller(ctx context.Context) {
 // pollRemoteStates refreshes cached, actively-playing players; stopped ones
 // go stale by design, and nothing is requested with no subscribers listening.
 func (p *MPRISPlugin) pollRemoteStates() {
-	if !p.bus.HasExplicitSubscribers(events.TypeMprisUpdate) {
+	if p.bus == nil || !p.bus.HasExplicitSubscribers(events.TypeMprisUpdate) {
 		return
 	}
 	p.mu.RLock()

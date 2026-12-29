@@ -7,7 +7,6 @@ import (
 	"syscall"
 
 	"github.com/bethropolis/kcd/internal/config"
-	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
 	"github.com/bethropolis/kcd/internal/plugins/notification"
@@ -15,7 +14,11 @@ import (
 )
 
 // watchConfigReload installs a SIGHUP handler to reload dynamic configuration.
-func watchConfigReload(ctx context.Context, cfg *config.Config, devices *device.Registry, plugins *plugin.Registry, logger log.Logger) {
+func watchConfigReload(ctx context.Context, env *transportEnv) {
+	cfg := env.cfg
+	devices := env.devices
+	plugins := env.plugins
+	logger := env.logger
 	sighupCh := make(chan os.Signal, 1)
 	signal.Notify(sighupCh, syscall.SIGHUP)
 	go func() {
@@ -53,10 +56,9 @@ func watchConfigReload(ctx context.Context, cfg *config.Config, devices *device.
 					logger.Info("reloaded notification filters")
 				}
 
-				// cfg is the live pointer the config_get route reads;
-				// keep its advertised log_level in step with the
-				// level actually applied above.
-				cfg.LogLevel = newCfg.LogLevel
+				// Record the level config_get advertises (cfg itself is
+				// shared with concurrent handlers and must not be mutated).
+				env.setLiveLogLevel(newCfg.LogLevel)
 				logger.SetLevel(newCfg.LogLevel)
 			}
 		}

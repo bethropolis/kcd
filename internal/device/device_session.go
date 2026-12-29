@@ -89,6 +89,17 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	d.mu.Unlock()
 	d.sendMu.Unlock()
 
+	// Release the predecessor session before deciding whether this connect
+	// was itself superseded: even a superseded call owns the connection
+	// and queue it replaced, and skipping cleanup here would leak them.
+	if oldConn != nil {
+		_ = oldConn.Close()
+		releaseQueuedPackets(oldSendChan)
+		d.logger.Debug("replacing superseded connection",
+			log.String("old_addr", oldAddr),
+			log.String("new_addr", newAddr))
+	}
+
 	// A concurrent Connect may have superseded this session while it was
 	// installing. The winner already published and ran its lifecycle;
 	// running them again here would duplicate both for one live session.
@@ -99,14 +110,6 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 		d.logger.Debug("device connect superseded before lifecycle",
 			log.String("old_addr", oldAddr), log.String("new_addr", newAddr))
 		return
-	}
-
-	if oldConn != nil {
-		_ = oldConn.Close()
-		releaseQueuedPackets(oldSendChan)
-		d.logger.Debug("replacing superseded connection",
-			log.String("old_addr", oldAddr),
-			log.String("new_addr", newAddr))
 	}
 
 	d.logger.Info("device connected", log.String("remote_addr", conn.RemoteAddr().String()))

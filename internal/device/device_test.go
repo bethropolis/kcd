@@ -620,6 +620,25 @@ func TestDevice_ConcurrentConnectNoDuplicateLifecycle(t *testing.T) {
 	if !d.IsConnected() {
 		t.Fatal("device must be connected after concurrent connects")
 	}
+	// Only the surviving session's peer may still be open: a superseded
+	// Connect that returned early without closing the connection it
+	// replaced would leave its peer open here.
+	openPeers := 0
+	for _, peer := range peers {
+		_ = peer.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+		var b [1]byte
+		_, err := peer.Read(b[:])
+		if err == nil {
+			openPeers++
+			continue
+		}
+		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			openPeers++
+		}
+	}
+	if openPeers != 1 {
+		t.Fatalf("%d peers still open after concurrent connects, want 1 (leaked connections)", openPeers)
+	}
 	for _, peer := range peers {
 		_ = peer.Close()
 	}

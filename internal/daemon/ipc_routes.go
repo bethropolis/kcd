@@ -39,7 +39,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 				return ipc.Err(ipc.CodeInvalidPayload, "invalid payload", nil)
 			}
 		}
-		values := configAPIValues(cfg)
+		values := configAPIValuesForEnv(env)
 		if len(payload.Keys) > 0 {
 			selected := make(map[string]any, len(payload.Keys))
 			for _, key := range payload.Keys {
@@ -295,6 +295,16 @@ func configAPIValues(cfg *config.Config) map[string]any {
 	for _, entry := range configAPIKeys {
 		values[entry.key] = entry.value(cfg)
 	}
+	return values
+}
+
+// configAPIValuesForEnv fills configAPIKeys for an env, substituting the
+// live log level for the startup config value: SIGHUP reload applies a new
+// level to the logger and records it atomically (the config struct is not
+// safe to mutate while handlers read it).
+func configAPIValuesForEnv(env *transportEnv) map[string]any {
+	values := configAPIValues(env.cfg)
+	values["log_level"] = env.currentLogLevel()
 	return values
 }
 
