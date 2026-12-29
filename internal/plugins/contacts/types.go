@@ -65,4 +65,9 @@ type ContactsPlugin struct {
 	// on mu, each retaining a full packet copy.
 	inFlightMu sync.Mutex
 	inFlight   map[string]bool
+
+	// forgetGen is bumped by ForgetDevice (under mu); a sync captures it
+	// before its unlocked write phase and aborts if it moved, so an
+	// unpair landing mid-sync cannot resurrect the wiped cache.
+	forgetGen map[string]uint64
 }

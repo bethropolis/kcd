@@ -6,7 +6,9 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/log"
@@ -175,5 +177,13 @@ func TestHandleDropsWhenExecSemaphoreFull(t *testing.T) {
 	p.wg.Wait()
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
 		t.Fatalf("command ran despite full semaphore (stat err=%v)", err)
+	}
+}
+
+func TestTruncateUTF8BytesKeepsRunesWhole(t *testing.T) {
+	s := strings.Repeat("é", 100)
+	got := truncateUTF8Bytes(s, 121)
+	if len(got) > 121 || !utf8.ValidString(got) {
+		t.Fatalf("truncateUTF8Bytes len=%d valid=%v, want <=121 valid", len(got), utf8.ValidString(got))
 	}
 }

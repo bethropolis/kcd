@@ -161,9 +161,18 @@ func (p *ContactsPlugin) handleVCardsResponse(deviceID string, body []byte) {
 		return
 	}
 
+	// Capture the forget generation before deviceDir recreates the cache
+	// directory: an unpair landing before or during this sync must abort
+	// it instead of resurrecting the wiped address book.
+	gen := p.forgetGeneration(deviceID)
 	dir, err := p.deviceDir(deviceID)
 	if err != nil {
 		p.logger.Warn("contacts: bad device dir", log.Error(err))
+		return
+	}
+	if p.forgottenSince(deviceID, gen) {
+		_ = os.RemoveAll(dir)
+		p.logger.Debug("contacts: sync aborted, device forgotten during sync", log.String("device_id", deviceID))
 		return
 	}
 
@@ -218,6 +227,11 @@ func (p *ContactsPlugin) handleVCardsResponse(deviceID string, body []byte) {
 	// Phase 2 (locked): merge into the index. The vCards round carries no
 	// per-UID stamps — keep the timestamp from the uids round.
 	p.mu.Lock()
+	if p.forgetGen[deviceID] != gen {
+		p.mu.Unlock()
+		p.logger.Debug("contacts: sync aborted before merge, device forgotten during sync", log.String("device_id", deviceID))
+		return
+	}
 	idx := loadIndex(dir)
 	for uid, fetched := range storedEntries {
 		entry := idx[uid]

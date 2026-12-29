@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/desktop/notify"
 	"github.com/bethropolis/kcd/internal/device"
@@ -102,7 +103,7 @@ func (p *SMSPlugin) handleMessages(_ context.Context, dev device.Peer, pkt *prot
 			if msgText == "" && len(msg.Attachments) > 0 {
 				msgText = "[Attachment]"
 			} else if len(msgText) > 120 {
-				msgText = msgText[:120] + "…"
+				msgText = truncateUTF8Bytes(msgText, 120) + "…"
 			}
 			title := fmt.Sprintf("SMS from %s", sender)
 			notify.RunAsync(p.logger, nil, notify.Message{
@@ -139,4 +140,17 @@ func (p *SMSPlugin) armedAtFor(deviceID string) (time.Time, bool) {
 	defer p.mu.RUnlock()
 	t, ok := p.armedAt[deviceID]
 	return t, ok
+}
+
+// truncateUTF8Bytes returns s cut to at most max bytes without splitting
+// a multibyte rune.
+func truncateUTF8Bytes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }

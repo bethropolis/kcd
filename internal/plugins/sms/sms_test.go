@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
@@ -319,5 +320,13 @@ func TestAttachmentNoRemoteIPRemovesPlaceholder(t *testing.T) {
 	}
 	if len(entries) != 0 {
 		t.Fatalf("placeholder leaked: %v", entries)
+	}
+}
+
+func TestTruncateUTF8BytesKeepsRunesWhole(t *testing.T) {
+	s := strings.Repeat("é", 100) // 2 bytes per rune, 200 bytes total
+	got := truncateUTF8Bytes(s, 121)
+	if len(got) > 121 || !utf8.ValidString(got) {
+		t.Fatalf("truncateUTF8Bytes len=%d valid=%v, want <=121 valid", len(got), utf8.ValidString(got))
 	}
 }

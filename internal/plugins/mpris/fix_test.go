@@ -237,3 +237,17 @@ func TestRefreshRemoteStatesWaitsForReply(t *testing.T) {
 		t.Fatalf("refresh waited %s despite an immediate reply", elapsed)
 	}
 }
+
+func TestNewMPRISPluginNilBusDoesNotPanic(t *testing.T) {
+	t.Setenv("XDG_CACHE_HOME", t.TempDir())
+	p := NewMPRISPlugin(nil, nil, false, config.MPRISConfig{}, log.Nop())
+	if p.watchCancel != nil {
+		t.Cleanup(p.watchCancel)
+	}
+	if p.bus != nil {
+		t.Fatal("bus should stay nil")
+	}
+	// syncRemotePoller is also reachable from subscriber-change paths;
+	// with no bus it must be a no-op, not a dereference.
+	p.syncRemotePoller()
+}

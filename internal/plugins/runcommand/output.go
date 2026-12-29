@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/device"
 	"github.com/bethropolis/kcd/internal/events"
@@ -69,7 +70,7 @@ type outputStream struct {
 
 func (s *outputStream) add(isStderr bool, line string) {
 	if len(line) > streamMaxLineLen {
-		line = line[:streamMaxLineLen] + "..."
+		line = truncateUTF8Bytes(line, streamMaxLineLen) + "..."
 	}
 
 	s.mu.Lock()
@@ -361,4 +362,17 @@ func (p *RunCommandPlugin) finishOutput(dev device.Peer, id int32, success bool,
 	if err := dev.Send(pkt); err != nil {
 		p.logger.Warn("runcommand: send finished", log.Error(err), log.Int("id", int(id)))
 	}
+}
+
+// truncateUTF8Bytes returns s cut to at most max bytes without splitting
+// a multibyte rune.
+func truncateUTF8Bytes(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	cut := max
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }

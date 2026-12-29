@@ -160,6 +160,11 @@ func (p *ContactsPlugin) ForgetDevice(deviceID string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	if p.forgetGen == nil {
+		p.forgetGen = make(map[string]uint64)
+	}
+	p.forgetGen[deviceID]++
+
 	dir, err := p.cacheDir(deviceID)
 	if err != nil {
 		return err
@@ -168,4 +173,16 @@ func (p *ContactsPlugin) ForgetDevice(deviceID string) error {
 		return fmt.Errorf("contacts: forget device: %w", err)
 	}
 	return nil
+}
+
+// forgetGeneration returns the current forget generation for a device.
+func (p *ContactsPlugin) forgetGeneration(deviceID string) uint64 {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.forgetGen[deviceID]
+}
+
+// forgottenSince reports whether ForgetDevice ran after gen was captured.
+func (p *ContactsPlugin) forgottenSince(deviceID string, gen uint64) bool {
+	return p.forgetGeneration(deviceID) != gen
 }

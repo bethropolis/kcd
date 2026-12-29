@@ -290,3 +290,33 @@ func TestShareDisconnectCancelsTrackedReceives(t *testing.T) {
 		t.Fatal("receive context not cancelled on disconnect")
 	}
 }
+
+func TestShareURLOpenUsesConfiguredOpenCommand(t *testing.T) {
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "invoked")
+	script := filepath.Join(dir, "opener.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\necho \"$@\" >> "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.ShareConfig{URLAction: "open", OpenCommand: script}
+	p := NewSharePlugin(dir, cfg, nil, nil, log.Nop())
+	dev := testutil.NewFakeSender("dev1")
+
+	pkt, err := protocol.NewPacket("kdeconnect.share.request", ShareBody{Url: "https://example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := p.Handle(context.Background(), dev, pkt); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if _, err := os.Stat(marker); err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("configured OpenCommand was not invoked for https URL")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
