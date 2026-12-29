@@ -169,7 +169,11 @@ func (s *Server) handleConnection(conn net.Conn) {
 			s.writeResponseID(conn, Err(CodePermissionDenied, "command is not available on read-only socket", map[string]string{"command": request.Command}), request.ID, &writeMu)
 			return
 		}
-		s.writeResponseID(conn, s.handler.HandleRequest(request), request.ID, &writeMu)
+		resp := s.handler.HandleRequest(request)
+		if s.readOnly {
+			resp = stripReadOnlySecrets(request.Command, resp)
+		}
+		s.writeResponseID(conn, resp, request.ID, &writeMu)
 	}
 	write(req)
 	if !keepAlive {
@@ -202,6 +206,37 @@ func (s *Server) handleConnection(conn net.Conn) {
 		}(next)
 	}
 	workers.Wait()
+}
+
+// stripReadOnlySecrets removes secrets a read-only client must never
+// receive from an allowed command's response. The watch snapshot strips
+// verificationKey the same way (server_watch.go); the devices route
+// shares SummarizeDevice with it, so it needs the same treatment here —
+// the route itself does not know which socket served the request.
+func stripReadOnlySecrets(command string, resp Response) Response {
+	if command != CmdDevices || len(resp.Data) == 0 {
+		return resp
+	}
+	var devices []DeviceSummary
+	if json.Unmarshal(resp.Data, &devices) != nil {
+		return resp
+	}
+	changed := false
+	for i := range devices {
+		if devices[i].VerificationKey != "" {
+			devices[i].VerificationKey = ""
+			changed = true
+		}
+	}
+	if !changed {
+		return resp
+	}
+	data, err := json.Marshal(devices)
+	if err != nil {
+		return resp
+	}
+	resp.Data = data
+	return resp
 }
 
 func readOnlyCommand(command string) bool {

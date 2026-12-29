@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -574,4 +575,54 @@ func TestDeviceConnectedEventIncludesConnectedSince(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("device.connected event was not published")
 	}
+}
+
+func TestDevice_ConcurrentConnectNoDuplicateLifecycle(t *testing.T) {
+	logger := log.NewTest(t)
+	d := NewDevice("race", "Phone", "phone", logger)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const n = 16
+	counts := make([]*atomic.Int32, n)
+	peers := make([]net.Conn, n)
+	for i := range counts {
+		counts[i] = &atomic.Int32{}
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			conn, peer := pipeConn(t)
+			peers[i] = peer
+			<-start
+			d.Connect(ctx, conn, nil,
+				func(*Device) { counts[i].Add(1) },
+				func(*Device, uint64) {})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	total := int32(0)
+	for i, c := range counts {
+		if got := c.Load(); got > 1 {
+			t.Fatalf("connect %d ran OnConnect %d times, want at most 1", i, got)
+		}
+		total += c.Load()
+	}
+	if total == 0 {
+		t.Fatal("no Connect ran its lifecycle; the surviving session must")
+	}
+	if !d.IsConnected() {
+		t.Fatal("device must be connected after concurrent connects")
+	}
+	for _, peer := range peers {
+		_ = peer.Close()
+	}
+	d.Disconnect()
+	quiesce(t, d)
 }
