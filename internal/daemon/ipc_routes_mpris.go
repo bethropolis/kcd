@@ -22,14 +22,14 @@ func registerMprisRoutes(handler *ipc.Handler, devices *device.Registry, plugins
 			if targetDeviceID == "" {
 				devs := devices.List()
 				for _, d := range devs {
-					if d.IsConnected() && mprisPl.RemoteState(d.ID()) != nil {
+					if d.IsConnected() && plugins.DevicePluginEnabled(d.ID(), "MPRIS") && mprisPl.RemoteState(d.ID()) != nil {
 						targetDeviceID = d.ID()
 						break
 					}
 				}
 				if targetDeviceID == "" {
 					for _, d := range devs {
-						if d.IsConnected() {
+						if d.IsConnected() && plugins.DevicePluginEnabled(d.ID(), "MPRIS") {
 							targetDeviceID = d.ID()
 							break
 						}
@@ -43,6 +43,10 @@ func registerMprisRoutes(handler *ipc.Handler, devices *device.Registry, plugins
 			dev, ok := devices.Get(targetDeviceID)
 			if !ok {
 				return ipc.Response{OK: false, Error: fmt.Sprintf("device %s not found", targetDeviceID)}
+			}
+			if !plugins.DevicePluginEnabled(dev.ID(), "MPRIS") {
+				return ipc.Err(ipc.CodePluginDisabledDevice, "plugin disabled for device",
+					map[string]string{"deviceId": dev.ID(), "plugin": "MPRIS"})
 			}
 
 			player := p.Player
@@ -78,14 +82,16 @@ func registerMprisRoutes(handler *ipc.Handler, devices *device.Registry, plugins
 		devs := devices.List()
 		peers := make([]device.Peer, 0, len(devs))
 		for _, d := range devs {
-			peers = append(peers, d)
+			if plugins.DevicePluginEnabled(d.ID(), "MPRIS") {
+				peers = append(peers, d)
+			}
 		}
 		mprisPl.RefreshRemoteStates(context.Background(), peers, mprisRefreshTimeout)
 
 		remoteStates := mprisPl.RemoteStates()
 		players := make([]ipc.MprisRemotePlayer, 0)
 		for deviceID, state := range remoteStates {
-			if state == nil {
+			if state == nil || !plugins.DevicePluginEnabled(deviceID, "MPRIS") {
 				continue
 			}
 			players = append(players, ipc.MprisRemotePlayer{
