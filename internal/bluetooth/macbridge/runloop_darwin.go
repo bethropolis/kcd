@@ -79,19 +79,6 @@ func (r *runLoop) start() error {
 	return r.startErr
 }
 
-func (r *runLoop) runPreJobs() {
-	r.preMu.Lock()
-	jobs := r.pre
-	r.pre = nil
-	r.preMu.Unlock()
-	for _, fn := range jobs {
-		if r.lifecycle.Closed() {
-			break
-		}
-		r.withAutoreleasePool(fn)
-	}
-}
-
 func (r *runLoop) run() {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()

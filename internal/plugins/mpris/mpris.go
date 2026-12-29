@@ -176,9 +176,6 @@ func (p *MPRISPlugin) OutgoingTypes() []string {
 }
 
 func (p *MPRISPlugin) OnConnect(dev device.Peer) {
-	p.mu.Lock()
-	p.devices[dev.ID()] = dev
-	p.mu.Unlock()
 	p.logger.Info("mpris: device connected, requesting player list", log.String("device_id", dev.ID()))
 	p.requestReconcile()
 

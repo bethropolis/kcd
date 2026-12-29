@@ -42,6 +42,10 @@ LABEL org.opencontainers.image.title="kcd" \
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /out/kcd /usr/bin/kcd
 
+# su-exec lets the entrypoint drop from root (volume ownership repair) to
+# the unprivileged runtime user before exec'ing the daemon.
+RUN apk add --no-cache su-exec
+
 COPY --from=builder --chown=65534:65534 /out/config /config
 COPY --from=builder --chown=65534:65534 /out/state /state
 COPY --from=builder --chown=65534:65534 /out/data /data
@@ -60,6 +64,8 @@ EXPOSE 1716/tcp 1716/udp 1739-1764/tcp
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["/usr/bin/kcd", "devices"]
+
+USER 65534:65534
 
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["daemon"]
