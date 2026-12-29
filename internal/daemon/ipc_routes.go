@@ -68,9 +68,15 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 		for _, name := range []string{"Pair", "Battery", "Clipboard", "Notification", "Share", "RunCommand", "MPRIS", "Ping", "Telephony", "Connectivity", "Mousepad", "SFTP", "FindMyPhone", "LockDevice", "SystemVolume", "SMS", "Contacts", "Presenter", "FindThisDevice", "RemoteSystemVolume", "Digitizer"} {
 			pluginState[name] = cfg.PluginEnabledForDevice("", name)
 		}
+		registered := make(map[string]bool)
 		for _, p := range plugins.All() {
 			pluginState[p.Name()] = true
+			registered[p.Name()] = true
 		}
+		// Digitizer is never registered on macOS (setupPlugins skips it:
+		// uinput tablets are Linux-only), so its seeded config value must
+		// not advertise it there.
+		pluginState["Digitizer"] = registered["Digitizer"]
 		data, err := json.Marshal(ipc.HelloResponse{
 			APIVersion:    ipc.APIVersion,
 			DaemonVersion: Version,
@@ -273,7 +279,7 @@ var configAPIKeys = []configAPIKey{
 	{"log_level", "string", nil, true, func(c *config.Config) any { return c.LogLevel }},
 	{"device_name", "string", nil, false, func(c *config.Config) any { return c.DeviceName }},
 	{"device_type", "string", nil, false, func(c *config.Config) any { return c.DeviceType }},
-	{"share.accept", "string", []string{"always", "never"}, false, func(c *config.Config) any { return c.Share.Accept }},
+	{"share.accept", "string", []string{"always", "auto", "never"}, false, func(c *config.Config) any { return c.Share.Accept }},
 	{"share.text_action", "string", nil, false, func(c *config.Config) any { return c.Share.TextAction }},
 	{"share.url_action", "string", nil, false, func(c *config.Config) any { return c.Share.URLAction }},
 	{"clipboard.receive", "bool", nil, false, func(c *config.Config) any { return c.Clipboard.Receive }},

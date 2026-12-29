@@ -53,6 +53,10 @@ func watchConfigReload(ctx context.Context, cfg *config.Config, devices *device.
 					logger.Info("reloaded notification filters")
 				}
 
+				// cfg is the live pointer the config_get route reads;
+				// keep its advertised log_level in step with the
+				// level actually applied above.
+				cfg.LogLevel = newCfg.LogLevel
 				logger.SetLevel(newCfg.LogLevel)
 			}
 		}

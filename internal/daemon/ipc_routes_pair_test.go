@@ -19,6 +19,7 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 	"github.com/bethropolis/kcd/internal/log"
 	"github.com/bethropolis/kcd/internal/plugin"
+	"github.com/bethropolis/kcd/internal/plugins/digitizer"
 	"github.com/bethropolis/kcd/internal/plugins/pair"
 	"github.com/bethropolis/kcd/internal/protocol"
 	"github.com/bethropolis/kcd/internal/transport"
@@ -220,5 +221,39 @@ func TestRemoteUnpairWipesCachedContacts(t *testing.T) {
 	}
 	if _, err := os.Stat(contactsDir); !os.IsNotExist(err) {
 		t.Fatalf("contacts cache still present after remote unpair (stat err = %v)", err)
+	}
+}
+
+func TestHelloDigitizerReflectsRegistration(t *testing.T) {
+	logger := log.Nop()
+	bus := events.NewBus(logger)
+	cfg := config.Defaults()
+	if !cfg.Plugins.Digitizer {
+		t.Fatal("test precondition: digitizer enabled by default")
+	}
+
+	helloDigitizer := func(plugs *plugin.Registry) bool {
+		t.Helper()
+		env := &transportEnv{cfg: cfg, devices: device.NewRegistry(bus), plugins: plugs, logger: logger}
+		h := ipc.NewHandler(env.devices, plugs, bus)
+		registerIPCRoutes(h, env, nil, context.Background(), time.Now())
+		resp := h.HandleRequest(ipc.Request{Command: ipc.CmdHello})
+		if !resp.OK {
+			t.Fatalf("hello = %+v, want ok", resp)
+		}
+		var hello ipc.HelloResponse
+		if err := json.Unmarshal(resp.Data, &hello); err != nil {
+			t.Fatal(err)
+		}
+		return hello.Plugins["Digitizer"]
+	}
+
+	if helloDigitizer(plugin.NewRegistry(logger)) {
+		t.Fatal("hello advertises Digitizer with no plugin registered")
+	}
+	withDigitizer := plugin.NewRegistry(logger)
+	withDigitizer.Register(digitizer.NewDigitizerPlugin(bus, logger))
+	if !helloDigitizer(withDigitizer) {
+		t.Fatal("hello does not advertise a registered Digitizer plugin")
 	}
 }
