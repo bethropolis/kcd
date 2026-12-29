@@ -326,7 +326,7 @@ func main() {
 
 	app := newRootCommand()
 
-	if err := app.Run(context.Background(), os.Args); err != nil {
+	if err := runApp(app); err != nil {
 		printCLIError(err)
 		os.Exit(1)
 	}

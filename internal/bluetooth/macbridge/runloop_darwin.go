@@ -238,3 +238,54 @@ func (r *runLoop) Close() error {
 }
 
 var _ Loop = (*runLoop)(nil)
+
+// RunMainRunLoopUntil pumps the process main run loop on the calling
+// goroutine until done delivers, then returns the delivered error. The
+// caller must be locked to the main OS thread (runtime.LockOSThread):
+// IOBluetooth host-controller power notifications only deliver while the
+// main loop is being pumped (see watcher_darwin.go hardware notes), and
+// the daemon's dedicated bridge loop is not a substitute.
+//
+// A dummy source keeps CFRunLoopRun from returning immediately with no
+// sources registered. If the main loop cannot be pumped (frameworks
+// unavailable, not on the main thread), it degrades to blocking on done
+// directly: the daemon still runs, only power-transition delivery is
+// affected.
+func RunMainRunLoopUntil(done <-chan error) error {
+	api, err := loadRuntime()
+	if err != nil {
+		return <-done
+	}
+	current, main := api.cfRunLoopGetCurrent(), api.cfRunLoopGetMain()
+	if current == 0 || main == 0 || current != main {
+		return <-done
+	}
+	perform := purego.NewCallback(func(unsafe.Pointer) {})
+	context := cfRunLoopSourceContext{Version: 0, Perform: perform}
+	source := api.cfRunLoopSourceCreate(0, 0, unsafe.Pointer(&context))
+	runtime.KeepAlive(context)
+	if source == 0 {
+		return <-done
+	}
+	api.cfRunLoopAddSource(main, source, api.commonModes)
+	defer func() {
+		api.cfRunLoopRemoveSource(main, source, api.commonModes)
+		api.cfRelease(source)
+	}()
+
+	result := make(chan error, 1)
+	go func() {
+		err := <-done
+		result <- err
+		api.cfRunLoopStop(main)
+		api.cfRunLoopWakeUp(main)
+	}()
+	for {
+		api.cfRunLoopRun()
+		select {
+		case err := <-result:
+			return err
+		default:
+		}
+	}
+}

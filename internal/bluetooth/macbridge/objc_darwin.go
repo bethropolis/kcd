@@ -25,6 +25,7 @@ type runtimeAPI struct {
 	cache objcCache
 
 	cfRunLoopGetCurrent   func() uintptr
+	cfRunLoopGetMain      func() uintptr
 	cfRunLoopRun          func()
 	cfRunLoopStop         func(uintptr)
 	cfRunLoopWakeUp       func(uintptr)
@@ -91,6 +92,7 @@ func initRuntime() (api *runtimeAPI, err error) {
 		target any
 	}{
 		{coreFoundation, "CFRunLoopGetCurrent", &api.cfRunLoopGetCurrent},
+		{coreFoundation, "CFRunLoopGetMain", &api.cfRunLoopGetMain},
 		{coreFoundation, "CFRunLoopRun", &api.cfRunLoopRun},
 		{coreFoundation, "CFRunLoopStop", &api.cfRunLoopStop},
 		{coreFoundation, "CFRunLoopWakeUp", &api.cfRunLoopWakeUp},
