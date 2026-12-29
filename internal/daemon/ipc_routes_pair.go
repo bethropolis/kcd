@@ -25,10 +25,12 @@ type pairHandler struct {
 	saveDevicesFn     func() error
 	pruneThreshold    time.Duration
 	pairListenTimeout time.Duration
-	pairDialHook      func(deviceID string) error
+	// pairDialHook connects to a disconnected device and sends/accepts the
+	// pair request, returning the verification code to compare.
+	pairDialHook func(deviceID string) (string, error)
 }
 
-func registerPairRoutes(handler *ipc.Handler, cfg *config.Config, devices *device.Registry, plugins *plugin.Registry, bus *events.Bus, saveDevices func() error, pruneThreshold time.Duration, pairDialHook func(deviceID string) error) {
+func registerPairRoutes(handler *ipc.Handler, cfg *config.Config, devices *device.Registry, plugins *plugin.Registry, bus *events.Bus, saveDevices func() error, pruneThreshold time.Duration, pairDialHook func(deviceID string) (string, error)) {
 	listenTimeout := defaultPairListenTimeout
 	if cfg != nil && cfg.Pairing.ListenTimeout != "" {
 		if d := config.Duration(cfg.Pairing.ListenTimeout); d > 0 {
@@ -83,8 +85,13 @@ func (h *pairHandler) handlePair(payload []byte) ipc.Response {
 	// to strangers: an explicit pair triggers the on-demand hook, else the
 	// legacy paths below.
 	if !dev.IsConnected() && h.pairDialHook != nil {
-		if err := h.pairDialHook(dev.ID()); err != nil {
+		verificationKey, err := h.pairDialHook(dev.ID())
+		if err != nil {
 			return ipc.Response{OK: false, Error: err.Error()}
+		}
+		if verificationKey != "" {
+			data, _ := json.Marshal(ipc.PairResult{VerificationKey: verificationKey})
+			return ipc.Response{OK: true, Data: data}
 		}
 		return ipc.Response{OK: true}
 	}
@@ -173,15 +180,18 @@ func (h *pairHandler) handlePairListen() ipc.Response {
 	if timeout <= 0 {
 		timeout = defaultPairListenTimeout
 	}
+	pairPl, _ := plugin.Lookup[*pair.PairPlugin](h.plugins)
 	// Report candidates in StatePairRequestedByPeer WITHOUT accepting: the
 	// caller decides (CmdPair/CmdUnpair); auto-accept would pair stale ones.
 	for _, dev := range h.devices.List() {
 		if dev.State() == device.StatePairRequestedByPeer {
-			return h.pairListenResult(dev, "")
+			vKey := ""
+			if pairPl != nil {
+				vKey = pairPl.PairingVerificationKey(dev.ID())
+			}
+			return h.pairListenResult(dev, vKey)
 		}
 	}
-
-	pairPl, _ := plugin.Lookup[*pair.PairPlugin](h.plugins)
 	if h.bus == nil || pairPl == nil {
 		return ipc.Response{OK: false, Error: "pair listen requires event bus and pair plugin"}
 	}

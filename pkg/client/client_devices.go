@@ -9,6 +9,10 @@ import (
 	"github.com/bethropolis/kcd/internal/ipc"
 )
 
+// pairCallTimeout covers the daemon-side on-demand pair dial (plus
+// handshake) for a disconnected device, inside the 30s pairing window.
+const pairCallTimeout = 40 * time.Second
+
 // Connect requests the daemon to manually connect to a device by IP.
 func (c *Client) Connect(ip string) error {
 	_, err := c.Call(ipc.CmdConnect, ipc.ConnectPayload{IP: ip})
@@ -81,9 +85,11 @@ func (c *Client) PairListen() (*ipc.PairListenResult, error) {
 }
 
 // Pair requests pairing and returns the peer-displayed code; empty when
-// already paired or accepting the peer's pending request instead.
+// already paired or accepting the peer's pending request instead. A
+// disconnected device is dialled synchronously daemon-side, so the call
+// outlasts the default request deadline.
 func (c *Client) Pair(deviceID string) (string, error) {
-	resp, err := c.Call(ipc.CmdPair, ipc.DevicePayload{DeviceID: deviceID})
+	resp, err := c.callWithTimeout(ipc.CmdPair, ipc.DevicePayload{DeviceID: deviceID}, pairCallTimeout)
 	if err != nil {
 		return "", err
 	}
