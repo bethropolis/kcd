@@ -4,9 +4,18 @@ import (
 	"context"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/bethropolis/kcd/internal/desktop/notify"
 )
+
+// notificationExecTimeout bounds one notify-send/gdbus/osascript call: a
+// wedged notification daemon must not pin the caller's goroutine forever.
+const notificationExecTimeout = 10 * time.Second
+
+func (p *NotificationPlugin) execContext() (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.Background(), notificationExecTimeout)
+}
 
 // closeNotification closes a previously-shown desktop popup by id.
 func (p *NotificationPlugin) closeNotification(desktopID string) {
@@ -14,7 +23,9 @@ func (p *NotificationPlugin) closeNotification(desktopID string) {
 		return
 	}
 	go func() {
-		_ = p.newExec(context.Background(), "gdbus", "call", "--session",
+		ctx, cancel := p.execContext()
+		defer cancel()
+		_ = p.newExec(ctx, "gdbus", "call", "--session",
 			"--dest", "org.freedesktop.Notifications",
 			"--object-path", "/org/freedesktop/Notifications",
 			"--method", "org.freedesktop.Notifications.CloseNotification",
@@ -58,7 +69,9 @@ func (p *NotificationPlugin) sendDesktopNotification(devID, appName, id, title, 
 	}
 	if backend == "osascript" {
 		command, args := notify.Command("darwin", notify.Message{Title: title, Body: text})
-		_, _ = p.newExec(context.Background(), command, args...).Output()
+		ctx, cancel := p.execContext()
+		_, _ = p.newExec(ctx, command, args...).Output()
+		cancel()
 		return
 	}
 	args = append(args, "-i", iconArg, "-h", groupHint)
@@ -87,7 +100,9 @@ func (p *NotificationPlugin) sendDesktopNotification(devID, appName, id, title, 
 		args = []string{"call", "--session", "--dest", "org.freedesktop.Notifications", "--object-path", "/org/freedesktop/Notifications", "--method", "org.freedesktop.Notifications.Notify", appName, "0", iconArg, title, text, "[]", "{}", "-1"}
 		command = "gdbus"
 	}
-	out, err := p.newExec(context.Background(), command, args...).Output()
+	ctx, cancel := p.execContext()
+	out, err := p.newExec(ctx, command, args...).Output()
+	cancel()
 	if err == nil && p.canCloseNotifs && id != "" {
 		if desktopID := strings.TrimSpace(string(out)); desktopID != "" {
 			p.storeNotifID(p.notifKey(devID, id), desktopID)

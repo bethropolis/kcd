@@ -298,3 +298,26 @@ func TestPruneAttachmentCacheDeletesOldest(t *testing.T) {
 		t.Errorf("newest cache file pruned: %v", err)
 	}
 }
+
+func TestAttachmentNoRemoteIPRemovesPlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	p := NewSMSPlugin(config.SMSConfig{}, nil, nil, log.Nop(), Options{CacheDir: dir})
+	body, _ := json.Marshal(AttachmentFileBody{Filename: "photo.jpg"})
+	pkt := &protocol.Packet{
+		Type:                PacketTypeSMSAttachmentFile,
+		Body:                body,
+		PayloadSize:         10,
+		PayloadTransferInfo: &protocol.TransferInfo{Port: 9999},
+	}
+	err := p.handleAttachmentFile(context.Background(), &captureSender{}, pkt)
+	if err == nil {
+		t.Fatal("expected error for unresolvable remote peer")
+	}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("placeholder leaked: %v", entries)
+	}
+}

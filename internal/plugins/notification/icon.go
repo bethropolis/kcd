@@ -15,6 +15,10 @@ import (
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
+// maxConcurrentIconDownloads bounds parallel icon receives, matching the
+// share/art receive caps elsewhere.
+const maxConcurrentIconDownloads = 2
+
 var notifIDChars = regexp.MustCompile(`[^a-zA-Z0-9._-]`)
 var payloadHashPattern = regexp.MustCompile(`^[a-fA-F0-9]{32}$`)
 
@@ -92,6 +96,23 @@ func (p *NotificationPlugin) fetchIconFor(ctx context.Context, dev device.Peer, 
 		return ""
 	}
 	if size <= 0 || size > 1024*1024 {
+		return ""
+	}
+	// Bound concurrent downloads like share/art receives: notifications
+	// are peer-paced, so an unbounded goroutine per icon packet would let
+	// a flooding phone stack transfers without limit. The semaphore is
+	// lazily created for struct-literal plugins in tests.
+	p.mu.Lock()
+	if p.iconSem == nil {
+		p.iconSem = make(chan struct{}, maxConcurrentIconDownloads)
+	}
+	sem := p.iconSem
+	p.mu.Unlock()
+	select {
+	case sem <- struct{}{}:
+		defer func() { <-sem }()
+	default:
+		p.logger.Debug("notification: icon download skipped, too many concurrent downloads")
 		return ""
 	}
 	if peer, ok := device.AsPayloadPeer(dev); ok {

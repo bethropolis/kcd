@@ -51,6 +51,9 @@ type SMSPlugin struct {
 	tlsConfig     *tls.Config
 	logger        log.Logger
 	cacheDir      string
+	// attachmentSem bounds concurrent MMS attachment downloads (see
+	// attachment.go). Lazily created for struct-literal plugins in tests.
+	attachmentSem chan struct{}
 
 	// mu guards devices and armedAt.
 	mu sync.RWMutex
