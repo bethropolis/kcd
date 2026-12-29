@@ -52,14 +52,16 @@ complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -l instance -d 'Named isolated daemon instance' -r
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -l log-level -d 'Log level' -r \
-    -a 'debug	Verbose info	warn	Warnings only	error	Errors only	quiet	Silent'
+    -a "debug\t'Verbose logs'
+info\t'Info logs'
+warn\t'Warnings only'
+error\t'Errors only'
+quiet\t'Silent'"
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -l color -d 'Colored output' -r \
-    -a 'auto\tAutomatic\talways\tAlways color\tnever\tNever color'
-
-# ---------------------------------------------------------------------------
-# Top-level subcommands
-# ---------------------------------------------------------------------------
+    -a "auto\t'Automatic'
+always\t'Always color'
+never\t'Never color'"
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a daemon      -d 'Run the kcd daemon'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
