@@ -80,17 +80,36 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	// Capture this session's channel/done/conn for the writer: re-reading
 	// d.sendChan in writerLoop lets a superseded writer drain the NEW
 	// session's channel when scheduled late, breaking sole-writer.
+	// The onConnect parameter needs no capture: it is this call's own
+	// copy. Reading d.onConnect after unlock would race a concurrent
+	// Connect and could run its callback here.
 	sendChan := d.sendChan
 	done := d.done
+	gen := d.sessionGen
 	d.mu.Unlock()
 	d.sendMu.Unlock()
 
+	// Release the predecessor session before deciding whether this connect
+	// was itself superseded: even a superseded call owns the connection
+	// and queue it replaced, and skipping cleanup here would leak them.
 	if oldConn != nil {
 		_ = oldConn.Close()
 		releaseQueuedPackets(oldSendChan)
 		d.logger.Debug("replacing superseded connection",
 			log.String("old_addr", oldAddr),
 			log.String("new_addr", newAddr))
+	}
+
+	// A concurrent Connect may have superseded this session while it was
+	// installing. The winner already published and ran its lifecycle;
+	// running them again here would duplicate both for one live session.
+	d.mu.Lock()
+	superseded := d.sessionGen != gen || d.conn != conn
+	d.mu.Unlock()
+	if superseded {
+		d.logger.Debug("device connect superseded before lifecycle",
+			log.String("old_addr", oldAddr), log.String("new_addr", newAddr))
+		return
 	}
 
 	d.logger.Info("device connected", log.String("remote_addr", conn.RemoteAddr().String()))
@@ -106,7 +125,7 @@ func (d *Device) Connect(ctx context.Context, conn *transport.Conn, dispatch fun
 	// first packet there, and a blocked callback must not stall the socket.
 	go d.writerLoop(ctx, conn, sendChan, done)
 
-	d.runLifecycle(d.onConnect)
+	d.runLifecycle(onConnect)
 
 	go d.readLoop(ctx, conn)
 }

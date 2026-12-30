@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -574,4 +575,73 @@ func TestDeviceConnectedEventIncludesConnectedSince(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("device.connected event was not published")
 	}
+}
+
+func TestDevice_ConcurrentConnectNoDuplicateLifecycle(t *testing.T) {
+	logger := log.NewTest(t)
+	d := NewDevice("race", "Phone", "phone", logger)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	const n = 16
+	counts := make([]*atomic.Int32, n)
+	peers := make([]net.Conn, n)
+	for i := range counts {
+		counts[i] = &atomic.Int32{}
+	}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			conn, peer := pipeConn(t)
+			peers[i] = peer
+			<-start
+			d.Connect(ctx, conn, nil,
+				func(*Device) { counts[i].Add(1) },
+				func(*Device, uint64) {})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	total := int32(0)
+	for i, c := range counts {
+		if got := c.Load(); got > 1 {
+			t.Fatalf("connect %d ran OnConnect %d times, want at most 1", i, got)
+		}
+		total += c.Load()
+	}
+	if total == 0 {
+		t.Fatal("no Connect ran its lifecycle; the surviving session must")
+	}
+	if !d.IsConnected() {
+		t.Fatal("device must be connected after concurrent connects")
+	}
+	// Only the surviving session's peer may still be open: a superseded
+	// Connect that returned early without closing the connection it
+	// replaced would leave its peer open here.
+	openPeers := 0
+	for _, peer := range peers {
+		_ = peer.SetReadDeadline(time.Now().Add(20 * time.Millisecond))
+		var b [1]byte
+		_, err := peer.Read(b[:])
+		if err == nil {
+			openPeers++
+			continue
+		}
+		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+			openPeers++
+		}
+	}
+	if openPeers != 1 {
+		t.Fatalf("%d peers still open after concurrent connects, want 1 (leaked connections)", openPeers)
+	}
+	for _, peer := range peers {
+		_ = peer.Close()
+	}
+	d.Disconnect()
+	quiesce(t, d)
 }

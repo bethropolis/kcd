@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/config"
 	"github.com/bethropolis/kcd/internal/device"
@@ -296,5 +297,36 @@ func TestPruneAttachmentCacheDeletesOldest(t *testing.T) {
 	}
 	if _, err := os.Stat(newest); err != nil {
 		t.Errorf("newest cache file pruned: %v", err)
+	}
+}
+
+func TestAttachmentNoRemoteIPRemovesPlaceholder(t *testing.T) {
+	dir := t.TempDir()
+	p := NewSMSPlugin(config.SMSConfig{}, nil, nil, log.Nop(), Options{CacheDir: dir})
+	body, _ := json.Marshal(AttachmentFileBody{Filename: "photo.jpg"})
+	pkt := &protocol.Packet{
+		Type:                PacketTypeSMSAttachmentFile,
+		Body:                body,
+		PayloadSize:         10,
+		PayloadTransferInfo: &protocol.TransferInfo{Port: 9999},
+	}
+	err := p.handleAttachmentFile(context.Background(), &captureSender{}, pkt)
+	if err == nil {
+		t.Fatal("expected error for unresolvable remote peer")
+	}
+	entries, readErr := os.ReadDir(dir)
+	if readErr != nil {
+		t.Fatal(readErr)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("placeholder leaked: %v", entries)
+	}
+}
+
+func TestTruncateUTF8BytesKeepsRunesWhole(t *testing.T) {
+	s := strings.Repeat("é", 100) // 2 bytes per rune, 200 bytes total
+	got := truncateUTF8Bytes(s, 121)
+	if len(got) > 121 || !utf8.ValidString(got) {
+		t.Fatalf("truncateUTF8Bytes len=%d valid=%v, want <=121 valid", len(got), utf8.ValidString(got))
 	}
 }

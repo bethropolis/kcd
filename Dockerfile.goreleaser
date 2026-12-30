@@ -14,6 +14,10 @@ LABEL org.opencontainers.image.title="kcd" \
       org.opencontainers.image.licenses="MIT"
 
 COPY --from=base /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+# su-exec lets the entrypoint repair volume ownership as root (including
+# files older images left root-owned) and then drop to the unprivileged
+# runtime user before exec'ing the daemon.
+RUN apk add --no-cache su-exec
 COPY --from=base --chown=65534:65534 /out/config /config
 COPY --from=base --chown=65534:65534 /out/state /state
 COPY --from=base --chown=65534:65534 /out/data /data
@@ -36,5 +40,8 @@ EXPOSE 1716/tcp 1716/udp 1739-1764/tcp
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD ["/usr/bin/kcd", "devices"]
 
+# No USER here: the entrypoint starts as root only long enough to repair
+# volume ownership (old images created root-owned files in named volumes),
+# then su-execs the daemon to 65534:65534.
 ENTRYPOINT ["/entrypoint.sh"]
 CMD ["daemon"]

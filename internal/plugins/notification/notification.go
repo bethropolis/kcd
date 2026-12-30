@@ -43,6 +43,7 @@ func newNotificationPlugin(cfg config.NotificationPluginConfig, bus *events.Bus,
 		newExec:     exec.CommandContext,
 		backend:     backend,
 		goos:        runtime.GOOS,
+		iconSem:     make(chan struct{}, maxConcurrentIconDownloads),
 	}
 
 	if runtime.GOOS != "darwin" {

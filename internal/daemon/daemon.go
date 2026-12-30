@@ -278,7 +278,7 @@ func Run(ctx context.Context, cfg *config.Config) error {
 
 	notifySystemdReady()
 
-	watchConfigReload(ctx, cfg, devices, plugins, logger)
+	watchConfigReload(ctx, env)
 
 	<-ctx.Done()
 	cancel() // stop transport/IPC/hooks before plugin teardown below

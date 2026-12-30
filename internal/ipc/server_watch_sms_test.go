@@ -489,3 +489,51 @@ func waitForSocket(t *testing.T, path string) {
 	}
 	t.Fatalf("socket %s never appeared", path)
 }
+
+func TestReadOnlyDevicesStripsVerificationKey(t *testing.T) {
+	logger := log.NewTest(t)
+	devices := device.NewRegistry(nil)
+	dev := device.NewDevice("pending", "Pending Phone", "phone", logger)
+	dev.SetState(device.StatePairRequestedByPeer)
+	devices.Add(dev)
+	plugs := plugin.NewRegistry(logger)
+	plugs.Register(pairingKeyStub{key: "123456"})
+
+	handler := NewHandler(devices, plugs, nil)
+	handler.Register(CmdDevices, func(Request) Response {
+		infos := []DeviceSummary{SummarizeDevice(dev, plugs)}
+		data, _ := json.Marshal(infos)
+		return Response{OK: true, Data: data}
+	})
+
+	roundTrip := func(makeServer func(string, *Handler, log.Logger) *Server) string {
+		t.Helper()
+		sock := filepath.Join(testutil.ShortTempDir(t), "devices.sock")
+		srv := makeServer(sock, handler, logger)
+		ctx, cancel := context.WithCancel(context.Background())
+		go func() { _ = srv.Listen(ctx) }()
+		t.Cleanup(cancel)
+
+		waitForSocket(t, sock)
+		conn, err := (&net.Dialer{}).DialContext(context.Background(), "unix", sock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		if _, err := conn.Write([]byte("{\"cmd\":\"devices\"}\n")); err != nil {
+			t.Fatal(err)
+		}
+		line, err := bufio.NewReader(conn).ReadBytes('\n')
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(line)
+	}
+
+	if got := roundTrip(NewServer); !strings.Contains(got, `"verificationKey":"123456"`) {
+		t.Fatalf("primary socket devices response missing verificationKey: %s", got)
+	}
+	if got := roundTrip(NewReadOnlyServer); strings.Contains(got, "123456") {
+		t.Fatalf("read-only devices response leaked verificationKey: %s", got)
+	}
+}

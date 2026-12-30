@@ -4,6 +4,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/bethropolis/kcd/internal/events"
 	"github.com/bethropolis/kcd/internal/termcolor"
@@ -456,5 +457,17 @@ func TestTruncateAndOneLine(t *testing.T) {
 	}
 	if got := oneLine("a\n  b\tc  "); got != "a b c" {
 		t.Errorf("oneLine = %q, want %q", got, "a b c")
+	}
+}
+
+func TestTruncateKeepsRunesWhole(t *testing.T) {
+	s := strings.Repeat("é", 30)
+	got := truncate(s, 11)
+	payload := strings.TrimSuffix(got, "…")
+	if !utf8.ValidString(got) || len(payload) > 10 {
+		t.Fatalf("truncate(%q, 11) = %q (payload len %d, valid %v)", s, got, len(payload), utf8.ValidString(got))
+	}
+	if !strings.HasSuffix(got, "…") {
+		t.Fatalf("truncate = %q, want ellipsis suffix", got)
 	}
 }

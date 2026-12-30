@@ -41,8 +41,12 @@ func NewReadOnlyServer(path string, handler *Handler, logger log.Logger) *Server
 
 const (
 	ipcReadDeadline      = 10 * time.Second
+	ipcWriteDeadline     = 10 * time.Second
 	ipcKeepAliveDeadline = 5 * time.Minute
-	maxIPCLine           = 1 << 20
+	// maxIPCInFlightPerConn bounds pipelined keep-alive requests running
+	// concurrently on one connection; the read loop backpressures beyond it.
+	maxIPCInFlightPerConn = 8
+	maxIPCLine            = 1 << 20
 )
 
 func (s *Server) requestReadDeadline() time.Duration {
@@ -169,7 +173,11 @@ func (s *Server) handleConnection(conn net.Conn) {
 			s.writeResponseID(conn, Err(CodePermissionDenied, "command is not available on read-only socket", map[string]string{"command": request.Command}), request.ID, &writeMu)
 			return
 		}
-		s.writeResponseID(conn, s.handler.HandleRequest(request), request.ID, &writeMu)
+		resp := s.handler.HandleRequest(request)
+		if s.readOnly {
+			resp = stripReadOnlySecrets(request.Command, resp)
+		}
+		s.writeResponseID(conn, resp, request.ID, &writeMu)
 	}
 	write(req)
 	if !keepAlive {
@@ -177,6 +185,7 @@ func (s *Server) handleConnection(conn net.Conn) {
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(ipcKeepAliveDeadline))
 	var workers sync.WaitGroup
+	inFlight := make(chan struct{}, maxIPCInFlightPerConn)
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(ipcKeepAliveDeadline))
 		line, err = readIPCLine(reader)
@@ -195,13 +204,48 @@ func (s *Server) handleConnection(conn net.Conn) {
 			s.writeResponseID(conn, Err(CodeNotSupported, "watch is not supported on keep-alive connections", nil), next.ID, &writeMu)
 			continue
 		}
+		// Backpressure, not unbounded goroutines: a stalled client
+		// pipelining slow commands must not exhaust server goroutines.
+		inFlight <- struct{}{}
 		workers.Add(1)
 		go func(request Request) {
 			defer workers.Done()
+			defer func() { <-inFlight }()
 			write(request)
 		}(next)
 	}
 	workers.Wait()
+}
+
+// stripReadOnlySecrets removes secrets a read-only client must never
+// receive from an allowed command's response. The watch snapshot strips
+// verificationKey the same way (server_watch.go); the devices route
+// shares SummarizeDevice with it, so it needs the same treatment here —
+// the route itself does not know which socket served the request.
+func stripReadOnlySecrets(command string, resp Response) Response {
+	if command != CmdDevices || len(resp.Data) == 0 {
+		return resp
+	}
+	var devices []DeviceSummary
+	if json.Unmarshal(resp.Data, &devices) != nil {
+		return resp
+	}
+	changed := false
+	for i := range devices {
+		if devices[i].VerificationKey != "" {
+			devices[i].VerificationKey = ""
+			changed = true
+		}
+	}
+	if !changed {
+		return resp
+	}
+	data, err := json.Marshal(devices)
+	if err != nil {
+		return resp
+	}
+	resp.Data = data
+	return resp
 }
 
 func readOnlyCommand(command string) bool {
@@ -271,5 +315,16 @@ func (s *Server) writeResponseID(conn net.Conn, res Response, id json.RawMessage
 		mu.Lock()
 		defer mu.Unlock()
 	}
-	_, _ = conn.Write(data)
+	// A live-but-never-reading client must not pin the writer (and, on
+	// keep-alive connections, every other writer queued on writeMu).
+	_ = writeWithDeadline(conn, data, ipcWriteDeadline)
+}
+
+// writeWithDeadline writes with a bounded deadline, cleared afterwards so
+// the connection's next writer starts clean.
+func writeWithDeadline(conn net.Conn, data []byte, timeout time.Duration) error {
+	_ = conn.SetWriteDeadline(time.Now().Add(timeout))
+	_, err := conn.Write(data)
+	_ = conn.SetWriteDeadline(time.Time{})
+	return err
 }

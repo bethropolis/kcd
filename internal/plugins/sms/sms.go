@@ -35,6 +35,7 @@ func NewSMSPlugin(cfg config.SMSConfig, bus *events.Bus, tlsConfig *tls.Config, 
 		tlsConfig:     tlsConfig,
 		logger:        logger.With(log.String("plugin", "sms")),
 		cacheDir:      cacheDir,
+		attachmentSem: make(chan struct{}, maxConcurrentAttachmentDownloads),
 		devices:       make(map[string]device.Peer),
 		armedAt:       make(map[string]time.Time),
 	}

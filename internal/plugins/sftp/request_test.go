@@ -66,3 +66,28 @@ func TestHandleIgnoresCredentialsFromUnpairedDevice(t *testing.T) {
 		t.Fatal("credentials from an unpaired device were cached")
 	}
 }
+
+func TestResolveVolumePath(t *testing.T) {
+	volumes := []StorageVolume{
+		{Name: "Internal storage", Path: "/storage/emulated/0"},
+		{Name: "SD card", Path: "/storage/sdcard1"},
+	}
+	tests := map[string]string{
+		"0":                "/storage/emulated/0",
+		"1":                "/storage/sdcard1",
+		"sd card":          "/storage/sdcard1",
+		"SD CARD":          "/storage/sdcard1",
+		"/storage/sdcard1": "/storage/sdcard1",
+		"9":                "",
+		"/not/listed":      "",
+		"":                 "",
+	}
+	for arg, want := range tests {
+		if got := resolveVolumePath(arg, volumes); got != want {
+			t.Errorf("resolveVolumePath(%q) = %q, want %q", arg, got, want)
+		}
+	}
+	if got := resolveVolumePath("0", nil); got != "" {
+		t.Errorf("resolveVolumePath with no volumes = %q, want empty", got)
+	}
+}

@@ -1123,7 +1123,8 @@ command output, shared text/URLs, and pairing verification codes). Naming
 `sms.incoming` is additionally the entire opt-in for SMS — it arms the phone
 and receives the pushes, with no separate configuration. The read-only
 socket receives only non-opt-in types, and pending-pairing
-`verificationKey` values are stripped from its snapshots.
+`verificationKey` values are stripped from its snapshots and `devices`
+responses.
 
 ### Reconnection
 

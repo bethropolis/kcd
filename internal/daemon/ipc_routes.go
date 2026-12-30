@@ -39,7 +39,7 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 				return ipc.Err(ipc.CodeInvalidPayload, "invalid payload", nil)
 			}
 		}
-		values := configAPIValues(cfg)
+		values := configAPIValuesForEnv(env)
 		if len(payload.Keys) > 0 {
 			selected := make(map[string]any, len(payload.Keys))
 			for _, key := range payload.Keys {
@@ -68,9 +68,15 @@ func registerIPCRoutes(handler *ipc.Handler, env *transportEnv, bc *discovery.Br
 		for _, name := range []string{"Pair", "Battery", "Clipboard", "Notification", "Share", "RunCommand", "MPRIS", "Ping", "Telephony", "Connectivity", "Mousepad", "SFTP", "FindMyPhone", "LockDevice", "SystemVolume", "SMS", "Contacts", "Presenter", "FindThisDevice", "RemoteSystemVolume", "Digitizer"} {
 			pluginState[name] = cfg.PluginEnabledForDevice("", name)
 		}
+		registered := make(map[string]bool)
 		for _, p := range plugins.All() {
 			pluginState[p.Name()] = true
+			registered[p.Name()] = true
 		}
+		// Digitizer is never registered on macOS (setupPlugins skips it:
+		// uinput tablets are Linux-only), so its seeded config value must
+		// not advertise it there.
+		pluginState["Digitizer"] = registered["Digitizer"]
 		data, err := json.Marshal(ipc.HelloResponse{
 			APIVersion:    ipc.APIVersion,
 			DaemonVersion: Version,
@@ -273,7 +279,7 @@ var configAPIKeys = []configAPIKey{
 	{"log_level", "string", nil, true, func(c *config.Config) any { return c.LogLevel }},
 	{"device_name", "string", nil, false, func(c *config.Config) any { return c.DeviceName }},
 	{"device_type", "string", nil, false, func(c *config.Config) any { return c.DeviceType }},
-	{"share.accept", "string", []string{"always", "never"}, false, func(c *config.Config) any { return c.Share.Accept }},
+	{"share.accept", "string", []string{"always", "auto", "never"}, false, func(c *config.Config) any { return c.Share.Accept }},
 	{"share.text_action", "string", nil, false, func(c *config.Config) any { return c.Share.TextAction }},
 	{"share.url_action", "string", nil, false, func(c *config.Config) any { return c.Share.URLAction }},
 	{"clipboard.receive", "bool", nil, false, func(c *config.Config) any { return c.Clipboard.Receive }},
@@ -289,6 +295,16 @@ func configAPIValues(cfg *config.Config) map[string]any {
 	for _, entry := range configAPIKeys {
 		values[entry.key] = entry.value(cfg)
 	}
+	return values
+}
+
+// configAPIValuesForEnv fills configAPIKeys for an env, substituting the
+// live log level for the startup config value: SIGHUP reload applies a new
+// level to the logger and records it atomically (the config struct is not
+// safe to mutate while handlers read it).
+func configAPIValuesForEnv(env *transportEnv) map[string]any {
+	values := configAPIValues(env.cfg)
+	values["log_level"] = env.currentLogLevel()
 	return values
 }
 

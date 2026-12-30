@@ -19,6 +19,10 @@ import (
 	"github.com/bethropolis/kcd/internal/transport"
 )
 
+// maxConcurrentAttachmentDownloads bounds parallel MMS attachment
+// receives, matching the share/art receive caps elsewhere.
+const maxConcurrentAttachmentDownloads = 2
+
 // handleAttachmentFile downloads an MMS attachment file sent by the phone.
 func (p *SMSPlugin) handleAttachmentFile(ctx context.Context, dev device.Peer, pkt *protocol.Packet) error {
 	if pkt.Body == nil {
@@ -40,17 +44,35 @@ func (p *SMSPlugin) handleAttachmentFile(ctx context.Context, dev device.Peer, p
 		return nil
 	}
 
+	// Bound concurrent downloads before allocating a destination:
+	// attachments are peer-paced, so a flooding phone must not stack
+	// goroutines and placeholder files without limit.
+	p.mu.Lock()
+	if p.attachmentSem == nil {
+		p.attachmentSem = make(chan struct{}, maxConcurrentAttachmentDownloads)
+	}
+	sem := p.attachmentSem
+	p.mu.Unlock()
+	select {
+	case sem <- struct{}{}:
+	default:
+		return fmt.Errorf("sms: too many concurrent attachment downloads")
+	}
+
 	cleanName := cleanFilename(body.Filename)
 	// Unique destination: collisions (same filename twice, or case variants
 	// on case-insensitive filesystems) must not overwrite earlier files.
 	destPath, err := fsutil.EnsureUnique(p.cacheDir, cleanName)
 	if err != nil {
+		<-sem
 		return fmt.Errorf("sms: create attachment destination: %w", err)
 	}
 
 	payloadPeer, hasPayloadLink := device.AsPayloadPeer(dev)
 	remoteIP := dev.RemoteIP()
 	if !hasPayloadLink && remoteIP == nil {
+		<-sem
+		_ = os.Remove(destPath)
 		return fmt.Errorf("sms: failed to resolve remote peer IP")
 	}
 
@@ -59,6 +81,7 @@ func (p *SMSPlugin) handleAttachmentFile(ctx context.Context, dev device.Peer, p
 	expectedFP := cert.PinnedFingerprint(dev.PeerCert())
 
 	go func() {
+		defer func() { <-sem }()
 		dlCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Minute)
 		defer cancel()
 		// Take the thread mapping now so every exit path (failure, no

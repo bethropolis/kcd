@@ -615,3 +615,28 @@ func TestExampleConfig(t *testing.T) {
 		t.Fatalf("unknown/misplaced example settings: %v", unknown)
 	}
 }
+
+func TestValidateRejectsAcceptTypos(t *testing.T) {
+	cfg := Defaults()
+	cfg.Share.Accept = "nevr"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("share.accept typo accepted; handlers only check ==never so it would fail open")
+	}
+	cfg = Defaults()
+	cfg.Pairing.AcceptRequests = "autoo"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("pairing.accept_requests typo accepted")
+	}
+	for _, ok := range []string{"always", "auto", "never"} {
+		cfg = Defaults()
+		cfg.Share.Accept = ok
+		if err := cfg.Validate(); err != nil {
+			t.Errorf("share.accept %q rejected: %v", ok, err)
+		}
+	}
+	cfg = Defaults()
+	cfg.Pairing.AcceptRequests = "never"
+	if err := cfg.Validate(); err != nil {
+		t.Errorf("pairing.accept_requests never rejected: %v", err)
+	}
+}

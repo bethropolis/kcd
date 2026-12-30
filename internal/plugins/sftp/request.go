@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"strconv"
+	"strings"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -41,6 +43,35 @@ func (p *SftpPlugin) RequestAndMount(ctx context.Context, dev device.Peer, readO
 	return path, err
 }
 
+// resolveVolumePath resolves a user-supplied volume argument (index, name,
+// or path) against the credential volumes, mirroring the CLI's advertised
+// forms. Returns "" when nothing matches; absolute paths pass through
+// resolution by exact match only when listed, else stay untouched.
+func resolveVolumePath(arg string, volumes []StorageVolume) string {
+	if len(volumes) == 0 {
+		return ""
+	}
+	if idx, err := strconv.Atoi(arg); err == nil && idx >= 0 && idx < len(volumes) {
+		return volumes[idx].Path
+	}
+	for _, v := range volumes {
+		if strings.EqualFold(v.Name, arg) {
+			return v.Path
+		}
+	}
+	for _, v := range volumes {
+		if v.Path == arg {
+			return v.Path
+		}
+	}
+	for _, v := range volumes {
+		if strings.EqualFold(v.Path, arg) {
+			return v.Path
+		}
+	}
+	return ""
+}
+
 // RequestAndMountVolume requests credentials and mounts the volume (empty
 // volumePath lists instead). The caller closes the returned closer when done.
 func (p *SftpPlugin) RequestAndMountVolume(ctx context.Context, dev device.Peer, volumePath string, readOnly bool) (mountPath string, volumes []StorageVolume, err error) {
@@ -51,6 +82,12 @@ func (p *SftpPlugin) RequestAndMountVolume(ctx context.Context, dev device.Peer,
 	volumes = p.buildVolumes(body)
 	if volumePath == "" {
 		return "", volumes, nil
+	}
+	// Resolve index/name arguments against the just-fetched volumes: the
+	// credential cache is empty on a fresh connection, so resolving only
+	// in the route against Volumes() forwarded "0"/"SD card" raw.
+	if resolved := resolveVolumePath(volumePath, volumes); resolved != "" {
+		volumePath = resolved
 	}
 	path, err := p.mountWithBodyNamed(ctx, dev, body, volumePath, readOnly)
 	p.clearPassword(dev.ID(), body.Password)

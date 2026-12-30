@@ -129,7 +129,10 @@ func (b *Bridge) startTeardown(canonical string) error {
 func (b *Bridge) handleBasebandDisconnected(notification, device objc.ID) {
 	_ = device
 	activeTeardown.mu.Lock()
+	// Clear wait before closing: a duplicate disconnect callback racing
+	// the waiter goroutine's cleanup must not close the same channel twice.
 	wait := activeTeardown.wait
+	activeTeardown.wait = nil
 	registered := activeTeardown.notification
 	activeTeardown.notification = 0
 	activeTeardown.mu.Unlock()

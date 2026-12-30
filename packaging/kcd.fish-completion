@@ -49,15 +49,19 @@ complete -c kcd -f
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -l config -d 'Path to config file' -r
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
+    -l instance -d 'Named isolated daemon instance' -r
+complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -l log-level -d 'Log level' -r \
-    -a 'debug\tVerbose info\twarn\tWarnings only\terror\tErrors only\tquiet\tSilent'
+    -a "debug\t'Verbose logs'
+info\t'Info logs'
+warn\t'Warnings only'
+error\t'Errors only'
+quiet\t'Silent'"
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -l color -d 'Colored output' -r \
-    -a 'auto\tAutomatic\talways\tAlways color\tnever\tNever color'
-
-# ---------------------------------------------------------------------------
-# Top-level subcommands
-# ---------------------------------------------------------------------------
+    -a "auto\t'Automatic'
+always\t'Always color'
+never\t'Never color'"
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
     -a daemon      -d 'Run the kcd daemon'
 complete -c kcd -n "not __fish_seen_subcommand_from $__kcd_cmds" \
@@ -127,7 +131,9 @@ complete -c kcd -n "__fish_seen_subcommand_from devices" \
 complete -c kcd -n "__fish_seen_subcommand_from devices" \
     -l watch -s w -d 'Stream device changes in real time'
 complete -c kcd -n "__fish_seen_subcommand_from devices" \
-    -l connected -d 'Only show paired devices (including offline)'
+    -l connected -d 'Only show paired devices that are currently connected'
+complete -c kcd -n "__fish_seen_subcommand_from devices" \
+    -l paired -d 'Only show paired devices (including offline ones)'
 complete -c kcd -n "__fish_seen_subcommand_from devices" \
     -l bluetooth -d 'Only show devices using Bluetooth'
 complete -c kcd -n "__fish_seen_subcommand_from devices" \
@@ -149,6 +155,10 @@ complete -c kcd -n "__fish_seen_subcommand_from pair && __kcd_at_arg 2" \
     -a '(__kcd_devices)' -d 'Device ID'
 complete -c kcd -n "__fish_seen_subcommand_from pair" \
     -l bluetooth -d 'Connect to this Bluetooth MAC address first'
+complete -c kcd -n "__fish_seen_subcommand_from pair" \
+    -l yes -d 'Accept pairing without prompting'
+complete -c kcd -n "__fish_seen_subcommand_from pair" \
+    -l advertise-only -d 'Advertise and wait, accepting nothing'
 
 # unpair — completes ALL known devices, not just connected ones: removing
 # a device that is offline or broken is the main reason to unpair.
@@ -182,6 +192,8 @@ complete -c kcd -n "__fish_seen_subcommand_from clipboard && not __fish_seen_sub
 complete -c kcd -n "__fish_seen_subcommand_from watch" \
     -l json -d 'Output raw NDJSON'
 complete -c kcd -n "__fish_seen_subcommand_from watch" \
+    -l handles -d 'Claim a client capability (e.g. notifications)' -r
+complete -c kcd -n "__fish_seen_subcommand_from watch" \
     -l events -s e -d 'Filter by event type' -r \
     -a "device.added\t'Device discovered'
 device.removed\t'Device removed'
@@ -214,18 +226,20 @@ ring.received\t'Phone wants PC to ring'"
 # ---------------------------------------------------------------------------
 # sftp  request|info|volumes|mount|unmount  <device-id>
 # ---------------------------------------------------------------------------
-complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount" \
+complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount browse" \
     -a request  -d 'Request SFTP connection details from the device'
-complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount" \
+complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount browse" \
     -a info     -d 'Show cached SFTP connection details'
-complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount" \
+complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount browse" \
     -a volumes  -d 'List available storage volumes on a device'
-complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount" \
+complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount browse" \
     -a mount    -d 'Mount phone filesystem via sshfs'
-complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount" \
+complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount browse" \
     -a unmount  -d 'Unmount a previously mounted phone filesystem'
+complete -c kcd -n "__fish_seen_subcommand_from sftp && not __fish_seen_subcommand_from request info volumes mount unmount browse" \
+    -a browse   -d 'Request credentials and browse or mount a storage volume'
 
-for _sub in request info volumes mount unmount
+for _sub in request info volumes mount unmount browse
     complete -c kcd -n "__fish_seen_subcommand_from sftp && __fish_seen_subcommand_from $_sub && __kcd_at_arg 3" \
         -a '(__kcd_connected_devices)' -d 'Device ID'
 end
@@ -234,6 +248,12 @@ complete -c kcd -n "__fish_seen_subcommand_from sftp && __fish_seen_subcommand_f
     -l json -d 'Output raw JSON'
 complete -c kcd -n "__fish_seen_subcommand_from sftp && __fish_seen_subcommand_from volumes" \
     -l json -d 'Output raw JSON'
+for _sub in mount browse
+    complete -c kcd -n "__fish_seen_subcommand_from sftp && __fish_seen_subcommand_from $_sub" \
+        -l ro -d 'Mount read-only'
+    complete -c kcd -n "__fish_seen_subcommand_from sftp && __fish_seen_subcommand_from $_sub" \
+        -l no-ro -d 'Mount read-write (override read-only default)'
+end
 
 # ---------------------------------------------------------------------------
 # reply  <device-id> <reply-id> <message>

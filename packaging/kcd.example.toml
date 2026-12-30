@@ -8,9 +8,9 @@
 # ─── Identity ─────────────────────────────────────────────────────────────────
 
 # Stable identifier used for pairing and certificate fingerprint checks.
-# Generated once on first run and written back here. Never edit it: changing it
-# makes every paired device fail to authenticate, and you would have to
-# re-pair each one.
+# Generated once on first run and stored in the device_id file next to this
+# config. Never edit it: changing it makes every paired device fail to
+# authenticate, and you would have to re-pair each one.
 # device_id = ""
 
 # The name other devices see when discovering this machine.
@@ -87,7 +87,8 @@
 # ─── Pairing ──────────────────────────────────────────────────────────────────
 
 # Pairing is interactive. Run `kcd pair` (no arguments) to enter listen mode:
-# it waits for any incoming pair request and auto-accepts it.
+# it waits for an incoming pair request and prints the verification code;
+# pass --yes to accept it without prompting.
 #
 # To initiate pairing to a specific device, run `kcd pair <device-id>`.
 

@@ -119,6 +119,13 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 
 	s.writeResponse(conn, Response{OK: true})
 
+	// Initial writes get the same bounded deadline as the live loop: a
+	// stalled client must not block here while holding the notification
+	// suppression lease acquired above.
+	writeLine := func(data []byte) error {
+		return writeWithDeadline(conn, data, ipcWriteDeadline)
+	}
+
 	// Full-state snapshot first so clients boot complete from this connection
 	// alone — no bootstrap calls, no hydration races. Sent despite filters.
 	snap := BuildSnapshot(s.handler.devices, s.handler.plugins)
@@ -138,7 +145,7 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 	}
 	data, _ := json.Marshal(snapEv)
 	data = append(data, '\n')
-	if _, err := conn.Write(data); err != nil {
+	if err := writeLine(data); err != nil {
 		return
 	}
 
@@ -164,7 +171,7 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 			}
 			data, _ = json.Marshal(initEv)
 			data = append(data, '\n')
-			if _, err := conn.Write(data); err != nil {
+			if err := writeLine(data); err != nil {
 				return
 			}
 		}
@@ -185,7 +192,7 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 			}
 			data, _ = json.Marshal(batEv)
 			data = append(data, '\n')
-			if _, err := conn.Write(data); err != nil {
+			if err := writeLine(data); err != nil {
 				return
 			}
 		}
@@ -202,7 +209,7 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 						}
 						data, _ = json.Marshal(ev)
 						data = append(data, '\n')
-						if _, err := conn.Write(data); err != nil {
+						if err := writeLine(data); err != nil {
 							return
 						}
 					}
@@ -221,7 +228,7 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 		replay, gap := bus.EventsSince(p.Since, filters...)
 		if gap {
 			gapEvent, _ := json.Marshal(events.Event{Type: events.TypeStreamGap, Payload: map[string]any{"since": p.Since}})
-			if _, err := conn.Write(append(gapEvent, '\n')); err != nil {
+			if err := writeLine(append(gapEvent, '\n')); err != nil {
 				return
 			}
 			// The client resets its cursor on the gap. Do not keep the stale
@@ -230,7 +237,7 @@ func (s *Server) handleWatch(conn net.Conn, payload []byte) {
 		}
 		for _, ev := range replay {
 			data, _ := json.Marshal(ev)
-			if _, err := conn.Write(append(data, '\n')); err != nil {
+			if err := writeLine(append(data, '\n')); err != nil {
 				return
 			}
 			if ev.Seq > sentSeq {

@@ -312,6 +312,9 @@ func (p *MPRISPlugin) RefreshRemoteStates(ctx context.Context, devices []device.
 // syncRemotePoller runs the remote-state poller only while mpris.update has
 // an audience; pollRemoteStates keeps its own guard against racing unsubscribes.
 func (p *MPRISPlugin) syncRemotePoller() {
+	if p.bus == nil {
+		return
+	}
 	started := false
 	p.mu.Lock()
 	if p.bus.HasExplicitSubscribers(events.TypeMprisUpdate) {
@@ -349,7 +352,7 @@ func (p *MPRISPlugin) runRemoteStatePoller(ctx context.Context) {
 // pollRemoteStates refreshes cached, actively-playing players; stopped ones
 // go stale by design, and nothing is requested with no subscribers listening.
 func (p *MPRISPlugin) pollRemoteStates() {
-	if !p.bus.HasExplicitSubscribers(events.TypeMprisUpdate) {
+	if p.bus == nil || !p.bus.HasExplicitSubscribers(events.TypeMprisUpdate) {
 		return
 	}
 	p.mu.RLock()

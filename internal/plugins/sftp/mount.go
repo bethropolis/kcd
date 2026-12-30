@@ -389,6 +389,7 @@ func (p *SftpPlugin) defaultRunSSHFS(ctx context.Context, args []string, passwor
 	ticker := time.NewTicker(50 * time.Millisecond)
 	defer ticker.Stop()
 	mountTimeout := time.After(5 * time.Second)
+	reaped := false
 
 	for {
 		if mountExists(mountPoint) {
@@ -396,6 +397,7 @@ func (p *SftpPlugin) defaultRunSSHFS(ctx context.Context, args []string, passwor
 		}
 		select {
 		case err := <-waitDone:
+			reaped = true
 			if err != nil {
 				msg := readStderrFile(stderrFile)
 				p.logger.Warn("sshfs failed",
@@ -408,7 +410,7 @@ func (p *SftpPlugin) defaultRunSSHFS(ctx context.Context, args []string, passwor
 			}
 			// Exit code 0 means parent daemonized cleanly; keep polling mountExists.
 		case <-mountTimeout:
-			if cmd.Process != nil {
+			if !reaped && cmd.Process != nil {
 				_ = cmd.Process.Kill()
 			}
 			msg := readStderrFile(stderrFile)
@@ -419,7 +421,7 @@ func (p *SftpPlugin) defaultRunSSHFS(ctx context.Context, args []string, passwor
 			)
 			return formatSSHFSError(fmt.Errorf("timed out waiting for mount to appear in kernel"), msg)
 		case <-ctx.Done():
-			if cmd.Process != nil {
+			if !reaped && cmd.Process != nil {
 				_ = cmd.Process.Kill()
 			}
 			msg := readStderrFile(stderrFile)

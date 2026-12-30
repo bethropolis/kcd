@@ -2,8 +2,6 @@ package daemon
 
 import (
 	"context"
-	"strconv"
-	"strings"
 	"time"
 
 	"github.com/bethropolis/kcd/internal/device"
@@ -24,38 +22,6 @@ func readOnlyFor(pl *sftp.SftpPlugin, override *bool) bool {
 		return *override
 	}
 	return pl.ReadOnlyByDefault()
-}
-
-// resolveVolume resolves a user-supplied volume argument (index, name, or path)
-// against a list of StorageVolume. Returns the matching path or empty string.
-func resolveVolume(arg string, volumes []ipc.StorageVolumeResponse) string {
-	if len(volumes) == 0 {
-		return ""
-	}
-
-	if idx, err := strconv.Atoi(arg); err == nil && idx >= 0 && idx < len(volumes) {
-		return volumes[idx].Path
-	}
-
-	for _, v := range volumes {
-		if strings.EqualFold(v.Name, arg) {
-			return v.Path
-		}
-	}
-
-	for _, v := range volumes {
-		if v.Path == arg {
-			return v.Path
-		}
-	}
-
-	for _, v := range volumes {
-		if strings.EqualFold(v.Path, arg) {
-			return v.Path
-		}
-	}
-
-	return ""
 }
 
 func registerSftpRoutes(handler *ipc.Handler, devices *device.Registry, plugins *plugin.Registry) {
@@ -113,21 +79,10 @@ func registerSftpRoutes(handler *ipc.Handler, devices *device.Registry, plugins 
 		var p ipc.SftpBrowsePayload
 		return deviceRoute(req, &p, devices, plugins, "SFTP", func(dev *device.Device, sftpPl *sftp.SftpPlugin) ipc.Response {
 
+			// Index/name resolution happens in RequestAndMountVolume
+			// against the just-fetched credentials; the cache is empty
+			// on a fresh connection.
 			volumePath := p.Volume
-
-			// If a volume was specified, try to resolve it to a path.
-			if volumePath != "" {
-				vols := sftpPl.Volumes(p.DeviceID)
-				if len(vols) > 0 {
-					sv := make([]ipc.StorageVolumeResponse, len(vols))
-					for i, v := range vols {
-						sv[i] = ipc.StorageVolumeResponse{Name: v.Name, Path: v.Path}
-					}
-					if resolved := resolveVolume(volumePath, sv); resolved != "" {
-						volumePath = resolved
-					}
-				}
-			}
 
 			mountPath, volumes, err := sftpPl.RequestAndMountVolume(context.Background(), dev, volumePath, readOnlyFor(sftpPl, p.ReadOnly))
 			if err != nil {

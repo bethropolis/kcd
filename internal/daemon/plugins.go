@@ -67,6 +67,19 @@ func setupPlugins(cfg *config.Config, bus *events.Bus, tlsCfg *tls.Config, logge
 				}
 			}
 		}
+		// Cache wiping must not depend on who initiated the unpair: the
+		// local handleUnpair route forgets contacts itself, so this
+		// covers the phone-initiated path to the same terminal state.
+		if pl, ok := plugins.GetByName("Contacts"); ok {
+			if contactsPlugin, ok := pl.(*contacts.ContactsPlugin); ok {
+				if err := contactsPlugin.ForgetDevice(dev.ID()); err != nil {
+					logger.Warn("contacts: failed to wipe cached address book on unpair",
+						log.String("device_id", dev.ID()),
+						log.Error(err),
+					)
+				}
+			}
+		}
 	})
 	if cfg.Plugins.Battery {
 		plugins.Register(battery.NewBatteryPlugin(cfg.Battery, bus, logger, cfg.Notifications))

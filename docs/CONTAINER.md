@@ -58,9 +58,11 @@ docker compose run --rm kcd-cli devices
 | `/data` | Received files | Optional |
 | `/run` | IPC Unix socket | Yes (tmpfs recommended) |
 
-The entrypoint auto-fixes ownership on all volumes at startup (remaps host-root
-owned paths to UID 65534). A default `kcd.toml` is created at `/config/kcd/` if
-none exists.
+The entrypoint remaps ownership of all mounted volumes to UID 65534 at
+startup, then drops privileges and runs the daemon as 65534, so files it
+creates are never root-owned. This includes bind mounts: mount a dedicated
+downloads directory for `/data`. A default `kcd.toml` is created at
+`/config/kcd/` if none exists.
 
 ## Building Locally
 

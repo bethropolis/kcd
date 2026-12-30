@@ -39,6 +39,8 @@ type NotificationPlugin struct {
 	backend        string
 	goos           string
 	handlers       atomic.Int64
+	// iconSem bounds concurrent icon downloads (see maxConcurrentIconDownloads).
+	iconSem chan struct{}
 }
 
 // AcquireNotificationHandler suppresses desktop popups until the returned release function runs.

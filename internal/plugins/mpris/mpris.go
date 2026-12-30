@@ -137,8 +137,12 @@ func NewMPRISPluginWithOptions(tlsConfig *tls.Config, bus *events.Bus, pauseMusi
 	p.startWatcher(watchCtx)
 	// The remote poller follows the audience: started on first subscriber,
 	// stopped on last unsubscribe, so the ticker never runs unobserved.
-	p.bus.OnSubscriberChange(p.syncRemotePoller)
-	p.syncRemotePoller()
+	// bus is optional (tests and headless runs pass nil); every other path
+	// already guards on it.
+	if p.bus != nil {
+		p.bus.OnSubscriberChange(p.syncRemotePoller)
+		p.syncRemotePoller()
+	}
 
 	if p.pauseMusic && (p.dbusConn() != nil || p.nativeMedia != nil) && bus != nil {
 		telephonyCtx, telephonyCancel := context.WithCancel(context.Background())
@@ -172,9 +176,6 @@ func (p *MPRISPlugin) OutgoingTypes() []string {
 }
 
 func (p *MPRISPlugin) OnConnect(dev device.Peer) {
-	p.mu.Lock()
-	p.devices[dev.ID()] = dev
-	p.mu.Unlock()
 	p.logger.Info("mpris: device connected, requesting player list", log.String("device_id", dev.ID()))
 	p.requestReconcile()
 

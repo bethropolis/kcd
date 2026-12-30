@@ -371,3 +371,17 @@ func TestSaveIndexRoundTripLeavesNoTemporaryFile(t *testing.T) {
 		}
 	}
 }
+
+func TestForgetGenerationBumpsOnForget(t *testing.T) {
+	p := &ContactsPlugin{baseDir: t.TempDir()}
+	gen := p.forgetGeneration("dev1")
+	if p.forgottenSince("dev1", gen) {
+		t.Fatal("forgottenSince true before any forget")
+	}
+	if err := p.ForgetDevice("dev1"); err != nil {
+		t.Fatal(err)
+	}
+	if !p.forgottenSince("dev1", gen) {
+		t.Fatal("forgottenSince false after ForgetDevice")
+	}
+}

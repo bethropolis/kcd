@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -228,6 +229,9 @@ func newRootCommand() *cli.Command {
 					for _, name := range []string{"Pair", "Battery", "Clipboard", "Notification", "Share", "RunCommand", "MPRIS", "Ping", "Telephony", "Connectivity", "Mousepad", "SFTP", "FindMyPhone", "LockDevice", "SystemVolume", "SMS", "Contacts", "Presenter", "FindThisDevice", "RemoteSystemVolume", "Digitizer"} {
 						pluginState[name] = cfg.PluginEnabledForDevice("", name)
 					}
+					if runtime.GOOS == "darwin" {
+						pluginState["Digitizer"] = false // never registered on macOS
+					}
 					optInEvents := make([]string, 0, len(events.OptInOnly()))
 					for _, ev := range events.OptInOnly() {
 						optInEvents = append(optInEvents, string(ev))
@@ -322,7 +326,7 @@ func main() {
 
 	app := newRootCommand()
 
-	if err := app.Run(context.Background(), os.Args); err != nil {
+	if err := runApp(app); err != nil {
 		printCLIError(err)
 		os.Exit(1)
 	}

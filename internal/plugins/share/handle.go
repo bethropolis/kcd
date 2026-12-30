@@ -59,13 +59,19 @@ func (p *SharePlugin) Handle(ctx context.Context, dev device.Peer, pkt *protocol
 		}
 		// Only http(s) may reach the desktop opener (other schemes hit unrelated
 		// handlers); the URL event still emits either way.
-		if p.cfg.URLAction == "open" && isOpenableURL(body.Url) {
-			if err := sysexec.StartDetached(context.Background(), defaultOpenCommand(), body.Url); err != nil {
-				p.Logger.Debug("share: url open failed", log.Error(err))
+		if p.cfg.URLAction == "open" {
+			if isOpenableURL(body.Url) {
+				cmd := p.cfg.OpenCommand
+				if cmd == "" {
+					cmd = defaultOpenCommand()
+				}
+				if err := sysexec.StartDetached(context.Background(), cmd, body.Url); err != nil {
+					p.Logger.Debug("share: url open failed", log.Error(err))
+				}
+			} else {
+				p.Logger.Warn("share: refusing to open non-http(s) URL",
+					log.String("url", body.Url))
 			}
-		} else {
-			p.Logger.Warn("share: refusing to open non-http(s) URL",
-				log.String("url", body.Url))
 		}
 		return nil
 	}

@@ -39,6 +39,18 @@ func (c *Config) Validate() error {
 	if c.Pairing.AcceptRequests == "ask" {
 		return fmt.Errorf("config: pairing.accept_requests \"ask\" is no longer supported (prompts removed); use \"auto\" or \"never\"")
 	}
+	// Handlers gate on =="never" only, so a typo'd value would otherwise
+	// silently behave as always/auto-accept. Allowlists keep that closed.
+	switch c.Share.Accept {
+	case "always", "auto", "never":
+	default:
+		return fmt.Errorf("config: invalid share.accept %q (expected always, auto, never)", c.Share.Accept)
+	}
+	switch c.Pairing.AcceptRequests {
+	case "auto", "never":
+	default:
+		return fmt.Errorf("config: invalid pairing.accept_requests %q (expected auto, never)", c.Pairing.AcceptRequests)
+	}
 	if c.SFTP.Backend != "" && c.SFTP.Backend != "auto" && c.SFTP.Backend != "native" && c.SFTP.Backend != "sshfs" {
 		return fmt.Errorf("config: invalid sftp backend %q (expected auto, native, sshfs)", c.SFTP.Backend)
 	}
